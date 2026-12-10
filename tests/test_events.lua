@@ -782,3 +782,36 @@ test("events: mailing to an alt dates the transit entry", function()
   w:fire("MAIL_SEND_SUCCESS")
   eq(w:db().transitAt["Alty-Realm"][765], w.api.time())
 end)
+
+-- WoW Forever: GetRealmName() answers "" (GoldCap Core/ForeverScan.lua notes it), so the key falls
+-- back to the server number in the player's GUID; without that too, to "Forever".
+test("events: Forever empty realm still makes a character, session and records money", function()
+  local w = new_world({ money = 1000 })
+  w.realm = ""
+  w.api.UnitGUID = function(unit) if unit == "player" then return "Player-4412-0A1B2C3D" end end
+  w:login()
+  truthy(w.api.CofferDB.chars["Mainy-4412"], "char keyed by GUID server")
+  truthy(w:session(), "session begun")
+  w.money = 2100
+  w:fire("QUEST_TURNED_IN", 1, 0, 1100)
+  w:fire("PLAYER_MONEY")
+  local q = w:events("quest")
+  eq(#q, 1)
+  eq(q[1].d, 1100)
+end)
+
+test("events: no realm and no GUID falls back to Forever", function()
+  local w = new_world({ money = 0 })
+  w.realm = nil
+  w:login()
+  truthy(w.api.CofferDB.chars["Mainy-Forever"], "char keyed Forever")
+  truthy(w:session(), "session begun")
+end)
+
+test("events: normalized realm name is preferred", function()
+  local w = new_world({ money = 0 })
+  w.realm = ""
+  w.api.GetNormalizedRealmName = function() return "Area52" end
+  w:login()
+  truthy(w.api.CofferDB.chars["Mainy-Area52"], "char keyed by normalized realm")
+end)

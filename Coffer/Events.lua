@@ -292,12 +292,29 @@ local function onMoney()
 end
 handlers.PLAYER_MONEY = onMoney
 
+-- The realm part of character keys. WoW: Forever's GetRealmName() answers "" (GoldCap notes it in
+-- Core/ForeverScan.lua), so fall back to the server number in the player's GUID
+-- ("Player-<server>-<id>"), then to "Forever". Every key on this client uses the same answer.
+local function nonEmpty(s)
+  if type(s) ~= "string" then return nil end
+  s = s:gsub("%s+", "")
+  return s ~= "" and s or nil
+end
+function E.RealmName()
+  local api = E.api
+  local realm = nonEmpty(ask(api.GetNormalizedRealmName)) or nonEmpty(ask(api.GetRealmName))
+  if realm then return realm end
+  local guid = ask(api.UnitGUID, "player")
+  local server = type(guid) == "string" and guid:match("^Player%-(%d+)%-")
+  return server or "Forever"
+end
+
 -- PLAYER_ENTERING_WORLD: who we are, the session, the login money check, the bag baseline.
 function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
   local d = db()
   if not d then return end
   local api = E.api
-  state.realm = ask(api.GetRealmName)
+  state.realm = E.RealmName()
   local key = ns.Alts.Learn(d, ask(api.UnitName, "player"), state.realm)
   if not key then return end
   state.charKey = key
