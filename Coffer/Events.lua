@@ -27,8 +27,10 @@ local state = {
   sold = {},          -- merchant sales waiting for their money: { itemID, n, price } (FIFO)
   buys = {},          -- itemID -> { cost } bought at the open merchant
   repair = false, lastSpend = nil,
-  posts = 0,          -- AH posts whose deposit has not been charged yet
-  lastPost = nil, warnedPost = nil,
+  posts = 0,          -- AH posts created whose deposit has not been charged yet
+  pendingPosts = {},  -- posts sent, not yet answered: { id, name, n, charged } (FIFO)
+  warnedPost = nil,
+  mailStage = nil,    -- mail to an alt waiting for MAIL_SEND_SUCCESS: { key, items = { {id, n} } }
   mailQueue = {},     -- inbox money takes waiting for their money: { invoice = ... } or { sender = ... }
   mailTake = nil,     -- last inbox item take: { at, ahReturn, buyCost, alt }
   recipient = nil, cod = nil,
@@ -220,7 +222,7 @@ local function buildCtx(delta)
   local kind = contextKind()
   local ctx = {
     kind = kind ~= "none" and kind or nil, now = epoch(), session = state.session.id,
-    repair = state.repair, ahAction = state.posts > 0 and "post" or nil, recipient = state.recipient, cod = state.cod,
+    repair = state.repair, ahAction = E.depositOwed() and "post" or nil, recipient = state.recipient, cod = state.cod,
     tradePartner = state.tradePartner, lootOrigin = state.lootOrigin,
   }
   if kind == "merchant" and delta > 0 then ctx.sold = takeSold(delta) end
@@ -229,6 +231,20 @@ local function buildCtx(delta)
     if m then ctx.invoice, ctx.sender = m.invoice, m.sender end
   end
   return ctx
+end
+
+-- AH deposits owed: by a created post, or by a pending one (the charge can come before the answer).
+local function unchargedPending()
+  for _, p in ipairs(state.pendingPosts) do
+    if not p.charged then return p end
+  end
+end
+function E.depositOwed() return state.posts > 0 or unchargedPending() ~= nil end
+function E.chargeDeposit()
+  if state.posts > 0 then state.posts = state.posts - 1 return true end
+  local p = unchargedPending()
+  if p then p.charged = true return true end
+  return false
 end
 
 -- PLAYER_MONEY: one Attribute per change; records sum to the change (Money guarantees it).
@@ -244,7 +260,7 @@ local function onMoney()
     local records = ns.Money.Attribute(delta, ctx, char, isAlt)
     ns.Sessions.Record(d, state.session, records)
     if delta < 0 and ctx.kind == "auction" then
-      if state.posts > 0 then state.posts = state.posts - 1 else state.lastSpend = { at = now(), delta = delta } end
+      if not E.chargeDeposit() then state.lastSpend = { at = now(), delta = delta } end
     end
     if delta < 0 and ctx.kind == "merchant" then state.repair = false end
     -- One-shots belong to this money change only.
@@ -340,10 +356,12 @@ local OPEN = {
 local function clearMerchant() state.sold, state.buys, state.repair = {}, {}, false end
 handlers.MERCHANT_SHOW = clearMerchant
 handlers.MERCHANT_CLOSED = clearMerchant
-local function clearMail() state.mailQueue, state.mailTake, state.recipient, state.cod = {}, nil, nil, nil end
+local function clearMail()
+  state.mailQueue, state.mailTake, state.recipient, state.cod, state.mailStage = {}, nil, nil, nil, nil
+end
 handlers.MAIL_SHOW = clearMail
 handlers.MAIL_CLOSED = clearMail
-function handlers.AUCTION_HOUSE_CLOSED() state.posts, state.lastPost, state.warnedPost = 0, nil, nil end
+function handlers.AUCTION_HOUSE_CLOSED() state.posts, state.pendingPosts, state.warnedPost = 0, {}, nil end
 
 -- Bank: refresh the stored bank counts (and the bag baseline) while it is open.
 local function bankChanged()

@@ -164,27 +164,42 @@ function hooks.AutoLootMailItem(index)
   hooks.TakeInboxItem(index)
 end
 
+-- AH posts wait for the auction house's answer: AUCTION_HOUSE_AUCTION_CREATED lists the oldest
+-- pending one; a refusal (AUCTION_HOUSE_SHOW_ERROR / AUCTION_HOUSE_POST_ERROR) or a confirmation
+-- warning drops it. Neither event names the post, so they are matched oldest first.
 local function post(itemLocation, _, quantity)
-  state.posts = state.posts + 1
-  local api, char = E.api, charData()
+  local api = E.api
   local ci = api.C_Item
   local id = ci and ask(ci.GetItemID, itemLocation)
   quantity = tonumber(quantity)
-  if not (char and type(id) == "number" and quantity and quantity > 0) then return end
-  local name = (ci and ask(ci.GetItemName, itemLocation)) or fullInfo(id)
-  ns.Tally.List(char, id, name, quantity)
-  state.lastPost = { id = id, n = quantity }
+  local p = { n = quantity }
+  if type(id) == "number" and quantity and quantity > 0 then
+    p.id = id
+    p.name = (ci and ask(ci.GetItemName, itemLocation)) or fullInfo(id)
+  end
+  state.pendingPosts[#state.pendingPosts + 1] = p
 end
 hooks.PostItem = post
 hooks.PostCommodity = post
 
--- The client stopped the post to ask for confirmation: it has not gone up (yet). Only a post
--- stopped this way is listed again by its Confirm, so a Post + Confirm pair lists once.
+function handlers.AUCTION_HOUSE_AUCTION_CREATED()
+  local p = table.remove(state.pendingPosts, 1)
+  if not p then return end
+  local char = charData()
+  if p.id and char then ns.Tally.List(char, p.id, p.name, p.n) end
+  if not p.charged then state.posts = state.posts + 1 end
+end
+
+local function refused()
+  table.remove(state.pendingPosts, 1)
+end
+handlers.AUCTION_HOUSE_SHOW_ERROR = refused
+handlers.AUCTION_HOUSE_POST_ERROR = refused
+
+-- The client stopped the post to ask for confirmation: it has not gone up. Only a post stopped
+-- this way is sent again by its Confirm, so a Post + Confirm pair is one post.
 function handlers.AUCTION_HOUSE_POST_WARNING()
-  local p, char = state.lastPost, charData()
-  state.lastPost = nil
-  state.posts = math.max(0, state.posts - 1)
-  if p and char then ns.Tally.Unlist(char, p.id, p.n) end
+  table.remove(state.pendingPosts)
   state.warnedPost = true
 end
 
@@ -196,17 +211,30 @@ end
 hooks.ConfirmPostItem = confirm
 hooks.ConfirmPostCommodity = confirm
 
--- Mail to an alt: the attachments' tally entries travel with them.
+-- Mail to an alt: the attachments' tally entries travel with them, once the mail went
+-- (MAIL_SEND_SUCCESS). A failed or unanswered send (Forever refuses some recipients with no
+-- event at all) drops the stage on MAIL_FAILED, MAIL_CLOSED or the next SendMail.
 function hooks.SendMail(recipient)
   state.recipient = recipient
+  state.mailStage = nil
   local d, char = db(), charData()
   if not (d and char and isAlt(recipient)) then return end
   local api = E.api
-  local key = ns.Alts.Key(recipient, state.realm)
+  local stage = { key = ns.Alts.Key(recipient, state.realm), items = {} }
   for i = 1, (tonumber(api.ATTACHMENTS_MAX_SEND) or 12) do
     local _, id, _, count = ask(api.GetSendMailItem, i)
-    if type(id) == "number" then ns.Bags.ToTransit(d, char, key, id, tonumber(count) or 1) end
+    if type(id) == "number" then stage.items[#stage.items + 1] = { id, tonumber(count) or 1 } end
   end
+  if #stage.items > 0 then state.mailStage = stage end
 end
+
+function handlers.MAIL_SEND_SUCCESS()
+  local stage, d, char = state.mailStage, db(), charData()
+  state.mailStage = nil
+  if not (stage and d and char) then return end
+  for _, it in ipairs(stage.items) do ns.Bags.ToTransit(d, char, stage.key, it[1], it[2]) end
+end
+
+function handlers.MAIL_FAILED() state.mailStage = nil end
 
 if _G.CreateFrame then E.Wire() end
