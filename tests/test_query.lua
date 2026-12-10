@@ -1,0 +1,189 @@
+local ns = load_addon({}, "Coffer/Core.lua")
+load_addon(ns, "Coffer/Tally.lua")
+load_addon(ns, "Coffer/Sessions.lua")
+load_addon(ns, "Coffer/Query.lua")
+local S, Q, F = ns.Sessions, ns.Query, ns.Format
+
+local DAY = 86400
+local NOW = os.time({ year = 2026, month = 12, day = 10, hour = 15, min = 0, sec = 0 })
+local MIDNIGHT = os.time({ year = 2026, month = 12, day = 10, hour = 0, min = 0, sec = 0 })
+
+local function newdb()
+  return { v = 1, chars = {}, alts = {}, sessions = {}, days = {}, events = {}, nextSession = 1 }
+end
+
+local function rec(d, cat, ch, item, n, o, extra)
+  local r = { t = 1, d = d, cat = cat, ch = ch, item = item, n = n, o = o }
+  for k, v in pairs(extra or {}) do r[k] = v end
+  return r
+end
+
+test("format: money", function()
+  eq(F.Money(10520), "1g 05s 20c")
+  eq(F.Money(1500), "15s")
+  eq(F.Money(0), "0c")
+  eq(F.Money(-2500), "-25s")
+  eq(F.Money(5), "5c")
+  eq(F.Money(10100), "1g 01s")
+  eq(F.Money(1234567), "123g 45s 67c")
+end)
+
+test("query: earned grouped by origin with channels", function()
+  local db = newdb()
+  local s = S.Begin(db, "Me-R", NOW - 100, true, false)
+  S.Record(db, s, {
+    rec(30, "vendor", "vendor", 5, 3, "herbing"),
+    rec(100, "ah", "ah", 5, 2, "herbing"),
+    rec(20, "vendor", "vendor", 6, 1, "herbing"),
+    rec(10, "loot", nil, nil, nil, "mob"),
+  })
+  local v = Q.View(db, { range = "all", now = NOW })
+  eq(#v.earned, 2)
+  local h = v.earned[1]
+  eq(h.origin, "herbing")
+  eq(h.copper, 150)
+  eq(h.estimated, false)
+  eq(h.channels, { { ch = "ah", copper = 100 }, { ch = "vendor", copper = 50 } })
+  eq(h.items, { { itemID = 5, n = 5, copper = 130 }, { itemID = 6, n = 1, copper = 20 } })
+  eq(v.earned[2].origin, "mob")
+  eq(v.earned[2].copper, 10)
+  eq(v.cashIn, 160)
+end)
+
+test("query: estimated origin is a separate row", function()
+  local db = newdb()
+  local s = S.Begin(db, "Me-R", NOW - 100, true, false)
+  S.Record(db, s, {
+    rec(40, "vendor", "vendor", 5, 1, "herbing", { est = true }),
+    rec(60, "vendor", "vendor", 5, 2, "herbing"),
+  })
+  local v = Q.View(db, { range = "all", now = NOW })
+  eq(#v.earned, 2)
+  eq(v.earned[1].origin, "herbing"); eq(v.earned[1].estimated, false); eq(v.earned[1].copper, 60)
+  eq(v.earned[2].origin, "herbing"); eq(v.earned[2].estimated, true); eq(v.earned[2].copper, 40)
+end)
+
+test("query: transfers excluded from earned and spent", function()
+  local db = newdb()
+  local s = S.Begin(db, "Me-R", NOW - 100, true, false)
+  S.Record(db, s, {
+    rec(500, "transfer", "mail", nil, nil, nil),
+    rec(-300, "transfer", "trade", nil, nil, nil),
+    rec(100, "loot", nil, nil, nil, "mob"),
+    rec(-40, "repair", nil, nil, nil, nil),
+    rec(-10, "flight", nil, nil, nil, nil),
+    rec(-25, "repair", nil, nil, nil, nil),
+  })
+  local v = Q.View(db, { range = "all", now = NOW })
+  eq(v.transfersIn, 500)
+  eq(v.transfersOut, 300)
+  eq(v.cashIn, 100)
+  eq(v.spent, { { cat = "repair", copper = 65 }, { cat = "flight", copper = 10 } })
+  eq(v.net, 25)
+  eq(#v.earned, 1)
+end)
+
+test("query: per hour uses active seconds", function()
+  local db = newdb()
+  local s = S.Begin(db, "Me-R", NOW - 5000, true, false)
+  S.Tick(s, NOW - 5000 + 120, false)
+  S.Record(db, s, { rec(1000, "loot", nil, nil, nil, "mob") })
+  local v = Q.View(db, { range = "all", now = NOW })
+  eq(v.active, 120)
+  eq(v.perHour, 30000)
+  -- under a minute: no rate
+  local db2 = newdb()
+  local s2 = S.Begin(db2, "Me-R", NOW - 100, true, false)
+  S.Tick(s2, NOW - 100 + 59, false)
+  S.Record(db2, s2, { rec(1000, "loot", nil, nil, nil, "mob") })
+  eq(Q.View(db2, { range = "all", now = NOW }).perHour, nil)
+  -- floored
+  local db3 = newdb()
+  local s3 = S.Begin(db3, "Me-R", NOW - 1000, true, false)
+  S.Tick(s3, NOW - 1000 + 70, false)
+  S.Record(db3, s3, { rec(7, "loot", nil, nil, nil, "mob") })
+  eq(Q.View(db3, { range = "all", now = NOW }).perHour, math.floor(7 * 3600 / 70))
+end)
+
+test("query: unsold counts listed and bags across chars", function()
+  local db = newdb()
+  local a = S.Begin(db, "Me-R", NOW - 500, true, false)
+  local b = S.Begin(db, "Alt-R", NOW - 400, true, false)
+  local old = S.Begin(db, "Old-R", NOW - 30 * DAY, true, false)
+  S.Record(db, a, { rec(100, "ah", "ah", 5, 1, "herbing") })
+  db.chars["Me-R"] = { tally = {
+    bags = { [5] = { { o = "herbing", n = 4, s = a.id }, { o = "herbing", n = 2, s = b.id, est = true } } },
+    listed = { [6] = { name = "X", entries = { { o = "herbing", n = 3, s = a.id } } } },
+  } }
+  db.chars["Alt-R"] = { tally = { bags = { [7] = { { o = "herbing", n = 5, s = b.id } } }, listed = {} } }
+  db.chars["Old-R"] = { tally = { bags = { [8] = { { o = "herbing", n = 9, s = old.id } } }, listed = {} } }
+  local v = Q.View(db, { range = "week", now = NOW })
+  eq(v.earned[1].origin, "herbing")
+  eq(v.earned[1].unsold, 4 + 3 + 5, "bags + listed, both chars, in-range sessions, exact origin")
+  eq(Q.View(db, { range = "session", char = "Me-R", now = NOW }).earned[1].unsold, 7)
+end)
+
+test("query: range selection by session start", function()
+  local db = newdb()
+  local old = S.Begin(db, "Me-R", NOW - 10 * DAY, true, false)
+  local wk = S.Begin(db, "Me-R", NOW - 3 * DAY, true, false)
+  local yday = S.Begin(db, "Me-R", MIDNIGHT - 1, true, false)
+  local td = S.Begin(db, "Me-R", MIDNIGHT + 60, true, false)
+  S.Record(db, old, { rec(1, "loot", nil, nil, nil, "mob") })
+  S.Record(db, wk, { rec(10, "loot", nil, nil, nil, "mob") })
+  S.Record(db, yday, { rec(100, "loot", nil, nil, nil, "mob") })
+  S.Record(db, td, { rec(1000, "loot", nil, nil, nil, "mob") })
+  local function earned(range, char)
+    local e = Q.View(db, { range = range, char = char, now = NOW }).earned
+    return e[1] and e[1].copper or 0
+  end
+  eq(earned("today"), 1000)
+  eq(earned("week"), 1110)
+  eq(earned("all"), 1111)
+  eq(earned("session", "Me-R"), 1000, "open session")
+  -- exactly 7 days is inside
+  local edge = S.Begin(db, "Edge-R", NOW - 7 * DAY, true, false)
+  S.Record(db, edge, { rec(5, "loot", nil, nil, nil, "mob") })
+  eq(earned("week", "Edge-R"), 5)
+end)
+
+test("query: session range is latest per char and char filter", function()
+  local db = newdb()
+  local a1 = S.Begin(db, "A-R", NOW - 900, true, false)
+  S.Record(db, a1, { rec(1, "loot", nil, nil, nil, "mob") })
+  local a2 = S.Begin(db, "A-R", NOW - 800, true, false)
+  S.Record(db, a2, { rec(20, "loot", nil, nil, nil, "mob") })
+  local b1 = S.Begin(db, "B-R", NOW - 700, true, false)
+  S.Record(db, b1, { rec(300, "loot", nil, nil, nil, "mob") })
+  eq(Q.View(db, { range = "session", now = NOW }).earned[1].copper, 320)
+  eq(Q.View(db, { range = "all", char = "A-R", now = NOW }).earned[1].copper, 21)
+  -- closed session: latest by id when none open
+  db.open = {}
+  eq(Q.View(db, { range = "session", char = "A-R", now = NOW }).earned[1].copper, 20)
+end)
+
+test("query: compacted days count only in all, filtered by char", function()
+  local db = newdb()
+  db.days["20260101"] = { cash = { loot = { [""] = { [0] = { 70, 1 } } } },
+    activity = { herbing = { ah = { [7] = { 70, 1 } } } }, active = 600, chars = { ["A-R"] = true } }
+  eq(Q.View(db, { range = "all", now = NOW }).earned[1].copper, 70)
+  eq(Q.View(db, { range = "all", char = "A-R", now = NOW }).earned[1].copper, 70)
+  eq(#Q.View(db, { range = "all", char = "B-R", now = NOW }).earned, 0)
+  eq(#Q.View(db, { range = "week", now = NOW }).earned, 0)
+end)
+
+test("query: sessions list newest first with limit", function()
+  local db = newdb()
+  local a = S.Begin(db, "A-R", NOW - 3000, true, false)
+  S.Tick(a, NOW - 3000 + 120, false)
+  S.Record(db, a, { rec(1000, "loot", nil, nil, nil, "mob"), rec(-200, "repair", nil, nil, nil, nil) })
+  local b = S.Begin(db, "B-R", NOW - 2000, true, false)
+  local c = S.Begin(db, "A-R", NOW - 1000, true, false)
+  local l = Q.Sessions(db, "A-R", 5)
+  eq(#l, 2)
+  eq(l[1].id, c.id)
+  eq(l[2], { id = a.id, char = "A-R", start = NOW - 3000, active = 120, net = 800, earned = 1000, perHour = 30000 })
+  eq(#Q.Sessions(db, nil, 2), 2)
+  eq(Q.Sessions(db, nil, 2)[1].id, c.id)
+  eq(#Q.Sessions(db, nil), 3)
+end)

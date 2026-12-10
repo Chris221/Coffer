@@ -164,3 +164,13 @@ test("money: negative deltas by context", function()
   local r = attr(25, { kind = "merchant" })
   eq(r[1].cat, "vendor"); eq(r[1].o, "unknown")
 end)
+
+test("money: estimated tally entries carry est onto records", function()
+  local c = {}
+  T.Add(c, 9, { o = "unknown", n = 2, est = true })
+  T.Add(c, 9, { o = "herbing", n = 1, s = 3 })
+  local r = attr(30, { kind = "merchant", sold = { { 9, 3, 30 } } }, c)
+  eq(#r, 2)
+  eq(r[1].est, true)
+  eq(r[2].est, nil)
+end)

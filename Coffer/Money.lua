@@ -40,6 +40,7 @@ local function fromEntries(out, t, copper, itemID, entries, cat)
   local shares = split(copper, weights)
   for i, e in ipairs(entries) do
     local r = { t = t, d = shares[i], cat = cat, ch = cat, item = itemID, n = e.n, o = e.o, s = e.s }
+    if e.est then r.est = true end
     if e.cost then
       r.o = "bought"
       r.profit = shares[i] - e.cost * e.n

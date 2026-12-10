@@ -1,0 +1,225 @@
+-- Read-only views over saved data: earned by activity, spent by category, session list.
+-- All copper values are integers.
+local _, ns = ...
+local Query = {}
+ns.Query = Query
+local Format = {}
+ns.Format = Format
+
+local DAY = 86400
+local MIN_ACTIVE = 60
+
+-- 10520 -> "1g 05s 20c". Negative gets a leading "-". Zero parts are dropped except a lone "0c".
+function Format.Money(copper)
+  copper = math.floor(copper or 0)
+  local sign = ""
+  if copper < 0 then sign = "-"; copper = -copper end
+  local g = math.floor(copper / 10000)
+  local s = math.floor(copper / 100) % 100
+  local c = copper % 100
+  local parts = {}
+  if g > 0 then parts[#parts + 1] = g .. "g" end
+  if s > 0 then parts[#parts + 1] = (g > 0 and string.format("%02d", s) or tostring(s)) .. "s" end
+  if c > 0 then parts[#parts + 1] = ((g > 0 or s > 0) and string.format("%02d", c) or tostring(c)) .. "c" end
+  if #parts == 0 then return "0c" end
+  return sign .. table.concat(parts, " ")
+end
+
+local function dateFn()
+  return (type(date) == "function") and date or os.date
+end
+
+local function midnight(now)
+  local t = dateFn()("*t", now)
+  return os.time({ year = t.year, month = t.month, day = t.day, hour = 0, min = 0, sec = 0 })
+end
+
+local function dayStart(key)
+  local y, m, d = tostring(key):match("^(%d%d%d%d)(%d%d)(%d%d)$")
+  if not y then return 0 end
+  return os.time({ year = tonumber(y), month = tonumber(m), day = tonumber(d), hour = 0, min = 0, sec = 0 })
+end
+
+-- Latest session of a character: the open one, else the highest id.
+local function latestFor(db, char)
+  local open = db.open and db.open[char]
+  if open and db.sessions[open] then return db.sessions[open] end
+  local best
+  for _, s in pairs(db.sessions) do
+    if s.char == char and (not best or s.id > best.id) then best = s end
+  end
+  return best
+end
+
+-- Returns { list = {buckets with cash/activity/active}, ids = {sessionID = true}, days = {dayKey = true} }.
+local function pick(db, opts)
+  local range, char, now = opts.range or "all", opts.char, opts.now or os.time()
+  local sel = { list = {}, ids = {}, days = {} }
+  local function take(s)
+    sel.list[#sel.list + 1] = s
+    sel.ids[s.id] = true
+  end
+  if range == "session" then
+    if char then
+      local s = latestFor(db, char)
+      if s then take(s) end
+    else
+      local chars = {}
+      for _, s in pairs(db.sessions) do chars[s.char] = true end
+      for ch in pairs(chars) do take(latestFor(db, ch)) end
+    end
+    return sel
+  end
+  local since
+  if range == "today" then since = midnight(now)
+  elseif range == "week" then since = now - 7 * DAY end
+  for _, s in pairs(db.sessions) do
+    if (not char or s.char == char) and (not since or s.start >= since) then take(s) end
+  end
+  for key, d in pairs(db.days or {}) do
+    if (not char or (d.chars and d.chars[char])) and (not since or dayStart(key) >= since) then
+      sel.list[#sel.list + 1] = d
+      sel.days[key] = true
+    end
+  end
+  return sel
+end
+
+local function byCopper(a, b)
+  if a.copper ~= b.copper then return a.copper > b.copper end
+  return tostring(a.origin or a.cat or a.ch or a.itemID) < tostring(b.origin or b.cat or b.ch or b.itemID)
+end
+
+local function cashTotals(buckets)
+  local cashIn, spent, spentBy, tin, tout = 0, 0, {}, 0, 0
+  for _, b in ipairs(buckets) do
+    for cat, chans in pairs(b.cash or {}) do
+      for _, items in pairs(chans) do
+        for _, e in pairs(items) do
+          local c = e[1]
+          if cat == "transfer" then
+            if c > 0 then tin = tin + c else tout = tout - c end
+          elseif c > 0 then
+            cashIn = cashIn + c
+          elseif c < 0 then
+            spent = spent - c
+            spentBy[cat] = (spentBy[cat] or 0) - c
+          end
+        end
+      end
+    end
+  end
+  return cashIn, spent, spentBy, tin, tout
+end
+
+local function unsoldCounts(db, sel)
+  local counts = {}
+  local function visit(entries)
+    for _, e in ipairs(entries or {}) do
+      local s = e.s
+      if s and (sel.ids[s] or (db.sessionDay and sel.days[db.sessionDay[s]])) then
+        local key = (e.o or "unknown") .. (e.est and "*" or "")
+        counts[key] = (counts[key] or 0) + (e.n or 0)
+      end
+    end
+  end
+  for _, char in pairs(db.chars or {}) do
+    local t = char.tally
+    if t then
+      for _, list in pairs(t.bags or {}) do visit(list) end
+      for _, l in pairs(t.listed or {}) do visit(l.entries) end
+    end
+  end
+  return counts
+end
+
+local function earnedRows(sel, unsold)
+  local rows, byKey = {}, {}
+  for _, b in ipairs(sel.list) do
+    for key, chans in pairs(b.activity or {}) do
+      local row = byKey[key]
+      if not row then
+        local est = key:sub(-1) == "*"
+        row = { origin = est and key:sub(1, -2) or key, copper = 0, estimated = est,
+                chs = {}, its = {}, unsold = unsold[key] or 0 }
+        byKey[key] = row
+        rows[#rows + 1] = row
+      end
+      for ch, items in pairs(chans) do
+        for item, e in pairs(items) do
+          row.copper = row.copper + e[1]
+          row.chs[ch] = (row.chs[ch] or 0) + e[1]
+          if item ~= 0 then
+            local it = row.its[item]
+            if not it then it = { itemID = item, n = 0, copper = 0 }; row.its[item] = it end
+            it.n = it.n + e[2]
+            it.copper = it.copper + e[1]
+          end
+        end
+      end
+    end
+  end
+  local total = 0
+  for _, row in ipairs(rows) do
+    total = total + row.copper
+    row.channels = {}
+    for ch, c in pairs(row.chs) do row.channels[#row.channels + 1] = { ch = ch, copper = c } end
+    table.sort(row.channels, function(a, b)
+      if a.copper ~= b.copper then return a.copper > b.copper end
+      return a.ch < b.ch
+    end)
+    row.items = {}
+    for _, it in pairs(row.its) do row.items[#row.items + 1] = it end
+    table.sort(row.items, byCopper)
+    row.chs, row.its = nil, nil
+  end
+  table.sort(rows, byCopper)
+  return rows, total
+end
+
+local function perHour(earned, active)
+  if not active or active < MIN_ACTIVE then return nil end
+  return math.floor(earned * 3600 / active)
+end
+
+function Query.View(db, opts)
+  opts = opts or {}
+  local sel = pick(db, opts)
+  local active = 0
+  for _, b in ipairs(sel.list) do active = active + (b.active or 0) end
+  local earned, earnedTotal = earnedRows(sel, unsoldCounts(db, sel))
+  local cashIn, spentTotal, spentBy, tin, tout = cashTotals(sel.list)
+  local spent = {}
+  for cat, c in pairs(spentBy) do spent[#spent + 1] = { cat = cat, copper = c } end
+  table.sort(spent, byCopper)
+  return {
+    earned = earned,
+    spent = spent,
+    cashIn = cashIn,
+    net = cashIn - spentTotal,
+    active = active,
+    perHour = perHour(earnedTotal, active),
+    transfersIn = tin,
+    transfersOut = tout,
+  }
+end
+
+function Query.Sessions(db, char, limit)
+  local list = {}
+  for _, s in pairs(db.sessions) do
+    if not char or s.char == char then list[#list + 1] = s end
+  end
+  table.sort(list, function(a, b)
+    if a.start ~= b.start then return a.start > b.start end
+    return a.id > b.id
+  end)
+  local out = {}
+  for i, s in ipairs(list) do
+    if limit and i > limit then break end
+    local cashIn, spent = cashTotals({ s })
+    local _, earned = earnedRows({ list = { s }, ids = {}, days = {} }, {})
+    out[#out + 1] = { id = s.id, char = s.char, start = s.start, active = s.active,
+                      net = cashIn - spent, earned = earned, perHour = perHour(earned, s.active) }
+  end
+  return out
+end

@@ -136,3 +136,14 @@ test("sessions: event log capped at 2000", function()
   eq(db.events[1].t, 6)
   eq(db.events[2000].t, 2005)
 end)
+
+test("sessions: estimated records roll up under a starred origin key", function()
+  local db = newdb()
+  local s = S.Begin(db, "Me-R", 1000, true, false)
+  S.Record(db, s, {
+    { d = 40, cat = "vendor", ch = "vendor", item = 5, n = 1, o = "herbing", est = true },
+    { d = 60, cat = "vendor", ch = "vendor", item = 5, n = 2, o = "herbing" },
+  })
+  eq(s.activity["herbing*"].vendor[5], { 40, 1 })
+  eq(s.activity.herbing.vendor[5], { 60, 2 })
+end)

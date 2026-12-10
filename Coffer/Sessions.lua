@@ -72,7 +72,7 @@ function Sessions.Record(db, session, records)
     add(session.cash, rec.cat, ch, item, rec.d, n)
     if rec.o then
       local target = activityTarget(db, session, rec.s)
-      add(target.activity, rec.o, ch, item, rec.profit or rec.d, n)
+      add(target.activity, rec.est and (rec.o .. "*") or rec.o, ch, item, rec.profit or rec.d, n)
     end
     local copy = {}
     for k, v in pairs(rec) do copy[k] = v end
