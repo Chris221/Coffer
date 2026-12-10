@@ -375,23 +375,30 @@ local function build()
   who:SetScript("OnClick", function(self) openWhoMenu(self) end)
   f.who = who
 
-  -- Column headers and lists.
-  f.earnedHead = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  f.earnedHead:SetPoint("TOPLEFT", 16, -60)
-  f.spentHead = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  f.spentHead:SetPoint("TOPLEFT", 394, -60)
-  f.earned = makeList(f, "CofferEarnedScroll", 12, -78, 344, 214, { money = 210, note = true })
-  f.spent = makeList(f, "CofferSpentScroll", 390, -78, 194, 214, { money = 190 })
+  -- Content sits on its own frame above the template's Inset: a child frame (the Inset) draws over
+  -- every region of its parent, so text created on f itself would be hidden behind the Inset's Bg.
+  local body = _G.CreateFrame("Frame", nil, f)
+  body:SetAllPoints(f)
+  body:SetFrameLevel((f.Inset or f):GetFrameLevel() + 1)
+  f.body = body
 
-  f.footer = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  -- Column headers and lists.
+  f.earnedHead = body:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  f.earnedHead:SetPoint("TOPLEFT", 16, -60)
+  f.spentHead = body:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  f.spentHead:SetPoint("TOPLEFT", 394, -60)
+  f.earned = makeList(body, "CofferEarnedScroll", 12, -78, 344, 214, { money = 210, note = true })
+  f.spent = makeList(body, "CofferSpentScroll", 390, -78, 194, 214, { money = 190 })
+
+  f.footer = body:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
   f.footer:SetPoint("TOPLEFT", 16, -300)
-  f.transfers = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  f.transfers = body:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   f.transfers:SetPoint("TOPLEFT", 16, -318)
 
-  f.pastHead = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  f.pastHead = body:CreateFontString(nil, "OVERLAY", "GameFontNormal")
   f.pastHead:SetPoint("TOPLEFT", 16, -336)
   f.pastHead:SetText("Past sessions")
-  f.past = makeList(f, "CofferPastScroll", 12, -352, 572, 92, { money = 0 })
+  f.past = makeList(body, "CofferPastScroll", 12, -352, 572, 92, { money = 0 })
 
   -- Refresh while shown, throttled.
   local pending = false
