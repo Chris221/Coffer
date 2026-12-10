@@ -8,6 +8,7 @@ local FILES = {
   "test_money",
   "test_sessions",
   "test_alts",
+  "test_events",
 }
 
 local tests = {}

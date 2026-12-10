@@ -29,6 +29,9 @@ local function makeKey(input, defaultRealm)
   return normName(name) .. "-" .. realm
 end
 
+-- The normalized "Name-Realm" key, or nil. Does not touch the alt list.
+function Alts.Key(name, defaultRealm) return makeKey(name, defaultRealm) end
+
 function Alts.Learn(db, name, realm)
   local key = makeKey(name, realm)
   if key then db.alts[key] = true end

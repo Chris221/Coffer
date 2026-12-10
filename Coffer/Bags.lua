@@ -1,0 +1,193 @@
+local _, ns = ...
+
+-- Bag snapshots, pickups and in-transit items. The bag diff decides where each new item came
+-- from; decreases are left to the sale/post/send paths and to Reconcile. Uses the helpers that
+-- Events.lua puts on ns.Events (loaded after this file, used only at call time).
+local Bags = {}
+ns.Bags = Bags
+
+Bags.BAGS = { 0, 1, 2, 3, 4, 5 } -- backpack, four bags, reagent bag
+Bags.LOOT_WINDOW = 3   -- s: loot window entry -> bag increase
+Bags.CAST_WINDOW = 1   -- s: own tradeskill cast or container use -> bag increase
+Bags.SPEND_WINDOW = 2  -- s: AH spend -> bag increase
+Bags.TAKE_WINDOW = 3   -- s: inbox take / finished trade -> bag increase
+
+-- Bank containers: the classic bank, its bag slots, the reagent bank and the character bank tabs,
+-- whichever this client's Enum.BagIndex names; the pre-Enum numbers otherwise.
+function Bags.BankIDs(api)
+  local e = api.Enum and api.Enum.BagIndex
+  if type(e) ~= "table" then return { -1, 6, 7, 8, 9, 10, 11, 12, -3 } end
+  local ids, seen = {}, {}
+  local function add(v) if type(v) == "number" and not seen[v] then seen[v] = true; ids[#ids + 1] = v end end
+  add(e.Bank)
+  for i = 1, 7 do add(e["BankBag_" .. i]) end
+  add(e.Reagentbank)
+  for i = 1, 6 do add(e["CharacterBankTab_" .. i]) end
+  return ids
+end
+
+-- { [itemID] = count } over the given containers, or nil when the client cannot be asked.
+function Bags.Count(ids)
+  local E = ns.Events
+  local c = E.api.C_Container
+  if type(c) ~= "table" or type(c.GetContainerNumSlots) ~= "function"
+      or type(c.GetContainerItemInfo) ~= "function" then
+    return nil
+  end
+  local counts = {}
+  for _, bag in ipairs(ids) do
+    local slots = tonumber(E.ask(c.GetContainerNumSlots, bag)) or 0
+    for slot = 1, slots do
+      local info = E.ask(c.GetContainerItemInfo, bag, slot)
+      if type(info) == "table" then
+        local id, n = E.plain(info.itemID), E.plain(info.stackCount)
+        if type(id) == "number" and type(n) == "number" and n > 0 then
+          counts[id] = (counts[id] or 0) + n
+        end
+      end
+    end
+  end
+  return counts
+end
+
+function Bags.Merge(a, b)
+  local out = {}
+  for id, n in pairs(a or {}) do out[id] = n end
+  for id, n in pairs(b or {}) do out[id] = (out[id] or 0) + n end
+  return out
+end
+
+function Bags.Increases(prev, cur)
+  local out = {}
+  for id, n in pairs(cur) do
+    local d = n - (prev[id] or 0)
+    if d > 0 then out[id] = d end
+  end
+  return out
+end
+
+local function held(list)
+  local n = 0
+  for _, e in ipairs(list or {}) do n = n + e.n end
+  return n
+end
+
+-- Transit is db.transit[altKey][itemID] = entries, shaped like a tally's bags so Tally does the work.
+local function transitChar(db, key)
+  db.transit = db.transit or {}
+  db.transit[key] = db.transit[key] or {}
+  return { tally = { bags = db.transit[key], listed = {} } }
+end
+
+-- Move n of itemID from char's bags into transit for altKey.
+function Bags.ToTransit(db, char, altKey, itemID, n)
+  if not (altKey and itemID and n and n > 0) then return end
+  ns.Tally.Give(char, transitChar(db, altKey), itemID, n)
+end
+
+-- Add up to n of itemID from transit for key into char; returns how many were not in transit.
+function Bags.FromTransit(db, char, key, itemID, n)
+  local t = transitChar(db, key)
+  local have = math.min(n, held(t.tally.bags[itemID]))
+  if have > 0 then ns.Tally.Give(t, char, itemID, have) end
+  if next(db.transit[key]) == nil then db.transit[key] = nil end
+  return n - have
+end
+
+-- Put a returned auction back: listed entries first, then a guess for the rest.
+local function unlist(char, itemID, n)
+  local l = char.tally and char.tally.listed and char.tally.listed[itemID]
+  local back = math.min(n, held(l and l.entries))
+  if back > 0 then ns.Tally.Unlist(char, itemID, back) end
+  return n - back
+end
+
+-- One bag increase: n more of itemID than before. Returns nothing; adds to char's tally.
+function Bags.Pickup(char, itemID, n)
+  local E = ns.Events
+  local st, db = E.state, E.db()
+  local t = E.now()
+  local base = { s = st.session and st.session.id, c = st.charKey }
+  local function add(o, count, extra)
+    if count <= 0 then return end
+    local e = { o = o, n = count, s = base.s, c = base.c }
+    for k, v in pairs(extra or {}) do e[k] = v end
+    ns.Tally.Add(char, itemID, e)
+  end
+  local function guess(count) add(E.guess(itemID), count, { est = true }) end
+
+  -- 1. A loot window that held this item.
+  local p = st.pendingLoot[itemID]
+  if p and t - p.at <= Bags.LOOT_WINDOW then
+    st.pendingLoot[itemID] = nil
+    return add(p.o, n, { est = p.est or nil })
+  end
+  -- 2. Own tradeskill cast or a container opened from the bags, just now.
+  if st.craftAt and t - st.craftAt <= Bags.CAST_WINDOW then return add("crafted", n) end
+  if st.openedAt and t - st.openedAt <= Bags.CAST_WINDOW then return add("container", n) end
+  -- 3. The open context.
+  local kind = E.contextKind()
+  if kind == "merchant" then
+    local b = st.buys[itemID]
+    if b then return add("bought", n, { cost = b.cost }) end
+  elseif kind == "auction" then
+    local s = st.lastSpend
+    if s and t - s.at <= Bags.SPEND_WINDOW then
+      st.lastSpend = nil
+      return add("bought", n, { cost = math.floor(-s.delta / n) })
+    end
+  elseif kind == "quest" then
+    return add("quest", n)
+  elseif kind == "trade" then
+    local done = st.tradeDoneAt and t - st.tradeDoneAt <= Bags.TAKE_WINDOW
+    if not done then return end -- items moving in and out of the trade window
+    local rest = n
+    if st.tradeAlt then rest = Bags.FromTransit(db, char, st.charKey, itemID, n) end
+    return add("trade", rest)
+  elseif kind == "mail" then
+    local m = st.mailTake
+    if not (m and t - m.at <= Bags.TAKE_WINDOW) then return end -- attach/detach, not a pickup
+    if m.ahReturn then return guess(unlist(char, itemID, n)) end
+    if m.buyCost then return add("bought", n, { cost = m.buyCost }) end
+    local rest = n
+    if m.alt then rest = Bags.FromTransit(db, char, st.charKey, itemID, n) end
+    return add("mail", rest)
+  end
+  -- 4. Nothing known: guess from the item type.
+  guess(n)
+end
+
+-- Tally.Reconcile against bags plus the last seen bank. With the bank never seen, only raise.
+function Bags.Reconcile(char, bags)
+  local counts
+  if char.bankCounts then
+    counts = Bags.Merge(bags, char.bankCounts)
+  else
+    counts = Bags.Merge(bags, nil)
+    for id, list in pairs(char.tally and char.tally.bags or {}) do
+      local h = held(list)
+      if (counts[id] or 0) < h then counts[id] = h end
+    end
+  end
+  ns.Tally.Reconcile(char, counts, ns.Events.guess)
+end
+
+-- BAG_UPDATE_DELAYED (and bank changes): diff, pick up, snapshot, reconcile when quiet.
+function Bags.Update(char)
+  local E = ns.Events
+  local st = E.state
+  local bags = Bags.Count(Bags.BAGS)
+  if not bags then return end
+  if st.context.bank then
+    -- Moving between bags and bank is not a pickup; nothing arrives from outside at the bank.
+    local bank = Bags.Count(Bags.BankIDs(E.api))
+    if bank then char.bankCounts = bank end
+    char.bagCounts = bags
+    return
+  end
+  if char.bagCounts then
+    for id, n in pairs(Bags.Increases(char.bagCounts, bags)) do Bags.Pickup(char, id, n) end
+  end
+  char.bagCounts = bags
+  if E.contextKind() == "none" and not E.lootWaiting() then Bags.Reconcile(char, bags) end
+end

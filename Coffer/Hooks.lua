@@ -1,0 +1,183 @@
+local _, ns = ...
+
+-- Trade handlers and the hooks on client functions (merchant, mail, auction house). Split from
+-- Events.lua for size; uses its helpers. Last file in the toc: it wires everything up in game.
+local E = ns.Events
+local handlers, hooks, state = E.handlers, E.hooks, E.state
+local ask, plain, now, db, charData, isAlt = E.ask, E.plain, E.now, E.db, E.charData, E.isAlt
+local itemInfo, fullInfo, probe = E.itemInfo, E.fullInfo, E.probe
+
+-- Trade: the partner at TRADE_SHOW; items and money read once both accepted (before close).
+local function partnerName()
+  local name, realm = ask(E.api.UnitName, "NPC")
+  if type(name) ~= "string" then return nil end
+  if type(realm) == "string" and realm ~= "" then return name .. "-" .. realm end
+  return name
+end
+
+function handlers.TRADE_SHOW()
+  state.tradePartner, state.tradeSnap, state.tradeAlt = partnerName(), nil, false
+end
+
+function handlers.TRADE_ACCEPT_UPDATE(player, target)
+  if player ~= 1 or target ~= 1 then return end
+  local api = E.api
+  local snap = { items = {}, partner = state.tradePartner or partnerName(),
+    give = tonumber(ask(api.GetPlayerTradeMoney)) or 0, get = tonumber(ask(api.GetTargetTradeMoney)) or 0 }
+  for i = 1, (tonumber(api.MAX_TRADABLE_ITEMS) or 6) do
+    local id = itemInfo(ask(api.GetTradePlayerItemLink, i))
+    local _, _, n = ask(api.GetTradePlayerItemInfo, i)
+    if id then snap.items[#snap.items + 1] = { id, tonumber(n) or 1 } end
+  end
+  state.tradeSnap = snap
+  probe(string.format("trade accepted with %s: give %d, get %d, %d item(s) out",
+    tostring(snap.partner), snap.give, snap.get, #snap.items))
+end
+
+-- Closed after both accepted: taken as done. Items given to an alt go into transit.
+function handlers.TRADE_CLOSED()
+  local snap = state.tradeSnap
+  state.tradeSnap = nil
+  if not snap then return end
+  state.tradeDoneAt = now()
+  state.tradePartner = snap.partner
+  state.tradeAlt = isAlt(snap.partner)
+  local d, char = db(), charData()
+  if state.tradeAlt and d and char then
+    local key = ns.Alts.Key(snap.partner, state.realm)
+    for _, it in ipairs(snap.items) do ns.Bags.ToTransit(d, char, key, it[1], it[2]) end
+  end
+end
+
+-- Hooks (hooksecurefunc: they run right after the client function, before the server answers).
+
+function hooks.UseContainerItem(bag, slot)
+  local c = E.api.C_Container
+  local info = c and ask(c.GetContainerItemInfo, bag, slot)
+  if type(info) ~= "table" then return end
+  local id, n = plain(info.itemID), plain(info.stackCount)
+  if type(id) ~= "number" then return end
+  if state.context.merchant then
+    local sell = select(11, fullInfo(id))
+    if sell == 0 then return end -- known unsellable: no sale happens
+    n = tonumber(n) or 1
+    state.sold[#state.sold + 1] = { id, n, (tonumber(sell) or 0) * n }
+  elseif plain(info.hasLoot) then
+    state.openedAt = now()
+  end
+end
+
+function hooks.BuyMerchantItem(index)
+  local api = E.api
+  local id = ask(api.GetMerchantItemID, index)
+  local price, stack
+  local mf = api.C_MerchantFrame
+  local info = mf and ask(mf.GetItemInfo, index)
+  if type(info) == "table" then price, stack = plain(info.price), plain(info.stackCount) end
+  if type(price) ~= "number" then
+    local _, _, p, s = ask(api.GetMerchantItemInfo, index)
+    price, stack = p, s
+  end
+  if type(id) == "number" and type(price) == "number" then
+    stack = math.max(tonumber(stack) or 1, 1)
+    state.buys[id] = { cost = math.floor(price / stack) }
+  end
+end
+
+function hooks.RepairAllItems() state.repair = true end
+
+-- Auction mail without an invoice that brings a lot back (expired / cancelled), by the client's
+-- own subject formats; the English sender as a last resort.
+local function subjectPattern(fmt)
+  if type(fmt) ~= "string" then return nil end
+  local head, tail = fmt:match("^(.-)%%%d*%$?s(.*)$")
+  if not head or #head + #tail < 3 then return nil end
+  local function esc(s) return (s:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0")) end
+  return "^" .. esc(head) .. ".+" .. esc(tail) .. "$"
+end
+
+local function isAHReturn(subject, invoiceType, sender)
+  if invoiceType then return false end
+  if type(subject) == "string" then
+    for _, k in ipairs({ "AUCTION_EXPIRED_MAIL_SUBJECT", "AUCTION_REMOVED_MAIL_SUBJECT" }) do
+      local p = subjectPattern(E.api[k])
+      if p and subject:find(p) then return true end
+    end
+  end
+  return sender == "Auction House"
+end
+
+local function readMail(index)
+  local api = E.api
+  local _, _, sender, subject, money, cod = ask(api.GetInboxHeaderInfo, index)
+  local itype, name, _, bid, _, deposit, cut, _, _, _, count = ask(api.GetInboxInvoiceInfo, index)
+  return { sender = sender, subject = subject, money = tonumber(money) or 0, cod = tonumber(cod) or 0,
+    itype = itype, name = name, bid = tonumber(bid) or 0, deposit = tonumber(deposit) or 0,
+    cut = tonumber(cut) or 0, count = tonumber(count) or 1 }
+end
+
+-- Money taken from a mail: queued for the PLAYER_MONEY it causes. Never gated on having seen
+-- the invoice before: two identical sales are two sales.
+function hooks.TakeInboxMoney(index)
+  local m = readMail(index)
+  if m.itype == "seller" then
+    state.mailQueue[#state.mailQueue + 1] = { invoice = { name = m.name, count = m.count,
+      gross = m.bid, cut = m.cut, deposit = m.deposit } }
+  else
+    state.mailQueue[#state.mailQueue + 1] = { sender = m.sender }
+  end
+end
+
+-- Items taken from a mail: what the next bag increase is.
+function hooks.TakeInboxItem(index)
+  local m = readMail(index)
+  state.mailTake = {
+    at = now(), ahReturn = isAHReturn(m.subject, m.itype, m.sender),
+    buyCost = m.itype == "buyer" and m.count > 0 and math.floor(m.bid / m.count) or nil,
+    alt = isAlt(m.sender),
+  }
+  state.cod = m.cod > 0 or nil
+end
+
+function hooks.AutoLootMailItem(index)
+  if readMail(index).money > 0 then hooks.TakeInboxMoney(index) end
+  hooks.TakeInboxItem(index)
+end
+
+local function post(itemLocation, _, quantity)
+  state.ahAction = "post"
+  local api, char = E.api, charData()
+  local ci = api.C_Item
+  local id = ci and ask(ci.GetItemID, itemLocation)
+  quantity = tonumber(quantity)
+  if not (char and type(id) == "number" and quantity and quantity > 0) then return end
+  local name = (ci and ask(ci.GetItemName, itemLocation)) or fullInfo(id)
+  ns.Tally.List(char, id, name, quantity)
+  state.lastPost = { id = id, n = quantity }
+end
+hooks.PostItem = post
+hooks.PostCommodity = post
+hooks.ConfirmPostItem = post
+hooks.ConfirmPostCommodity = post
+
+-- The client stopped the post to ask for confirmation: it has not gone up (yet).
+function handlers.AUCTION_HOUSE_POST_WARNING()
+  local p, char = state.lastPost, charData()
+  state.lastPost = nil
+  if p and char then ns.Tally.Unlist(char, p.id, p.n) end
+end
+
+-- Mail to an alt: the attachments' tally entries travel with them.
+function hooks.SendMail(recipient)
+  state.recipient = recipient
+  local d, char = db(), charData()
+  if not (d and char and isAlt(recipient)) then return end
+  local api = E.api
+  local key = ns.Alts.Key(recipient, state.realm)
+  for i = 1, (tonumber(api.ATTACHMENTS_MAX_SEND) or 12) do
+    local _, id, _, count = ask(api.GetSendMailItem, i)
+    if type(id) == "number" then ns.Bags.ToTransit(d, char, key, id, tonumber(count) or 1) end
+  end
+end
+
+if _G.CreateFrame then E.Wire() end

@@ -1,0 +1,403 @@
+require("fake_wow")
+
+local function intD(list)
+  for _, e in ipairs(list) do
+    truthy(math.type == nil or math.type(e.d) == "integer", "d must be integer copper")
+  end
+end
+
+-- Loot window with the given slots, then close it.
+local function loot(w, slots)
+  w.loot = slots
+  w:fire("LOOT_READY", false)
+  w:fire("LOOT_OPENED", false)
+end
+
+test("events: vendor visit records sale and buy", function()
+  local w = new_world({ money = 1000 })
+  w:login()
+  w:add(2589, 5)
+  w.merchant[1] = { id = 159, price = 25, stack = 5 }
+  w:fire("MERCHANT_SHOW")
+  w:sell(2589)
+  w:buy(1)
+  w:fire("MERCHANT_CLOSED")
+  local sale = w:events("vendor")
+  eq(#sale, 1)
+  eq(sale[1].d, 65)
+  eq(sale[1].item, 2589)
+  eq(sale[1].n, 5)
+  local buy = w:events("vendorbuy")
+  eq(#buy, 1)
+  eq(buy[1].d, -25)
+  eq(w:char().tally.bags[2589], nil)
+  eq(w:char().tally.bags[159], { { o = "bought", n = 5, cost = 5, s = w:session().id, c = "Mainy-Realm" } })
+  eq(w:recordedSum(), w.money - 1000)
+end)
+
+test("events: merchant burst of sales before money is credited per item", function()
+  local w = new_world({ money = 0 })
+  w:login()
+  w:add(2589, 2)
+  w:add(4470, 3)
+  w:fire("MERCHANT_SHOW")
+  -- A junk seller sells both stacks before the first PLAYER_MONEY arrives.
+  w.hooks.UseContainerItem(0, w:slotOf(2589))
+  w.hooks.UseContainerItem(0, w:slotOf(4470))
+  w:remove(2589, 2); w:remove(4470, 3)
+  w:pay(26)
+  w:pay(15)
+  local sales = w:events("vendor")
+  eq(#sales, 2)
+  eq({ sales[1].item, sales[1].d }, { 2589, 26 })
+  eq({ sales[2].item, sales[2].d }, { 4470, 15 })
+  eq(#w:events("other"), 0)
+end)
+
+test("events: repair at merchant is repair", function()
+  local w = new_world({ money = 500 })
+  w:login()
+  w:fire("MERCHANT_SHOW")
+  w.hooks.RepairAllItems()
+  w:pay(-120)
+  w:fire("MERCHANT_CLOSED")
+  eq(w:events("repair")[1].d, -120)
+end)
+
+-- Post 10 Silverleaf at the AH; returns the world with the herbs listed.
+local function postHerbs(w, qty, times)
+  w:add(765, qty * (times or 1))
+  w:fire("AUCTION_HOUSE_SHOW")
+  for _ = 1, times or 1 do
+    w.hooks.PostItem({ id = 765 }, 1, qty)
+    w:remove(765, qty, false)
+    w:pay(-30)
+  end
+  w:fire("BAG_UPDATE_DELAYED")
+  w:fire("AUCTION_HOUSE_CLOSED")
+end
+
+local function saleMail(qty)
+  return { sender = "Auction House", subject = "Auction successful: Silverleaf", money = 1000 - 50 + 30,
+    invoice = { type = "seller", name = "Silverleaf", bid = 1000, deposit = 30, cut = 50, count = qty } }
+end
+
+test("events: mailbox AH sale recorded once on take", function()
+  local w = new_world({ money = 1000 })
+  w:login()
+  postHerbs(w, 10)
+  eq(#w:events("ahdeposit"), 1)
+  truthy(w:char().tally.listed[765], "herbs listed")
+  w.inbox[1] = saleMail(10)
+  w:fire("MAIL_SHOW")
+  w:fire("MAIL_INBOX_UPDATE")
+  w:fire("MAIL_INBOX_UPDATE")
+  eq(#w:events("ah"), 0, "reading the inbox records nothing")
+  w.hooks.TakeInboxMoney(1)
+  w:pay(980)
+  table.remove(w.inbox, 1)
+  w:fire("MAIL_INBOX_UPDATE")
+  w:fire("MAIL_CLOSED")
+  local ah = w:events("ah")
+  eq(#ah, 1)
+  eq(ah[1].d, 950)
+  eq(ah[1].item, 765)
+  eq(ah[1].n, 10)
+  eq(#w:events("ahdeposit"), 2)
+  eq(w:char().tally.listed[765], nil)
+  eq(w:recordedSum(), w.money - 1000)
+end)
+
+test("events: two identical AH sales both count", function()
+  local w = new_world({ money = 0 })
+  w:login()
+  postHerbs(w, 5, 2)
+  w.inbox[1] = saleMail(5)
+  w.inbox[2] = saleMail(5)
+  w:fire("MAIL_SHOW")
+  w.hooks.TakeInboxMoney(1)
+  w:pay(980)
+  w.hooks.TakeInboxMoney(2)
+  w:pay(980)
+  w:fire("MAIL_CLOSED")
+  local ah = w:events("ah")
+  eq(#ah, 2)
+  eq(ah[1].d + ah[2].d, 1900)
+  eq({ ah[1].n, ah[2].n }, { 5, 5 })
+  eq(w:char().tally.listed[765], nil)
+  eq(#w:events("other"), 0)
+end)
+
+test("events: money change at login vs stored is other", function()
+  local w = new_world({ money = 1000 })
+  w:login()
+  eq(#w:events(), 0)
+  local w2 = new_world({ money = 1500, db = w:db() })
+  w2:login()
+  local other = w2:events("other")
+  eq(#other, 1)
+  eq(other[1].d, 500)
+  -- A reload with the same money adds nothing.
+  w2:fire("PLAYER_ENTERING_WORLD", false, true)
+  eq(#w2:events("other"), 1)
+  eq(w2:char().lastMoney, 1500)
+end)
+
+test("events: money before entering the world is not lost", function()
+  local w = new_world({ money = 100 })
+  w:fire("ADDON_LOADED", "Coffer")
+  w:pay(5)
+  w:fire("PLAYER_ENTERING_WORLD", true, false)
+  w:pay(7)
+  eq(w:recordedSum(), 7, "no stored money: the first login seeds it")
+end)
+
+test("events: looted herb added to tally with herbing origin and session", function()
+  local w = new_world()
+  w:login()
+  w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 2366)
+  w:wait(0.3)
+  loot(w, { { id = 765, n = 3, guid = "GameObject-0-1-2-3-4-5" } })
+  w:wait(0.2)
+  w:add(765, 3)
+  w:fire("LOOT_CLOSED")
+  eq(w:char().tally.bags[765], { { o = "herbing", n = 3, s = w:session().id, c = "Mainy-Realm" } })
+end)
+
+test("events: looted coins credit the loot origin", function()
+  local w = new_world({ money = 10 })
+  w:login()
+  loot(w, { { n = 0, guid = "Creature-0-1-2-3-4-5" } })
+  w:pay(37)
+  w:fire("LOOT_CLOSED")
+  local r = w:events("loot")
+  eq(#r, 1)
+  eq(r[1].o, "mob")
+  eq(r[1].s, w:session().id)
+end)
+
+test("events: bought item carries integer cost and resale records profit", function()
+  local w = new_world({ money = 1000 })
+  w:login()
+  w.merchant[1] = { id = 4470, price = 10, stack = 3 }
+  w:fire("MERCHANT_SHOW")
+  w:buy(1)
+  local e = w:char().tally.bags[4470][1]
+  eq(e.o, "bought")
+  eq(e.cost, 3)
+  truthy(math.type == nil or math.type(e.cost) == "integer", "cost must be an integer")
+  w:sell(4470)
+  w:fire("MERCHANT_CLOSED")
+  local sale = w:events("vendor")[1]
+  eq(sale.d, 15)
+  eq(sale.o, "bought")
+  eq(sale.profit, 15 - 9)
+end)
+
+test("events: AH buy carries cost from the money spent", function()
+  local w = new_world({ money = 1000 })
+  w:login()
+  w:fire("AUCTION_HOUSE_SHOW")
+  w:pay(-301)
+  w:add(2318, 2)
+  w:fire("AUCTION_HOUSE_CLOSED")
+  eq(w:events("ahbuy")[1].d, -301)
+  eq(w:char().tally.bags[2318][1].o, "bought")
+  eq(w:char().tally.bags[2318][1].cost, 150)
+end)
+
+test("events: AH buy collected from a buyer mail is bought", function()
+  local w = new_world({ money = 0 })
+  w:login()
+  w.inbox[1] = { sender = "Auction House", subject = "Auction won: Light Leather", items = { { id = 2318, n = 4 } },
+    invoice = { type = "buyer", name = "Light Leather", bid = 403, deposit = 0, cut = 0, count = 4 } }
+  w:fire("MAIL_SHOW")
+  w.hooks.TakeInboxItem(1, 1)
+  w:add(2318, 4)
+  w:fire("MAIL_CLOSED")
+  eq(w:char().tally.bags[2318][1].o, "bought")
+  eq(w:char().tally.bags[2318][1].cost, 100)
+end)
+
+test("events: expired auction mail puts items back from listed", function()
+  local w = new_world({ money = 1000 })
+  w:login()
+  w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 2366)
+  loot(w, { { id = 765, n = 5, guid = "GameObject-0-1-2-3-4-5" } })
+  w:add(765, 5)
+  w:fire("LOOT_CLOSED")
+  w:wait(5)
+  w:fire("AUCTION_HOUSE_SHOW")
+  w.hooks.PostItem({ id = 765 }, 1, 5)
+  w:remove(765, 5)
+  w:fire("AUCTION_HOUSE_CLOSED")
+  w.api.AUCTION_EXPIRED_MAIL_SUBJECT = "Auction expired: %s"
+  w.inbox[1] = { sender = "Auction House", subject = "Auction expired: Silverleaf", items = { { id = 765, n = 5 } } }
+  w:fire("MAIL_SHOW")
+  w.hooks.TakeInboxItem(1, 1)
+  w:add(765, 5)
+  w:fire("MAIL_CLOSED")
+  eq(w:char().tally.listed[765], nil)
+  eq(w:char().tally.bags[765][1].o, "herbing")
+  eq(w:char().tally.bags[765][1].n, 5)
+end)
+
+test("events: items mailed to alt keep origin", function()
+  local w = new_world({ money = 1000 })
+  w:login()
+  w.ns.Alts.Add(w:db(), "Alty", "Realm")
+  w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 2366)
+  loot(w, { { id = 765, n = 3, guid = "GameObject-0-1-2-3-4-5" } })
+  w:add(765, 3)
+  w:fire("LOOT_CLOSED")
+  local mainSession = w:session().id
+  w:wait(10)
+  w:fire("MAIL_SHOW")
+  w.send[1] = { id = 765, n = 3 }
+  w:remove(765, 3)                     -- attaching takes it out of the bag
+  w.hooks.SendMail("Alty", "herbs", "")
+  w.send = {}
+  w:pay(-30)
+  w:fire("MAIL_CLOSED")
+  eq(w:events("transfer")[1].d, -30, "postage to an alt is a transfer")
+  eq(w:char().tally.bags[765], nil)
+
+  local alt = new_world({ name = "Alty", money = 50, db = w:db() })
+  alt:login()
+  alt.inbox[1] = { sender = "Mainy", subject = "herbs", items = { { id = 765, n = 3 } } }
+  alt:fire("MAIL_SHOW")
+  alt.hooks.TakeInboxItem(1, 1)
+  alt:add(765, 3)
+  alt:fire("MAIL_CLOSED")
+  eq(alt:char().tally.bags[765], { { o = "herbing", n = 3, s = mainSession, c = "Mainy-Realm" } })
+  eq(w:db().transit["Alty-Realm"] and w:db().transit["Alty-Realm"][765], nil)
+end)
+
+test("events: attaching and detaching mail items is not a pickup", function()
+  local w = new_world()
+  w:login()
+  w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 2366)
+  loot(w, { { id = 765, n = 3, guid = "GameObject-0-1-2-3-4-5" } })
+  w:add(765, 3)
+  w:fire("LOOT_CLOSED")
+  w:wait(10)
+  w:fire("MAIL_SHOW")
+  w:remove(765, 3)
+  w:add(765, 3)
+  w:fire("MAIL_CLOSED")
+  w:fire("BAG_UPDATE_DELAYED")
+  eq(w:char().tally.bags[765], { { o = "herbing", n = 3, s = w:session().id, c = "Mainy-Realm" } })
+end)
+
+test("events: quest reward item is quest", function()
+  local w = new_world({ money = 0 })
+  w:login()
+  w:fire("QUEST_COMPLETE")
+  w:wait(5)
+  w:pay(3)
+  eq(w:events("other")[1].d, 3, "QUEST_COMPLETE alone is not a quest context")
+  w:fire("QUEST_TURNED_IN", 1, 100, 250)
+  w:pay(250)
+  w:add(2318, 1)
+  eq(w:events("quest")[1].d, 250)
+  eq(w:char().tally.bags[2318][1].o, "quest")
+end)
+
+test("events: crafted item within 1s of an own tradeskill cast", function()
+  local w = new_world()
+  w:login()
+  w:fire("TRADE_SKILL_SHOW")
+  w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 2963)
+  w:wait(0.5)
+  w:add(4470, 1)
+  w:fire("TRADE_SKILL_CLOSE")
+  eq(w:char().tally.bags[4470][1].o, "crafted")
+end)
+
+test("events: trade with a stranger", function()
+  local w = new_world({ money = 0 })
+  w:login()
+  w.tradePartner = "Stranger"
+  w:fire("TRADE_SHOW")
+  w.tradeIn[1] = { id = 2318, n = 2 }
+  w.tradeMoneyIn = 500
+  w:fire("TRADE_ACCEPT_UPDATE", 1, 1)
+  w:fire("TRADE_CLOSED")
+  w:pay(500)
+  w:add(2318, 2)
+  eq(w:events("trade")[1].d, 500)
+  eq(w:char().tally.bags[2318][1].o, "trade")
+end)
+
+test("events: wallet invariant over a scripted session", function()
+  local w = new_world({ money = 5000 })
+  local start = w.money
+  w:login()                                                          -- 1
+  w.ns.Alts.Add(w:db(), "Alty", "Realm")
+  loot(w, { { n = 0, guid = "Creature-0-1-2-3-4-5" }, { id = 2589, n = 4, guid = "Creature-0-1-2-3-4-5" } })
+  w:pay(37)                                                          -- 2
+  w:add(2589, 4)                                                     -- 3
+  w:fire("LOOT_CLOSED")
+  w:wait(5)
+  w.merchant[1] = { id = 159, price = 25, stack = 5 }
+  w:fire("MERCHANT_SHOW")                                            -- 4
+  w:sell(2589)                                                       -- 5
+  w:buy(1)                                                           -- 6
+  w.hooks.RepairAllItems(); w:pay(-120)                              -- 7
+  w:fire("MERCHANT_CLOSED")                                          -- 8
+  w:fire("QUEST_TURNED_IN", 1, 100, 250); w:pay(250)                 -- 9
+  w:wait(5)
+  w:fire("TAXIMAP_OPENED"); w:pay(-45); w:fire("TAXIMAP_CLOSED")     -- 10
+  w:fire("TRAINER_SHOW"); w:pay(-100); w:fire("TRAINER_CLOSED")      -- 11
+  postHerbs(w, 10)                                                   -- 12
+  w:fire("AUCTION_HOUSE_SHOW"); w:pay(-300); w:add(2318, 2)          -- 13
+  w:fire("AUCTION_HOUSE_CLOSED")                                     -- 14
+  w.inbox[1] = saleMail(10)
+  w.inbox[2] = { sender = "Friend", subject = "gift", money = 77 }
+  w:fire("MAIL_SHOW")
+  w.hooks.TakeInboxMoney(1); w:pay(980)                              -- 15
+  w.hooks.TakeInboxMoney(2); w:pay(77)                               -- 16
+  w.hooks.SendMail("Stranger", "hi", ""); w:pay(-30)                 -- 17
+  w.hooks.SendMail("Alty", "gold", ""); w:pay(-1030)                 -- 18
+  w:fire("MAIL_CLOSED")
+  w.tradePartner = "Stranger"
+  w:fire("TRADE_SHOW"); w.tradeMoneyIn = 500
+  w:fire("TRADE_ACCEPT_UPDATE", 1, 1); w:fire("TRADE_CLOSED")
+  w:pay(500)                                                         -- 19
+  w:wait(10)
+  w:pay(3)                                                           -- 20
+  local all = w:events()
+  truthy(#all >= 15, "a record per money change, got " .. #all)
+  intD(all)
+  eq(w:recordedSum(), w.money - start)
+  eq(w:events("transfer")[1].d, -1030)
+  eq(w:events("mail")[1].d, 77)
+  eq(w:events("postage")[1].d, -30)
+  eq(w:events("flight")[1].d, -45)
+  eq(w:events("training")[1].d, -100)
+end)
+
+test("events: handler errors are not swallowed", function()
+  local w = new_world()
+  w.ns.Events.handlers.COFFER_TEST_EVENT = function() error("boom") end
+  local ok, err = pcall(w.fire, w, "COFFER_TEST_EVENT")
+  eq(ok, false)
+  truthy(tostring(err):find("boom"), "error reaches the caller")
+end)
+
+test("events: missing APIs do not error", function()
+  local w = new_world({ money = 10 })
+  w:login()
+  for k in pairs(w.api) do
+    if k ~= "CofferDB" then w.api[k] = nil end
+  end
+  for _, e in ipairs({ "PLAYER_MONEY", "BAG_UPDATE_DELAYED", "LOOT_OPENED", "MERCHANT_SHOW",
+      "MAIL_SHOW", "TRADE_ACCEPT_UPDATE", "TRADE_CLOSED", "PLAYER_ENTERING_WORLD", "BANKFRAME_OPENED" }) do
+    w:fire(e)
+  end
+  w.hooks.UseContainerItem(0, 1)
+  w.hooks.TakeInboxMoney(1)
+  w.hooks.PostItem({ id = 765 }, 1, 1)
+  w.hooks.SendMail("Alty")
+  w.hooks.BuyMerchantItem(1, 1)
+end)

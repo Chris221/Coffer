@@ -1,0 +1,196 @@
+-- A small fake WoW client for the event tests: one bag, money, a clock, a merchant, a mailbox,
+-- a loot window and a trade window. Each new_world() loads a fresh copy of the addon (state is
+-- file-local) and points ns.Events.api at the fake. Drive it with w:fire(event, ...); call the
+-- hook handlers directly through w.hooks (the game would call them via hooksecurefunc, i.e. right
+-- after the real function ran and before the server answered).
+
+local FILES = { "Core", "Origin", "Tally", "Money", "Sessions", "Alts", "Bags", "Events", "Hooks" }
+
+local ITEMS = {
+  [765] = { name = "Silverleaf", class = 7, sub = 9, quality = 1, sell = 5 },
+  [2589] = { name = "Linen Cloth", class = 7, sub = 5, quality = 1, sell = 13 },
+  [159] = { name = "Refreshing Spring Water", class = 0, sub = 5, quality = 1, sell = 1 },
+  [4470] = { name = "Simple Wood", class = 7, sub = 11, quality = 1, sell = 5 },
+  [2318] = { name = "Light Leather", class = 7, sub = 6, quality = 1, sell = 15 },
+}
+
+local function idOf(item)
+  if type(item) == "number" then return item end
+  if type(item) == "string" then return tonumber(item) or tonumber(item:match("item:(%d+)")) end
+  return nil
+end
+
+function new_world(opts)
+  opts = opts or {}
+  local ns = {}
+  for _, f in ipairs(FILES) do load_addon(ns, "Coffer/" .. f .. ".lua") end
+
+  local w = {
+    ns = ns, items = ITEMS, hooks = ns.Events.hooks, clock = 1000, money = opts.money or 0,
+    name = opts.name or "Mainy", realm = "Realm",
+    bag = {},        -- slot -> { id, n, hasLoot }
+    merchant = {},   -- index -> { id, price, stack }
+    inbox = {},      -- index -> { sender, subject, money, cod, invoice = {...}, items = { {id, n} } }
+    loot = {},       -- slot -> { id = nil for coin, n, guid }
+    send = {},       -- attachment index -> { id, n }
+    tradeOut = {}, tradeIn = {}, tradePartner = nil,
+  }
+
+  local api = { CofferDB = opts.db }
+  w.api = api
+  api.GetTime = function() return w.clock end
+  api.time = function() return 1700000000 + math.floor(w.clock) end
+  api.GetMoney = function() return w.money end
+  api.UnitName = function(unit)
+    if unit == "player" then return w.name end
+    if unit == "NPC" then return w.tradePartner end
+  end
+  api.GetRealmName = function() return w.realm end
+  api.UnitIsAFK = function() return false end
+
+  api.C_Container = {
+    GetContainerNumSlots = function(bag) return bag == 0 and 32 or 0 end,
+    GetContainerItemInfo = function(bag, slot)
+      local s = bag == 0 and w.bag[slot]
+      if s then return { itemID = s.id, stackCount = s.n, hasLoot = s.hasLoot } end
+    end,
+  }
+  api.GetItemInfoInstant = function(item)
+    local id = idOf(item)
+    local it = ITEMS[id]
+    if not it then return nil end
+    return id, "", "", "", 0, it.class, it.sub
+  end
+  api.GetItemInfo = function(item)
+    local id = idOf(item)
+    local it = ITEMS[id]
+    if not it then return nil end
+    return it.name, "item:" .. id, it.quality, 1, 1, "", "", 20, "", 0, it.sell
+  end
+  api.C_Item = {
+    GetItemID = function(loc) return loc.id end,
+    GetItemName = function(loc) return ITEMS[loc.id] and ITEMS[loc.id].name end,
+  }
+
+  api.GetMerchantItemID = function(i) return w.merchant[i] and w.merchant[i].id end
+  api.GetMerchantItemInfo = function(i)
+    local m = w.merchant[i]
+    if m then return ITEMS[m.id].name, 0, m.price, m.stack end
+  end
+
+  api.GetInboxHeaderInfo = function(i)
+    local m = w.inbox[i]
+    if m then return nil, nil, m.sender, m.subject, m.money or 0, m.cod or 0, 30, m.items ~= nil end
+  end
+  api.GetInboxInvoiceInfo = function(i)
+    local v = w.inbox[i] and w.inbox[i].invoice
+    if v then return v.type, v.name, "Buyer", v.bid, v.bid, v.deposit, v.cut, 0, 0, 0, v.count end
+  end
+  api.GetSendMailItem = function(i)
+    local s = w.send[i]
+    if s then return ITEMS[s.id].name, s.id, 0, s.n end
+  end
+
+  api.GetNumLootItems = function() return #w.loot end
+  api.GetLootSlotLink = function(slot)
+    local l = w.loot[slot]
+    if l and l.id then return "item:" .. l.id end
+  end
+  api.GetLootSlotInfo = function(slot)
+    local l = w.loot[slot]
+    if l then return 0, l.id and ITEMS[l.id].name or "Coins", l.n, nil, l.id and ITEMS[l.id].quality or 0 end
+  end
+  api.GetLootSourceInfo = function(slot)
+    local l = w.loot[slot]
+    if l then return l.guid, l.n end
+  end
+  api.IsFishingLoot = function() return false end
+
+  api.GetTradePlayerItemLink = function(i) return w.tradeOut[i] and ("item:" .. w.tradeOut[i].id) end
+  api.GetTradePlayerItemInfo = function(i)
+    local t = w.tradeOut[i]
+    if t then return ITEMS[t.id].name, 0, t.n end
+  end
+  api.GetTradeTargetItemLink = function(i) return w.tradeIn[i] and ("item:" .. w.tradeIn[i].id) end
+  api.GetTradeTargetItemInfo = function(i)
+    local t = w.tradeIn[i]
+    if t then return ITEMS[t.id].name, 0, t.n end
+  end
+  api.GetPlayerTradeMoney = function() return w.tradeMoneyOut or 0 end
+  api.GetTargetTradeMoney = function() return w.tradeMoneyIn or 0 end
+
+  ns.Events.api = api
+
+  function w:fire(event, ...) return ns.Events.Dispatch(event, ...) end
+  function w:wait(dt) self.clock = self.clock + dt end
+  function w:login(initial)
+    self:fire("ADDON_LOADED", "Coffer")
+    self:fire("PLAYER_ENTERING_WORLD", initial ~= false, false)
+  end
+  function w:db() return self.api.CofferDB end
+  function w:key() return self.name .. "-" .. self.realm end
+  function w:char() return self:db().chars[self:key()] end
+  function w:session() return self.ns.state.session end
+  function w:slotOf(id)
+    for slot = 1, 32 do
+      if self.bag[slot] and self.bag[slot].id == id then return slot end
+    end
+  end
+  function w:count(id)
+    local s = self:slotOf(id)
+    return s and self.bag[s].n or 0
+  end
+  -- Put n of an item in the bag (one slot per item id) and let the client settle.
+  function w:add(id, n, settle)
+    local s = self:slotOf(id)
+    if s then
+      self.bag[s].n = self.bag[s].n + n
+    else
+      for slot = 1, 32 do
+        if not self.bag[slot] then self.bag[slot] = { id = id, n = n }; break end
+      end
+    end
+    if settle ~= false then self:fire("BAG_UPDATE_DELAYED") end
+  end
+  function w:remove(id, n, settle)
+    local s = self:slotOf(id)
+    self.bag[s].n = self.bag[s].n - n
+    if self.bag[s].n <= 0 then self.bag[s] = nil end
+    if settle ~= false then self:fire("BAG_UPDATE_DELAYED") end
+  end
+  -- Money changes by d copper; PLAYER_MONEY fires.
+  function w:pay(d)
+    self.money = self.money + d
+    self:fire("PLAYER_MONEY")
+  end
+  -- Sell a whole stack at the open merchant the way the client does it.
+  function w:sell(id)
+    local slot = self:slotOf(id)
+    local n = self.bag[slot].n
+    self.hooks.UseContainerItem(0, slot)
+    self:remove(id, n, false)
+    self:pay(ITEMS[id].sell * n)
+    self:fire("BAG_UPDATE_DELAYED")
+  end
+  -- Buy merchant row i once.
+  function w:buy(i)
+    local m = self.merchant[i]
+    self.hooks.BuyMerchantItem(i, 1)
+    self:pay(-m.price)
+    self:add(m.id, m.stack)
+  end
+  -- Recorded events for this db, optionally filtered by category.
+  function w:events(cat)
+    local out = {}
+    for _, e in ipairs(self:db().events) do
+      if not cat or e.cat == cat then out[#out + 1] = e end
+    end
+    return out
+  end
+  function w:recordedSum()
+    local s = 0
+    for _, e in ipairs(self:db().events) do s = s + e.d end
+    return s
+  end
+  return w
+end

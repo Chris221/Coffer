@@ -15,4 +15,6 @@ Tally.lua
 Money.lua
 Sessions.lua
 Alts.lua
+Bags.lua
 Events.lua
+Hooks.lua
