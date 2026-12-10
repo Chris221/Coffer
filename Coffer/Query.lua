@@ -159,6 +159,13 @@ local function earnedRows(sel, unsold)
       end
     end
   end
+  for key, n in pairs(unsold) do
+    if n > 0 and not byKey[key] then
+      local est = key:sub(-1) == "*"
+      rows[#rows + 1] = { origin = est and key:sub(1, -2) or key, copper = 0, estimated = est,
+                          chs = {}, its = {}, unsold = n }
+    end
+  end
   local total = 0
   for _, row in ipairs(rows) do
     total = total + row.copper

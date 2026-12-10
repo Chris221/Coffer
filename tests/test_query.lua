@@ -187,3 +187,23 @@ test("query: sessions list newest first with limit", function()
   eq(Q.Sessions(db, nil, 2)[1].id, c.id)
   eq(#Q.Sessions(db, nil), 3)
 end)
+
+test("query: unsold with no sales still gets a zero-copper row, sorted last", function()
+  local db = newdb()
+  local a = S.Begin(db, "Me-R", NOW - 500, true, false)
+  S.Record(db, a, { rec(100, "loot", nil, nil, nil, "mob") })
+  db.chars["Me-R"] = { tally = { bags = {
+    [5] = { { o = "herbing", n = 40, s = a.id } },
+    [6] = { { o = "herbing", n = 3, s = a.id, est = true } },
+  }, listed = {} } }
+  local v = Q.View(db, { range = "session", char = "Me-R", now = NOW })
+  eq(#v.earned, 3)
+  eq(v.earned[1].origin, "mob")
+  eq(v.earned[2].copper, 0); eq(v.earned[3].copper, 0)
+  local by = {}
+  for _, r in ipairs(v.earned) do by[r.origin .. (r.estimated and "*" or "")] = r end
+  eq(by.herbing.unsold, 40); eq(by.herbing.estimated, false)
+  eq(by["herbing*"].unsold, 3); eq(by["herbing*"].estimated, true)
+  eq(by.herbing.channels, {}); eq(by.herbing.items, {})
+  eq(v.cashIn, 100)
+end)
