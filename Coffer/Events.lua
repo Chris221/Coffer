@@ -3,7 +3,8 @@ local _, ns = ...
 -- Glue between the WoW API and the pure logic. Every API read goes through E.api (the game's _G,
 -- or a fake in tests) and through ask(), so a missing API or a secret value (WoW: Forever restricts
 -- addons like Midnight does) reads as nil. Coffer's own logic is never wrapped in pcall: its errors
--- reach the game's error handler (and Snag).
+-- reach the game's error handler (and Snag). Hooks are run through xpcall with that same handler
+-- (E.RunHook), so an error there is still reported but cannot break the client call it hooks.
 
 local E = { api = _G, handlers = {}, hooks = {} }
 ns.Events = E
@@ -470,6 +471,20 @@ local function registerSlash()
 end
 registerSlash()
 
+-- Run one hook. Hooks run inside other code's calls (Scrap's sell loop, Open All, a bag click), so
+-- a Coffer error must not stop that caller: it goes to the game's error handler (fetched now, so
+-- Snag sees it) and the caller carries on. Event handlers stay unprotected.
+function E.RunHook(name, ...)
+  local fn = hooks[name]
+  if not fn then return end
+  local handler = E.api.geterrorhandler
+  handler = type(handler) == "function" and handler()
+  if type(handler) ~= "function" then return fn(...) end
+  local n = select("#", ...)
+  local args = { ... }
+  xpcall(function() fn(unpack(args, 1, n)) end, handler)
+end
+
 -- Wire up inside the game. Called by Hooks.lua, the last file, once every handler exists.
 function E.Wire()
   local frame = _G.CreateFrame("Frame")
@@ -481,7 +496,7 @@ function E.Wire()
 
   local function hook(tbl, name)
     if type(tbl) == "table" and type(tbl[name]) == "function" then
-      _G.hooksecurefunc(tbl, name, function(...) hooks[name](...) end)
+      _G.hooksecurefunc(tbl, name, function(...) E.RunHook(name, ...) end)
     end
   end
   -- One UseContainerItem hook only, so a global wrapper over C_Container cannot count a sale twice.

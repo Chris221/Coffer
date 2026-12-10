@@ -562,3 +562,25 @@ test("events: send refused without an answer stages nothing past MAIL_CLOSED", f
   eq(w:db().transit and w:db().transit["Alty-Realm"], nil)
   eq(w:char().tally.bags[765][1].n, 3)
 end)
+
+test("events: hook errors go to the error handler, not the caller", function()
+  local w = new_world()
+  local E = w.ns.Events
+  local first, second = {}, {}
+  w.api.geterrorhandler = function() return function(e) first[#first + 1] = tostring(e) end end
+  E.hooks.CofferTestHook = function(a, b, c) error("hook boom " .. tostring(a) .. tostring(b) .. tostring(c)) end
+  local ok = pcall(E.RunHook, "CofferTestHook", 1, nil, 3)
+  eq(ok, true, "the client function's caller is not interrupted")
+  eq(#first, 1)
+  truthy(first[1]:find("hook boom 1nil3"), "error reaches the handler with all arguments")
+  -- The handler is looked up at call time (Snag may replace it after load).
+  w.api.geterrorhandler = function() return function(e) second[#second + 1] = tostring(e) end end
+  E.RunHook("CofferTestHook", 1, 2, 3)
+  eq(#first, 1)
+  eq(#second, 1)
+  -- A hook that works still runs with its arguments.
+  local got
+  E.hooks.CofferTestHook = function(...) got = { ... } end
+  E.RunHook("CofferTestHook", "a", "b")
+  eq(got, { "a", "b" })
+end)
