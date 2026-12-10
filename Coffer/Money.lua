@@ -4,8 +4,6 @@ local _, ns = ...
 local Money = {}
 ns.Money = Money
 
-local SEEN_CAP = 500
-
 local function now(ctx)
   if ctx and ctx.now then return ctx.now end
   if type(time) == "function" then return time() end
@@ -132,28 +130,4 @@ function Money.Attribute(delta, ctx, char, alts)
     out[#out + 1] = { t = t, d = delta - sum, cat = "other" }
   end
   return out
-end
-
-local KEY_FIELDS = { "sender", "name", "count", "bid", "buyout", "deposit", "cut" }
-
-function Money.InvoiceKey(inv)
-  local parts = {}
-  for i, f in ipairs(KEY_FIELDS) do parts[i] = tostring(inv[f] == nil and "" or inv[f]) end
-  return table.concat(parts, "\031")
-end
-
--- False the first time a key is seen (and remembers it), true after.
-function Money.SeenInvoice(db, key)
-  local seen = db.seenInvoices
-  if not seen then
-    seen = { set = {}, order = {} }
-    db.seenInvoices = seen
-  end
-  if seen.set[key] then return true end
-  seen.set[key] = true
-  seen.order[#seen.order + 1] = key
-  while #seen.order > SEEN_CAP do
-    seen.set[table.remove(seen.order, 1)] = nil
-  end
-  return false
 end

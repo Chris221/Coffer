@@ -65,31 +65,6 @@ test("money: resold bought item records profit", function()
   eq(r[1].profit, -40, "a loss is negative")
 end)
 
-test("money: pending invoice then paid counts once", function()
-  local pending = { sender = "Stormwind Auction House", name = "Copper Ore", count = 5,
-    bid = 100, buyout = 120, deposit = 10, cut = 6, moneyDelay = 3600, etaHour = 5, etaMin = 30 }
-  local paid = { sender = "Stormwind Auction House", name = "Copper Ore", count = 5,
-    bid = 100, buyout = 120, deposit = 10, cut = 6, moneyDelay = 0 }
-  local k1, k2 = M.InvoiceKey(pending), M.InvoiceKey(paid)
-  eq(type(k1), "string")
-  eq(k1, k2, "delay fields do not change the key")
-  local db = {}
-  eq(M.SeenInvoice(db, k1), false)
-  eq(M.SeenInvoice(db, k2), true)
-  local other = M.InvoiceKey({ sender = "Stormwind Auction House", name = "Copper Ore", count = 4,
-    bid = 100, buyout = 120, deposit = 10, cut = 6 })
-  truthy(other ~= k1, "different count, different key")
-  eq(M.SeenInvoice(db, other), false)
-end)
-
-test("money: seen invoices capped at 500 oldest first", function()
-  local db = {}
-  for i = 1, 501 do eq(M.SeenInvoice(db, "k" .. i), false) end
-  eq(M.SeenInvoice(db, "k501"), true)
-  eq(M.SeenInvoice(db, "k2"), true)
-  eq(M.SeenInvoice(db, "k1"), false, "oldest key was evicted")
-end)
-
 test("money: ah sale credits listed origin", function()
   local c = {}
   T.Add(c, 7, { o = "mining", n = 3, s = 2, c = "A" })
