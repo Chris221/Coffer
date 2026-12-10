@@ -17,7 +17,7 @@ Two numbers answer different questions:
 - **Cash in** is the gold that actually arrived, the same as your wallet. Net is cash in minus spent.
 - **Earned** credits sales to the session where the items were picked up, whenever and on whichever character they sell. It keeps growing after the session ends: herbs you gather today and sell on the auction house tomorrow count toward today's herbing. Gold per hour uses this number (without Other income), because it answers "what was worth doing?".
 
-**(estimated)** after an activity means Coffer had to guess where those items came from (for example items that were already in your bags before Coffer was installed), so it went by the item's type.
+**(est.)** after an activity means Coffer had to guess where those items came from by the item's type (for example items already in your bags before Coffer was installed); **(some est.)** means part of it was guessed. **Already owned** is money from items Coffer could not place at all. Each activity is one row with its unsold count at the end of the note; hover a row to see it in full.
 
 Gold you move between your own characters (mail, trade) is a transfer, not income or spending. It shows on its own Transfers line. Items you mail to an alt keep the activity they came from. Characters are learned as you log in with them; use `/coffer alt add` for alts on another realm or account. Without a realm (`/coffer alt add Name`), the alt is taken to be on your current realm.
 

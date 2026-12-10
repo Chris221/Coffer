@@ -12,7 +12,7 @@ ns.Labels = Labels
 Labels.origins = {
   herbing = "Herbing", mining = "Mining", skinning = "Skinning", fishing = "Fishing",
   mob = "Mob drops", container = "Chests & containers", quest = "Quests", bought = "Flipping",
-  crafted = "Crafted", trade = "Trades", mail = "Mail", loot = "Looted coin", unknown = "Unknown",
+  crafted = "Crafted", trade = "Trades", mail = "Mail", loot = "Looted coin", unknown = "Already owned",
   income = "Other income",
 }
 Labels.spent = {
@@ -38,33 +38,82 @@ function Labels.Channel(ch) return Labels.channels[ch] or tostring(ch) end
 
 local Money = function(c) return ns.Format.Money(c) end
 
-local function rowKey(row) return row.origin .. (row.estimated and "*" or "") end
+-- Query keeps an activity's tallied and estimated (guessed origin) money apart; the window shows
+-- one row per activity, summing channels, items and unsold stock, and says whether any was guessed.
+local function mergeRows(earned)
+  local byOrigin, order = {}, {}
+  for i, row in ipairs(earned or {}) do
+    local m = byOrigin[row.origin]
+    if not m then
+      m = { origin = row.origin, copper = 0, unsold = 0, hasEst = false, hasTallied = false,
+            chs = {}, chOrder = {}, its = {}, items = {}, first = i }
+      byOrigin[row.origin] = m
+      order[#order + 1] = m
+    end
+    m.copper = m.copper + (row.copper or 0)
+    m.unsold = m.unsold + (row.unsold or 0)
+    if row.estimated then m.hasEst = true else m.hasTallied = true end
+    for _, c in ipairs(row.channels or {}) do
+      if not m.chs[c.ch] then m.chs[c.ch] = 0; m.chOrder[#m.chOrder + 1] = c.ch end
+      m.chs[c.ch] = m.chs[c.ch] + c.copper
+    end
+    for _, it in ipairs(row.items or {}) do
+      local t = m.its[it.itemID]
+      if not t then
+        t = { itemID = it.itemID, n = 0, copper = 0 }
+        m.its[it.itemID] = t
+        m.items[#m.items + 1] = t
+      end
+      t.n = t.n + (it.n or 0)
+      t.copper = t.copper + (it.copper or 0)
+    end
+  end
+  for _, m in ipairs(order) do
+    m.channels = {}
+    for _, ch in ipairs(m.chOrder) do m.channels[#m.channels + 1] = { ch = ch, copper = m.chs[ch] } end
+    table.sort(m.channels, function(a, b)
+      if a.copper ~= b.copper then return a.copper > b.copper end
+      return a.ch < b.ch
+    end)
+    table.sort(m.items, function(a, b)
+      if a.copper ~= b.copper then return a.copper > b.copper end
+      return a.itemID < b.itemID
+    end)
+  end
+  -- Most money first, rows with only unsold stock last; ties keep Query's order.
+  table.sort(order, function(a, b)
+    if a.copper ~= b.copper then return a.copper > b.copper end
+    return a.first < b.first
+  end)
+  return order
+end
 
--- Earned column. One line per origin row: { kind = "origin", key, text, indent = 0, copper,
--- note = "(AH 8g 10s, vendor 2g 15s)" or nil, expanded, hasItems }. When the row's key is in
+-- Earned column. One line per activity: { kind = "origin", key = origin, text, indent = 0, copper,
+-- note = "(AH 8g 10s, vendor 2g 15s) · 4 unsold" or nil, expanded, hasItems }. When the key is in
 -- `expanded`, its items follow: { kind = "item", itemID, n, text = "item:ID", indent = 1, copper }.
 -- Item names and links are left to the frame (the client may not have them cached).
 function UI.Lines(view, expanded)
   expanded = expanded or {}
   local lines = {}
-  for _, row in ipairs(view.earned or {}) do
-    local key = rowKey(row)
-    local text = Labels.Origin(row.origin, row.estimated)
-    if (row.unsold or 0) > 0 then text = text .. " · " .. row.unsold .. " unsold" end
-    local note
-    if row.channels and #row.channels > 0 then
-      local parts = {}
-      for _, c in ipairs(row.channels) do
-        -- "-" is a record with no channel (older saved data): never shown.
-        if c.ch ~= "-" then parts[#parts + 1] = Labels.Channel(c.ch) .. " " .. Money(c.copper) end
-      end
-      if #parts > 0 then note = "(" .. table.concat(parts, ", ") .. ")" end
+  for _, row in ipairs(mergeRows(view.earned)) do
+    local key = row.origin
+    local text = Labels.Origin(row.origin)
+    -- "Already owned" is a guess by definition; any other row says when some or all was guessed.
+    if row.hasEst and row.origin ~= "unknown" then
+      text = text .. (row.hasTallied and " (some est.)" or " (est.)")
     end
+    local parts = {}
+    for _, c in ipairs(row.channels) do
+      -- "-" is a record with no channel (older saved data): never shown.
+      if c.ch ~= "-" then parts[#parts + 1] = Labels.Channel(c.ch) .. " " .. Money(c.copper) end
+    end
+    local note = #parts > 0 and "(" .. table.concat(parts, ", ") .. ")" or nil
+    if row.unsold > 0 then note = (note and note .. " · " or "") .. row.unsold .. " unsold" end
     local open = expanded[key] == true
     lines[#lines + 1] = { kind = "origin", key = key, text = text, indent = 0, copper = row.copper,
-                          note = note, expanded = open, hasItems = #(row.items or {}) > 0 }
+                          note = note, expanded = open, hasItems = #row.items > 0 }
     if open then
-      for _, it in ipairs(row.items or {}) do
+      for _, it in ipairs(row.items) do
         lines[#lines + 1] = { kind = "item", itemID = it.itemID, n = it.n, text = "item:" .. it.itemID,
                               indent = 1, copper = it.copper }
       end
@@ -108,8 +157,7 @@ UI.Signed = signed
 function UI.Footer(view)
   local line = "Active " .. UI.Duration(view.active) .. " · Cash in " .. Money(view.cashIn or 0)
     .. " · Net " .. signed(view.net or 0)
-  -- "~", not an approximately-equal sign: the game font may not have that glyph.
-  if view.perHour then line = line .. " · ~ " .. Money(view.perHour) .. " / hour" end
+  if view.perHour then line = line .. " · " .. Money(view.perHour) .. " / hour" end
   local tin, tout = view.transfersIn or 0, view.transfersOut or 0
   local transfers
   if tin ~= 0 or tout ~= 0 then
@@ -139,7 +187,7 @@ end
 ---------------------------------------------------------------------------------------------------
 -- Frame. Everything below runs only after the first /coffer (or compartment click).
 
-local W, H = 620, 460
+local W, H = 760, 460
 local ROW_H = 16
 local RANGES = { { "session", "Session" }, { "today", "Today" }, { "week", "Week" }, { "all", "All time" } }
 local REFRESH_DELAY = 0.5
@@ -245,10 +293,18 @@ local function makeList(parent, name, x, y, w, h, cols)
     end)
     r:SetScript("OnEnter", function(btn)
       local line = btn.line
-      if not (line and line.kind == "item") then return end
+      if not (line and (line.kind == "item" or line.kind == "origin")) then return end
       local tip = _G.GameTooltip
       tip:SetOwner(btn, "ANCHOR_RIGHT")
-      if tip.SetItemByID then tip:SetItemByID(line.itemID) else tip:SetHyperlink("item:" .. line.itemID) end
+      if line.kind == "item" then
+        if tip.SetItemByID then tip:SetItemByID(line.itemID) else tip:SetHyperlink("item:" .. line.itemID) end
+      else
+        -- The whole activity line, in case the row is too narrow for it.
+        tip:SetText(line.text)
+        if line.copper and line.copper ~= 0 then tip:AddLine(UI.Coin(line.copper), 1, 1, 1) end
+        if line.note then tip:AddLine(line.note, 0.7, 0.7, 0.7, true) end
+        if line.hasItems then tip:AddLine("Click to show the items.", 0.5, 0.8, 1) end
+      end
       tip:Show()
     end)
     r:SetScript("OnLeave", function() _G.GameTooltip:Hide() end)
@@ -398,9 +454,9 @@ local function build()
   f.earnedHead = body:CreateFontString(nil, "OVERLAY", "GameFontNormal")
   f.earnedHead:SetPoint("TOPLEFT", 16, -60)
   f.spentHead = body:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  f.spentHead:SetPoint("TOPLEFT", 394, -60)
-  f.earned = makeList(body, "CofferEarnedScroll", 12, -78, 344, 214, { money = 210, note = true })
-  f.spent = makeList(body, "CofferSpentScroll", 390, -78, 194, 214, { money = 190 })
+  f.spentHead:SetPoint("TOPLEFT", 534, -60)
+  f.earned = makeList(body, "CofferEarnedScroll", 12, -78, 484, 214, { money = 270, note = true })
+  f.spent = makeList(body, "CofferSpentScroll", 530, -78, 194, 214, { money = 190 })
 
   f.footer = body:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
   f.footer:SetPoint("TOPLEFT", 16, -300)
@@ -410,7 +466,7 @@ local function build()
   f.pastHead = body:CreateFontString(nil, "OVERLAY", "GameFontNormal")
   f.pastHead:SetPoint("TOPLEFT", 16, -336)
   f.pastHead:SetText("Past sessions")
-  f.past = makeList(body, "CofferPastScroll", 12, -352, 572, 92, { money = 0 })
+  f.past = makeList(body, "CofferPastScroll", 12, -352, 712, 92, { money = 0 })
 
   -- Refresh while shown, throttled.
   local pending = false

@@ -72,25 +72,40 @@ test("ui: expanded origin row lists items indented", function()
   eq(lines[4].kind, "origin")
 end)
 
-test("ui: estimated row keyed apart from the tallied one", function()
-  local v = view({ row("herbing", 500), row("herbing", 200, { est = true,
-    items = { { itemID = 765, n = 4, copper = 200 } } }) })
-  local lines = UI.Lines(v, { ["herbing*"] = true })
-  eq(#lines, 3)
+test("ui: estimated and tallied rows of one activity merge into one line", function()
+  local v = view({
+    row("mob", 600, { channels = { { ch = "vendor", copper = 600 } } }),
+    row("herbing", 500, { unsold = 4, channels = { { ch = "ah", copper = 500 } },
+      items = { { itemID = 765, n = 2, copper = 500 } } }),
+    row("herbing", 200, { est = true, unsold = 1, channels = { { ch = "ah", copper = 120 }, { ch = "vendor", copper = 80 } },
+      items = { { itemID = 765, n = 1, copper = 120 }, { itemID = 785, n = 1, copper = 80 } } }),
+  })
+  local lines = UI.Lines(v, { herbing = true })
   eq(lines[1].key, "herbing")
-  eq(lines[1].expanded, false)
-  eq(lines[2].text, "Herbing (estimated)")
-  eq(lines[2].key, "herbing*")
-  eq(lines[3].kind, "item")
+  eq(lines[1].text, "Herbing (some est.)")
+  eq(lines[1].copper, 700)
+  eq(lines[1].note, "(AH 6s 20c, vendor 80c) · 5 unsold")
+  eq(lines[1].expanded, true)
+  eq({ lines[2].itemID, lines[2].n, lines[2].copper }, { 765, 3, 620 })
+  eq({ lines[3].itemID, lines[3].n, lines[3].copper }, { 785, 1, 80 })
+  eq(lines[4].text, "Mob drops")
+  eq(#lines, 4)
 end)
 
-test("ui: unsold suffix, incl. a row with only unsold stock", function()
+test("ui: items you already had read Already owned, never (est.)", function()
+  local v = view({ row("unknown", 3889, { est = true, channels = { { ch = "vendor", copper = 3889 } } }) })
+  local lines = UI.Lines(v)
+  eq(lines[1].text, "Already owned")
+end)
+
+test("ui: unsold count sits in the note, incl. a row with only unsold stock", function()
   local v = view({ row("mob", 500, { unsold = 3 }), row("herbing", 0, { est = true, unsold = 7 }) })
   local lines = UI.Lines(v)
-  eq(lines[1].text, "Mob drops · 3 unsold")
-  eq(lines[2].text, "Herbing (estimated) · 7 unsold")
+  eq(lines[1].text, "Mob drops")
+  eq(lines[1].note, "3 unsold")
+  eq(lines[2].text, "Herbing (est.)")
   eq(lines[2].copper, 0)
-  eq(lines[2].note, nil)
+  eq(lines[2].note, "7 unsold")
 end)
 
 test("ui: spent lines", function()
@@ -116,7 +131,7 @@ end)
 
 test("ui: footer with per hour, signed net, no transfers", function()
   local line, transfers = UI.Footer(view({}, {}, { active = 6720, net = 201400, perHour = 104500 }))
-  eq(line, "Active 1h 52m · Cash in 0c · Net +20g 14s · ~ 10g 45s / hour")
+  eq(line, "Active 1h 52m · Cash in 0c · Net +20g 14s · 10g 45s / hour")
   eq(transfers, nil)
 end)
 
