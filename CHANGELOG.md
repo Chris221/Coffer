@@ -1,0 +1,5 @@
+# Coffer
+
+## Changes
+### Changes in 0.1.0
+- Initial scaffold
