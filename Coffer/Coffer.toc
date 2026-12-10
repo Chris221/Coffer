@@ -12,4 +12,5 @@
 Core.lua
 Origin.lua
 Tally.lua
+Money.lua
 Events.lua
