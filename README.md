@@ -6,25 +6,29 @@ It works on **WoW Forever** for now.
 
 ## The window
 
-Type `/coffer` (or click Coffer in the addon compartment) to open it. Pick Session, Today, Week or All time along the top, and this character or all characters from the dropdown. Earned gold is grouped by activity; click a row to see the channels and items behind it. Spending is grouped by category, and a list of past sessions sits underneath.
+Type `/coffer` (or click Coffer in the addon compartment) to open it. Pick Session, Today, Week or All time along the top, and this character or all characters from the button at the top right.
 
-Each session has two numbers:
+- **Earned** lists gold by activity: herbing, mining, mob drops, quests, looted coin and so on. Each row shows where the gold came in beside it (for example "AH 8g 10s, vendor 2g 15s") and how many of its items are still unsold or listed. Click a row to see its items. Money that no activity explains (gold mailed or traded to you by other players, auction deposits returned with a sale, outbid refunds) is its own **Other income** row.
+- **Spent** lists gold by category: repairs, vendor purchases, AH deposits and purchases, postage, flights, training and so on.
+- The footer shows **Active** time, **Cash in**, **Net** and gold **per hour**, and a list of past sessions sits underneath.
 
-- **Cash in** is the gold that actually arrived during that session, the same as your wallet.
-- **Earned by this session's activity** is what the things you picked up in that session sold for, whenever and on whichever character they sold. It keeps growing after the session ends: herbs you gather today and sell on the auction house tomorrow count toward today's herbing. That's the number gold per hour uses, because it answers "what was worth doing?".
+Two numbers answer different questions:
 
-Some things can't be known exactly. When Coffer has to guess how a sale or an item's value should be split, the row says **(estimated)**.
+- **Cash in** is the gold that actually arrived, the same as your wallet. Net is cash in minus spent.
+- **Earned** credits sales to the session where the items were picked up, whenever and on whichever character they sell. It keeps growing after the session ends: herbs you gather today and sell on the auction house tomorrow count toward today's herbing. Gold per hour uses this number (without Other income), because it answers "what was worth doing?".
 
-Gold you move between your own characters (mail, trade) is a transfer, not income or spending. It shows on its own Transfers line, and the items keep the activity they came from. Characters are learned as you log in with them; use `/coffer alt add` for alts on another realm or account.
+**(estimated)** after an activity means Coffer had to guess where those items came from (for example items that were already in your bags before Coffer was installed), so it went by the item's type.
 
-Time spent AFK, or with no money, loot or spellcasting for 5 minutes, is left out of a session's length so gold per hour isn't flattered or dragged down by it.
+Gold you move between your own characters (mail, trade) is a transfer, not income or spending. It shows on its own Transfers line. Items you mail to an alt keep the activity they came from. Characters are learned as you log in with them; use `/coffer alt add` for alts on another realm or account. Without a realm (`/coffer alt add Name`), the alt is taken to be on your current realm.
+
+Time spent AFK, or more than 5 minutes after your last money change, loot or spellcast, is left out of a session's active time so gold per hour isn't dragged down by it.
 
 ## Commands
 
 | Command | What it does |
 |---------|--------------|
 | `/coffer` | Show or hide the window |
-| `/coffer alt add <Name[-Realm]>` | Count gold moved to this character as a transfer |
+| `/coffer alt add <Name[-Realm]>` | Count gold moved to this character as a transfer (no realm: your current realm) |
 | `/coffer alt remove <Name[-Realm]>` | Forget an alt |
 | `/coffer alt list` | List the alts Coffer knows |
 | `/coffer reset ui` | Put the window back in the middle of the screen |
@@ -44,6 +48,6 @@ If something goes wrong, the error goes to the game's normal error handler. With
 
 ## Development
 
-Tests run on Lua 5.4: `lua tests/run.lua`. The addon lives in `Coffer/`; `npm run build` zips it into `build/`.
+Tests run on Lua 5.4 and 5.1 (the game's version, in CI): `lua tests/run.lua`. The addon lives in `Coffer/`; `npm run build` zips it into `build/`.
 
 License: GNU GPL v3.

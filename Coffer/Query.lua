@@ -26,19 +26,24 @@ function Format.Money(copper)
   return sign .. table.concat(parts, " ")
 end
 
+-- The game's time/date (tests have only os.*), looked up at call time.
 local function dateFn()
   return (type(date) == "function") and date or os.date
 end
 
+local function timeFn()
+  return (type(time) == "function") and time or os.time
+end
+
 local function midnight(now)
   local t = dateFn()("*t", now)
-  return os.time({ year = t.year, month = t.month, day = t.day, hour = 0, min = 0, sec = 0 })
+  return timeFn()({ year = t.year, month = t.month, day = t.day, hour = 0, min = 0, sec = 0 })
 end
 
 local function dayStart(key)
   local y, m, d = tostring(key):match("^(%d%d%d%d)(%d%d)(%d%d)$")
   if not y then return 0 end
-  return os.time({ year = tonumber(y), month = tonumber(m), day = tonumber(d), hour = 0, min = 0, sec = 0 })
+  return timeFn()({ year = tonumber(y), month = tonumber(m), day = tonumber(d), hour = 0, min = 0, sec = 0 })
 end
 
 -- Latest session of a character: the open one, else the highest id.
@@ -54,7 +59,7 @@ end
 
 -- Returns { list = {buckets with cash/activity/active}, ids = {sessionID = true}, days = {dayKey = true} }.
 local function pick(db, opts)
-  local range, char, now = opts.range or "all", opts.char, opts.now or os.time()
+  local range, char, now = opts.range or "all", opts.char, opts.now or timeFn()()
   local sel = { list = {}, ids = {}, days = {} }
   local function take(s)
     sel.list[#sel.list + 1] = s

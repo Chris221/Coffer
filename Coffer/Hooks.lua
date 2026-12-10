@@ -241,7 +241,8 @@ hooks.ConfirmPostCommodity = confirm
 -- event at all) drops the stage on MAIL_FAILED, MAIL_CLOSED or the next SendMail.
 function hooks.SendMail(recipient)
   state.recipient = recipient
-  -- Money sent along (read after the call: the send frame resets only on MAIL_SEND_SUCCESS).
+  -- Money sent along, read right after the call (assumed still set until the send frame resets;
+  -- the probe line shows it in game).
   state.sendMoney = tonumber(ask(E.api.GetSendMailMoney)) or 0
   probe(string.format("send mail to %s: money %d", tostring(recipient), state.sendMoney))
   state.mailStage = nil

@@ -249,3 +249,20 @@ test("query: other income row so earned minus spent matches net", function()
   eq(v.perHour, math.floor(100 * 3600 / 240), "per hour counts activity only")
   eq(Q.Sessions(db, "Me-R")[1].earned, 100)
 end)
+
+test("query: uses the game's time and date when they exist", function()
+  local calls = {}
+  local saved = { time = _G.time, date = _G.date }
+  _G.time = function(t) calls[#calls + 1] = "time"; return os.time(t) end
+  _G.date = function(f, t) calls[#calls + 1] = "date"; return os.date(f, t) end
+  local ok, err = pcall(function()
+    local db = newdb()
+    db.days["20261210"] = { cash = {}, activity = { mob = { coin = { [0] = { 5, 0 } } } }, active = 0, chars = {} }
+    Q.View(db, { range = "today" })
+  end)
+  _G.time, _G.date = saved.time, saved.date
+  if not ok then error(err, 0) end
+  local seen = {}
+  for _, c in ipairs(calls) do seen[c] = true end
+  truthy(seen.time and seen.date, "time and date called: " .. table.concat(calls, ","))
+end)
