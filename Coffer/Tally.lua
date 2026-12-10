@@ -69,7 +69,13 @@ function Tally.Add(char, itemID, entry)
   local t = state(char)
   local l = t.bags[itemID]
   if not l then l = {}; t.bags[itemID] = l end
-  l[#l + 1] = copy(entry)
+  local last = l[#l]
+  if last and last.o == entry.o and last.s == entry.s and last.c == entry.c
+      and last.cost == entry.cost and last.est == entry.est then
+    last.n = last.n + entry.n
+  else
+    l[#l + 1] = copy(entry)
+  end
 end
 
 function Tally.Take(char, place, itemID, n)

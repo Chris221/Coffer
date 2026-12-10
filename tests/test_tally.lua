@@ -64,7 +64,7 @@ test("tally: give to alt keeps origin and session", function()
   eq(a.tally.bags[3], { { o = "mob", n = 1, s = 9, c = "A", cost = 25 } })
   T.Give(a, b, 3, 2)
   eq(total(b.tally.bags[3]), 5)
-  eq(b.tally.bags[3][3], { o = "unknown", n = 1, est = true })
+  eq(b.tally.bags[3][2], { o = "unknown", n = 1, est = true })
   eq(a.tally.bags[3], nil)
 end)
 
@@ -93,4 +93,16 @@ test("tally: reconcile removes items no longer held", function()
   eq(c.tally.bags[1], nil)
   eq(c.tally.bags[3], nil)
   eq(c.tally.listed[2].entries, { { o = "mob", n = 2 } })
+end)
+
+test("tally: repeated adds of same origin merge into one entry", function()
+  local c = {}
+  local e = { o = "herbing", n = 3, s = 1, c = "A" }
+  for _ = 1, 10 do T.Add(c, 5, e) end
+  eq(c.tally.bags[5], { { o = "herbing", n = 30, s = 1, c = "A" } })
+  eq(e.n, 3, "caller entry not mutated")
+  T.Add(c, 5, { o = "herbing", n = 1, s = 2, c = "A" })
+  eq(#c.tally.bags[5], 2)
+  for _ = 1, 5 do T.Reconcile(c, { [5] = 31 + _ * 2 }, function() return "mob" end) end
+  eq(#c.tally.bags[5], 3)
 end)
