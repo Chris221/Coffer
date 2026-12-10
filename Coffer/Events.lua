@@ -335,7 +335,7 @@ function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
     char.lastMoney = money
   end
 
-  local bags = ns.Bags.Count(ns.Bags.BAGS)
+  local bags = ns.Bags.Carried()
   if bags then
     ns.Bags.Reconcile(char, bags)
     char.bagCounts = bags
@@ -377,6 +377,9 @@ end
 -- Only the turn-in: QUEST_COMPLETE fires when the reward dialog opens.
 function handlers.QUEST_TURNED_IN() state.questAt = now() end
 
+-- Equipping moves an item between the bags and a slot; Bags.Carried counts both, so nothing is lost.
+function handlers.PLAYER_EQUIPMENT_CHANGED() handlers.BAG_UPDATE_DELAYED() end
+
 function handlers.BAG_UPDATE_DELAYED()
   local char = charData()
   if char and state.session then ns.Bags.Update(char) end
@@ -411,7 +414,7 @@ local function bankChanged()
   if not (char and state.context.bank) then return end
   local bank = ns.Bags.Count(ns.Bags.BankIDs(E.api))
   if bank then char.bankCounts = bank end
-  local bags = ns.Bags.Count(ns.Bags.BAGS)
+  local bags = ns.Bags.Carried()
   if bags then char.bagCounts = bags end
 end
 handlers.BANKFRAME_OPENED = bankChanged

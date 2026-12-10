@@ -39,7 +39,10 @@ local function fromEntries(out, t, copper, itemID, entries, cat)
   for i, e in ipairs(entries) do
     local r = { t = t, d = shares[i], cat = cat, ch = cat, item = itemID, n = e.n, o = e.o, s = e.s }
     if e.est then r.est = true end
-    if e.cost then
+    if e.cost and e.worn then
+      -- Bought gear you wore: money back on a purchase, not a flip. Full price, no profit.
+      r.o = "gear"
+    elseif e.cost then
       r.o = "bought"
       r.profit = shares[i] - e.cost * e.n
     end

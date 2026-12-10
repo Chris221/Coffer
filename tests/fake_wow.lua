@@ -13,6 +13,7 @@ local ITEMS = {
   [4470] = { name = "Simple Wood", class = 7, sub = 11, quality = 1, sell = 5 },
   [2318] = { name = "Light Leather", class = 7, sub = 6, quality = 1, sell = 15 },
   [4865] = { name = "Ruined Pelt", class = 15, sub = 0, quality = 0, sell = 3 },
+  [13057] = { name = "Bloodpike", class = 2, sub = 6, quality = 3, sell = 5382 },
 }
 
 local function idOf(item)
@@ -35,6 +36,7 @@ function new_world(opts)
     loot = {},       -- slot -> { id = nil for coin, n, guid }
     send = {},       -- attachment index -> { id, n }
     tradeOut = {}, tradeIn = {}, tradePartner = nil,
+    worn = {},       -- equipment slot -> itemID
   }
 
   local api = { CofferDB = opts.db }
@@ -48,6 +50,7 @@ function new_world(opts)
   end
   api.GetRealmName = function() return w.realm end
   api.UnitIsAFK = function() return false end
+  api.GetInventoryItemID = function(unit, slot) if unit == "player" then return w.worn[slot] end end
 
   api.C_Container = {
     GetContainerNumSlots = function(bag) return bag == 0 and 32 or 0 end,
@@ -172,6 +175,20 @@ function new_world(opts)
     self.hooks.UseContainerItem(0, slot)
     self:remove(id, n, false)
     self:pay(ITEMS[id].sell * n)
+    self:fire("BAG_UPDATE_DELAYED")
+  end
+  -- Equip an item from the bag into an equipment slot, and take it off again (the client fires both events).
+  function w:equip(id, slot)
+    self:remove(id, 1, false)
+    self.worn[slot] = id
+    self:fire("PLAYER_EQUIPMENT_CHANGED", slot, false)
+    self:fire("BAG_UPDATE_DELAYED")
+  end
+  function w:unequip(slot)
+    local id = self.worn[slot]
+    self.worn[slot] = nil
+    self:add(id, 1, false)
+    self:fire("PLAYER_EQUIPMENT_CHANGED", slot, true)
     self:fire("BAG_UPDATE_DELAYED")
   end
   -- Buy merchant row i once.

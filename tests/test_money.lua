@@ -161,3 +161,13 @@ test("money: auction house mail money without a sale is an AH refund", function(
   eq(r[1].cat, "ahbuy")
   eq(r[1].o, nil)
 end)
+
+test("money: bought gear that was worn sells as gear at the full price", function()
+  local c = {}
+  T.Add(c, 13057, { o = "bought", n = 1, s = 1, c = "A", cost = 11061, worn = true })
+  local r = attr(5382, { kind = "merchant", sold = { { 13057, 1, 5382 } } }, c)
+  eq(#r, 1)
+  eq(r[1].o, "gear")
+  eq(r[1].d, 5382)
+  eq(r[1].profit, nil)
+end)

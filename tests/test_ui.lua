@@ -251,3 +251,7 @@ test("ui: coin and reward channels, other income, never a dash", function()
   truthy(not lines[2].note:find("-", 1, true), "no dash: " .. lines[2].note)
   for _, l in ipairs(lines) do truthy(not (l.note or ""):find("%(%- ") and not (l.note or ""):find(", %- "), "no - channel") end
 end)
+
+test("ui: gear label", function()
+  eq(L.Origin("gear"), "Gear resold")
+end)

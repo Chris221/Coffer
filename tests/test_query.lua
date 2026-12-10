@@ -266,3 +266,15 @@ test("query: uses the game's time and date when they exist", function()
   for _, c in ipairs(calls) do seen[c] = true end
   truthy(seen.time and seen.date, "time and date called: " .. table.concat(calls, ","))
 end)
+
+test("query: gear resold shows as earned but not in gold per hour", function()
+  local db = newdb()
+  local s = S.Begin(db, "Me-R", NOW - 1000, true, false)
+  S.Tick(s, NOW - 1000 + 3600, false)
+  S.Record(db, s, { rec(100, "loot", "coin", nil, nil, "mob"), rec(5382, "vendor", "vendor", 13057, 1, "gear") })
+  local v = Q.View(db, { range = "all", now = NOW })
+  local by = {}
+  for _, r in ipairs(v.earned) do by[r.origin] = r end
+  eq(by.gear.copper, 5382)
+  eq(v.perHour, math.floor(100 * 3600 / v.active), "gear money back is not farming income")
+end)

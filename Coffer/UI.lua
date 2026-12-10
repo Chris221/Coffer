@@ -13,7 +13,7 @@ Labels.origins = {
   herbing = "Herbing", mining = "Mining", skinning = "Skinning", fishing = "Fishing",
   mob = "Mob drops", container = "Chests & containers", quest = "Quests", bought = "Flipping",
   crafted = "Crafted", trade = "Trades", mail = "Mail", loot = "Looted coin", unknown = "Already owned",
-  income = "Other income",
+  income = "Other income", gear = "Gear resold",
 }
 Labels.spent = {
   vendorbuy = "Vendor purchases", repair = "Repairs", ahdeposit = "AH deposits", ahbuy = "AH purchases",

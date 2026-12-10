@@ -58,6 +58,39 @@ function Bags.Merge(a, b)
   return out
 end
 
+Bags.WORN_SLOTS = 19 -- equipment slots 1 (head) .. 19 (tabard)
+
+-- { [itemID] = count } of what the player is wearing; {} when the client cannot be asked.
+function Bags.Worn()
+  local E = ns.Events
+  local worn = {}
+  for slot = 1, Bags.WORN_SLOTS do
+    local id = E.ask(E.api.GetInventoryItemID, "player", slot)
+    if type(id) == "number" then worn[id] = (worn[id] or 0) + 1 end
+  end
+  return worn
+end
+
+-- What the character carries: bags plus worn gear, so putting gear on or taking it off is neither
+-- a loss nor a pickup. Bought gear seen worn is marked, so selling it later reads "Gear resold".
+-- Returns the counts and the worn part; nil when the bags cannot be counted.
+function Bags.Carried()
+  local bags = Bags.Count(Bags.BAGS)
+  if not bags then return nil end
+  local worn = Bags.Worn()
+  return Bags.Merge(bags, worn), worn
+end
+
+function Bags.MarkWorn(char, worn)
+  local tally = char.tally and char.tally.bags
+  if not tally then return end
+  for id in pairs(worn or {}) do
+    for _, e in ipairs(tally[id] or {}) do
+      if e.cost then e.worn = true end
+    end
+  end
+end
+
 function Bags.Increases(prev, cur)
   local out = {}
   for id, n in pairs(cur) do
@@ -204,8 +237,9 @@ end
 function Bags.Update(char)
   local E = ns.Events
   local st = E.state
-  local bags = Bags.Count(Bags.BAGS)
+  local bags, worn = Bags.Carried()
   if not bags then return end
+  Bags.MarkWorn(char, worn)
   if st.context.bank then
     -- Moving between bags and bank is not a pickup; nothing arrives from outside at the bank.
     local bank = Bags.Count(Bags.BankIDs(E.api))

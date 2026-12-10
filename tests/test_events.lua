@@ -815,3 +815,42 @@ test("events: normalized realm name is preferred", function()
   w:login()
   truthy(w.api.CofferDB.chars["Mainy-Area52"], "char keyed by normalized realm")
 end)
+
+test("events: bought gear you wore and then sold is Gear resold, at the full price", function()
+  local w = new_world({ money = 20000 })
+  w:login()
+  w:char().bankCounts = {}  -- bank seen: Reconcile may lower counts
+  w.merchant[1] = { id = 13057, price = 11061, stack = 1 }
+  w:fire("MERCHANT_SHOW")
+  w:buy(1)
+  w:fire("MERCHANT_CLOSED")
+  w:wait(60)
+  w:equip(13057, 16)
+  local list = w:char().tally.bags[13057]
+  truthy(list and list[1], "kept while equipped")
+  eq(list[1].o, "bought")
+  eq(list[1].cost, 11061)
+  eq(list[1].worn, true)
+  w:wait(600)
+  w:unequip(16)
+  eq(w:char().tally.bags[13057][1].worn, true)
+  w:fire("MERCHANT_SHOW")
+  w:sell(13057)
+  w:fire("MERCHANT_CLOSED")
+  local sale = w:events("vendor")[1]
+  eq(sale.o, "gear")
+  eq(sale.d, 5382)
+  eq(sale.profit, nil)
+  eq(w:recordedSum(), w.money - 20000)
+end)
+
+test("events: gear you are wearing is not dropped from the tally", function()
+  local w = new_world({ money = 0 })
+  w:login()
+  w:char().bankCounts = {}  -- bank seen: Reconcile may lower counts
+  w:add(13057, 1)
+  local before = w:char().tally.bags[13057][1].o
+  w:equip(13057, 16)
+  eq(w:char().tally.bags[13057][1].o, before)
+  eq(w:char().tally.bags[13057][1].worn, nil, "only bought gear is marked worn")
+end)

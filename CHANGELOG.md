@@ -8,5 +8,6 @@
 - Footer with active time, cash in, net and gold per hour; Session, Today, Week and All time views, for this character or all characters, and a list of past sessions
 - Sales are credited to the session where the items were picked up, so a session's earnings keep growing as its items sell later
 - "(est.)" and "(some est.)" mark activities Coffer had to guess from the item's type, one row per activity
+- Gear you bought, wore and then sold shows as "Gear resold" at the full price (the purchase is already under Spent); it is left out of gold per hour. Coffer follows equipped items, so putting gear on no longer loses where it came from
 - Mail and trades between your own characters count as transfers, not income; `/coffer alt add|remove|list` manages alts (a name without a realm means your current realm)
 - Everything stays local in the `CofferDB` saved variable

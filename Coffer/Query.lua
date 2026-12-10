@@ -9,6 +9,7 @@ ns.Format = Format
 local DAY = 86400
 local MIN_ACTIVE = 60
 local INCOME = "income" -- Sessions.INCOME: positive cash with no origin
+local GEAR = "gear"     -- bought gear you wore, sold: money back on a purchase, not farming
 
 -- 10520 -> "1g 05s 20c". Negative gets a leading "-". Zero parts are dropped except a lone "0c".
 function Format.Money(copper)
@@ -175,10 +176,10 @@ local function earnedRows(sel, unsold)
                           chs = {}, its = {}, unsold = n }
     end
   end
-  -- Total is what the activities earned (gold per hour); the other-income row is left out of it.
+  -- Total is what the activities earned (gold per hour); other income and gear resold are left out.
   local total = 0
   for _, row in ipairs(rows) do
-    if row.origin ~= INCOME then total = total + row.copper end
+    if row.origin ~= INCOME and row.origin ~= GEAR then total = total + row.copper end
     row.channels = {}
     for ch, c in pairs(row.chs) do row.channels[#row.channels + 1] = { ch = ch, copper = c } end
     table.sort(row.channels, function(a, b)
