@@ -11,6 +11,7 @@ Bags.LOOT_WINDOW = 3   -- s: loot window entry -> bag increase
 Bags.CAST_WINDOW = 1   -- s: own tradeskill cast or container use -> bag increase
 Bags.SPEND_WINDOW = 2  -- s: AH spend -> bag increase
 Bags.TAKE_WINDOW = 3   -- s: inbox take / finished trade -> bag increase
+Bags.TRANSIT_AGE = 30 * 86400 -- s: items mailed to an alt and never picked up are dropped after this
 
 -- Bank containers: the classic bank, its bag slots, the reagent bank and the character bank tabs,
 -- whichever this client's Enum.BagIndex names; the pre-Enum numbers otherwise.
@@ -73,6 +74,7 @@ local function held(list)
 end
 
 -- Transit is db.transit[altKey][itemID] = entries, shaped like a tally's bags so Tally does the work.
+-- db.transitAt[altKey][itemID] is when items of that id last went into it (epoch seconds).
 local function transitChar(db, key)
   db.transit = db.transit or {}
   db.transit[key] = db.transit[key] or {}
@@ -83,6 +85,29 @@ end
 function Bags.ToTransit(db, char, altKey, itemID, n)
   if not (altKey and itemID and n and n > 0) then return end
   ns.Tally.Give(char, transitChar(db, altKey), itemID, n)
+  db.transitAt = db.transitAt or {}
+  db.transitAt[altKey] = db.transitAt[altKey] or {}
+  db.transitAt[altKey][itemID] = tonumber(ns.Events.ask(ns.Events.api.time)) or 0
+end
+
+-- At login: drop transit nobody picked up within TRANSIT_AGE (sent to a deleted character, or to
+-- an alt on another account). Entries with no date (older data) are dated now.
+function Bags.PruneTransit(db, now)
+  if not db.transit then return end
+  db.transitAt = db.transitAt or {}
+  for key, items in pairs(db.transit) do
+    local at = db.transitAt[key] or {}
+    db.transitAt[key] = at
+    for id in pairs(items) do
+      if not at[id] then at[id] = now
+      elseif now - at[id] > Bags.TRANSIT_AGE then items[id], at[id] = nil, nil end
+    end
+    for id in pairs(at) do
+      if not items[id] then at[id] = nil end
+    end
+    if next(items) == nil then db.transit[key] = nil end
+    if next(at) == nil then db.transitAt[key] = nil end
+  end
 end
 
 -- Add up to n of itemID from transit for key into char; returns how many were not in transit.
@@ -90,6 +115,9 @@ function Bags.FromTransit(db, char, key, itemID, n)
   local t = transitChar(db, key)
   local have = math.min(n, held(t.tally.bags[itemID]))
   if have > 0 then ns.Tally.Give(t, char, itemID, have) end
+  local at = db.transitAt and db.transitAt[key]
+  if at and not db.transit[key][itemID] then at[itemID] = nil end
+  if at and next(at) == nil then db.transitAt[key] = nil end
   if next(db.transit[key]) == nil then db.transit[key] = nil end
   return n - have
 end
@@ -139,13 +167,11 @@ function Bags.Pickup(char, itemID, n)
   elseif kind == "quest" then
     return add("quest", n)
   elseif kind == "trade" then
-    -- Both accepted (items may land before TRADE_CLOSED) or just closed after that.
-    local snap = st.tradeSnap
-    local done = snap or (st.tradeDoneAt and t - st.tradeDoneAt <= Bags.TAKE_WINDOW)
+    -- Both accepted (items may land before TRADE_CLOSED) or just closed after that. Never from
+    -- transit: a trade partner is on another account (see Hooks.lua).
+    local done = st.tradeSnap or (st.tradeDoneAt and t - st.tradeDoneAt <= Bags.TAKE_WINDOW)
     if not done then return end -- items moving in and out of the trade window
-    local rest = n
-    if st.tradeAlt or (snap and E.isAlt(snap.partner)) then rest = Bags.FromTransit(db, char, st.charKey, itemID, n) end
-    return add("trade", rest)
+    return add("trade", n)
   elseif kind == "mail" then
     local m = st.mailTake
     if not (m and t - m.at <= Bags.TAKE_WINDOW) then return end -- attach/detach, not a pickup

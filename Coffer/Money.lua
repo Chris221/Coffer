@@ -77,7 +77,10 @@ local function negativeCat(ctx, alts)
   if k == "auction" then return ctx.ahAction == "post" and "ahdeposit" or "ahbuy" end
   if k == "mail" then
     if isAlt(alts, ctx.recipient) then return "transfer" end
-    return ctx.cod and "cod" or "postage"
+    if ctx.cod then return "cod" end
+    -- Gold sent to a player who is not an alt (a gift or payment), postage included.
+    if (ctx.sendMoney or 0) > 0 then return "mail" end
+    return "postage"
   end
   if k == "trade" then return isAlt(alts, ctx.tradePartner) and "transfer" or "trade" end
   if k == "taxi" then return "flight" end

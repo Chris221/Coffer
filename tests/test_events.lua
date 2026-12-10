@@ -641,3 +641,144 @@ test("events: the ticker alone stops counting after 5 idle minutes", function()
   end
   eq(s2.active, 1200)
 end)
+
+test("events: a stale mail money take does not take the next mail's money", function()
+  -- An alt's mail queued but its money never came; the AH sale that pays is still a sale.
+  local w = new_world({ money = 0 })
+  w:login()
+  w.ns.Alts.Add(w:db(), "Alty", "Realm")
+  postHerbs(w, 10)
+  w.inbox[1] = { sender = "Alty", subject = "gold", money = 500 }
+  w.inbox[2] = saleMail(10)
+  w:fire("MAIL_SHOW")
+  w.hooks.TakeInboxMoney(1)
+  w.hooks.TakeInboxMoney(2); w:pay(980)
+  eq(#w:events("transfer"), 0)
+  eq(w:events("ah")[1].d, 950)
+  w:fire("MAIL_CLOSED")
+  -- The other way round: a stale AH sale ahead of the alt's money.
+  local w2 = new_world({ money = 0 })
+  w2:login()
+  w2.ns.Alts.Add(w2:db(), "Alty", "Realm")
+  postHerbs(w2, 10)
+  w2.inbox[1] = saleMail(10)
+  w2.inbox[2] = { sender = "Alty", subject = "gold", money = 500 }
+  w2:fire("MAIL_SHOW")
+  w2.hooks.TakeInboxMoney(1)
+  w2.hooks.TakeInboxMoney(2); w2:pay(500)
+  eq(w2:events("transfer")[1].d, 500)
+  eq(#w2:events("ah"), 0)
+  eq(w2:char().tally.listed[765] ~= nil, true, "the unsold herbs stay listed")
+end)
+
+test("events: flight paid just after the taxi map closes is a flight", function()
+  local w = new_world({ money = 1000 })
+  w:login()
+  w:fire("TAXIMAP_OPENED")
+  w.hooks.TakeTaxiNode(3)
+  w:fire("TAXIMAP_CLOSED")
+  w:wait(1)
+  w:pay(-45)
+  eq(w:events("flight")[1].d, -45)
+  w:wait(10)
+  w:pay(-5)
+  eq(#w:events("flight"), 1, "the taxi window is short")
+  eq(w:events("other")[1].d, -5)
+end)
+
+test("events: an un-accepted trade moves nothing", function()
+  local w = new_world({ money = 1000 })
+  w:login()
+  w.ns.Alts.Add(w:db(), "Alty", "Realm")
+  w:add(765, 3)
+  w.tradePartner = "Alty"
+  w:fire("TRADE_SHOW")
+  w.tradeOut[1] = { id = 765, n = 3 }
+  w:fire("TRADE_ACCEPT_UPDATE", 1, 1)
+  w:fire("TRADE_ACCEPT_UPDATE", 0, 0)    -- someone changed the trade
+  w:fire("TRADE_CLOSED")                 -- then cancelled it
+  eq(w.ns.state.tradeSnap, nil)
+  eq(w.ns.state.tradeDoneAt, nil)
+  w:pay(-200)
+  eq(#w:events("transfer"), 0)
+  eq(w:db().transit, nil)
+end)
+
+test("events: money sent with a mail is mail, not postage", function()
+  local w = new_world({ money = 5000 })
+  w:login()
+  w:fire("MAIL_SHOW")
+  w.sendMoney = 1000
+  w.hooks.SendMail("Stranger", "gift", "")
+  w:pay(-1030)
+  w.sendMoney = 0
+  w.hooks.SendMail("Stranger", "hi", "")
+  w:pay(-30)
+  w:fire("MAIL_CLOSED")
+  eq(w:events("mail")[1].d, -1030)
+  eq(w:events("postage")[1].d, -30)
+  eq(#w:events("mail"), 1)
+end)
+
+test("events: left-click merchant purchase is bought with its cost", function()
+  local w = new_world({ money = 1000 })
+  w:login()
+  w.merchant[1] = { id = 159, price = 25, stack = 5 }
+  w:fire("MERCHANT_SHOW")
+  w.hooks.PickupMerchantItem(1)
+  w:pay(-25)
+  w:add(159, 5)
+  w.hooks.PickupMerchantItem(0)          -- dropping an item on the merchant to sell it
+  w:fire("MERCHANT_CLOSED")
+  eq(w:char().tally.bags[159][1].o, "bought")
+  eq(w:char().tally.bags[159][1].cost, 5)
+  w.hooks.PickupMerchantItem(1)          -- merchant closed: nothing recorded, no error
+end)
+
+test("events: trades never write transit", function()
+  local w = new_world({ money = 1000 })
+  w:login()
+  w.ns.Alts.Add(w:db(), "Alty", "Realm")
+  w:add(765, 3)
+  w.tradePartner = "Alty"
+  w:fire("TRADE_SHOW")
+  w.tradeOut[1] = { id = 765, n = 3 }
+  w:fire("TRADE_ACCEPT_UPDATE", 1, 1)
+  w:remove(765, 3)
+  w:fire("TRADE_CLOSED")
+  eq(w:db().transit == nil or w:db().transit["Alty-Realm"] == nil, true)
+end)
+
+test("events: transit older than 30 days is pruned at login", function()
+  local w = new_world({ money = 1000 })
+  w:login()
+  local db = w:db()
+  local now = w.api.time()
+  db.transit = {
+    ["Alty-Realm"] = { [765] = { { o = "herbing", n = 3 } }, [2589] = { { o = "mob", n = 2 } } },
+    ["Old-Realm"] = { [4470] = { { o = "crafted", n = 1 } } },
+    ["Fresh-Realm"] = { [2318] = { { o = "skinning", n = 4 } } },
+  }
+  db.transitAt = { ["Alty-Realm"] = { [765] = now - 31 * 86400, [2589] = now - 29 * 86400 },
+                   ["Old-Realm"] = { [4470] = now - 40 * 86400 } }
+  w:login()                              -- a new login
+  eq(db.transit["Alty-Realm"][765], nil)
+  eq(db.transitAt["Alty-Realm"][765], nil)
+  eq(db.transit["Alty-Realm"][2589][1].n, 2)
+  eq(db.transit["Old-Realm"], nil)
+  eq(db.transitAt["Old-Realm"], nil)
+  eq(db.transit["Fresh-Realm"][2318][1].n, 4, "an entry with no date is kept")
+  eq(db.transitAt["Fresh-Realm"][2318], now, "and dated from now")
+end)
+
+test("events: mailing to an alt dates the transit entry", function()
+  local w = new_world({ money = 1000 })
+  w:login()
+  w.ns.Alts.Add(w:db(), "Alty", "Realm")
+  w:add(765, 3)
+  w:fire("MAIL_SHOW")
+  w.send[1] = { id = 765, n = 3 }
+  w.hooks.SendMail("Alty", "herbs", "")
+  w:fire("MAIL_SEND_SUCCESS")
+  eq(w:db().transitAt["Alty-Realm"][765], w.api.time())
+end)

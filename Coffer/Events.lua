@@ -14,6 +14,7 @@ local unpack = unpack or table.unpack
 local PREFIX = "|cffffd100Coffer probe:|r"
 local PROBE_CAP = 300
 local QUEST_WINDOW = 3     -- s: QUEST_TURNED_IN -> money / items
+local TAXI_WINDOW = 3      -- s: TakeTaxiNode -> the flight's money (the map closes before it lands)
 local LOOT_AFTER = 1       -- s: autoloot coins can land just after LOOT_CLOSED
 local TICK = 30
 
@@ -23,6 +24,7 @@ local state = {
   lastSpell = nil,    -- { kind, at }
   context = {},       -- open windows: merchant, mail, auction, trade, taxi, trainer, loot, bank, tradeskill
   questAt = nil,
+  taxiAt = nil,       -- TakeTaxiNode called (the flight is paid after TAXIMAP_CLOSED)
   pendingLoot = {},   -- itemID -> { o, est, at } from the last loot windows
   lootOrigin = nil, lootClosedAt = nil,
   sold = {},          -- merchant sales waiting for their money: { itemID, n, price } (FIFO)
@@ -32,10 +34,10 @@ local state = {
   pendingPosts = {},  -- posts sent, not yet answered: { id, name, n, charged } (FIFO)
   warnedPost = nil,
   mailStage = nil,    -- mail to an alt waiting for MAIL_SEND_SUCCESS: { key, items = { {id, n} } }
-  mailQueue = {},     -- inbox money takes waiting for their money: { invoice = ... } or { sender = ... }
+  mailQueue = {},     -- inbox money takes waiting for their money: { money, invoice = ... } or { money, sender = ... }
   mailTake = nil,     -- last inbox item take: { at, ahReturn, buyCost, alt }
-  recipient = nil, cod = nil,
-  tradePartner = nil, tradeSnap = nil, tradeDoneAt = nil, tradeAlt = false,
+  recipient = nil, cod = nil, sendMoney = nil,
+  tradePartner = nil, tradeSnap = nil, tradeDoneAt = nil,
   craftAt = nil, openedAt = nil,
   session = nil, charKey = nil, realm = nil, ticker = nil,
 }
@@ -107,6 +109,7 @@ local function contextKind()
   for _, k in ipairs(CONTEXT_ORDER) do
     if state.context[k] then return k end
   end
+  if state.taxiAt and t - state.taxiAt <= TAXI_WINDOW then return "taxi" end
   if state.tradeDoneAt and t - state.tradeDoneAt <= ns.Bags.TAKE_WINDOW then return "trade" end
   if state.lootClosedAt and t - state.lootClosedAt <= LOOT_AFTER then return "loot" end
   return "none"
@@ -233,11 +236,18 @@ local function buildCtx(delta)
   local ctx = {
     kind = kind ~= "none" and kind or nil, now = epoch(), session = state.session.id,
     repair = state.repair, ahAction = E.depositOwed() and "post" or nil, recipient = state.recipient, cod = state.cod,
+    sendMoney = state.sendMoney,
     tradePartner = state.tradePartner, lootOrigin = state.lootOrigin,
   }
   if kind == "merchant" and delta > 0 then ctx.sold = takeSold(delta) end
   if kind == "mail" and delta > 0 then
-    local m = table.remove(state.mailQueue, 1)
+    -- The take whose mail held exactly this money; else the oldest (a take whose money never came
+    -- must not shift every later mail onto the wrong sender).
+    local pick = 1
+    for i, m in ipairs(state.mailQueue) do
+      if m.money == delta then pick = i break end
+    end
+    local m = table.remove(state.mailQueue, pick)
     if m then ctx.invoice, ctx.sender, ctx.ahRefund = m.invoice, m.sender, m.ahRefund end
   end
   return ctx
@@ -273,8 +283,9 @@ local function onMoney()
       if not E.chargeDeposit() then state.lastSpend = { at = now(), delta = delta } end
     end
     if delta < 0 and ctx.kind == "merchant" then state.repair = false end
+    if delta < 0 and ctx.kind == "taxi" then state.taxiAt = nil end
     -- One-shots belong to this money change only.
-    state.recipient, state.cod = nil, nil
+    state.recipient, state.cod, state.sendMoney = nil, nil, nil
     activity()
   end
   char.lastMoney = money
@@ -294,7 +305,10 @@ function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
   local char = d.chars[key]
   local t = epoch()
   state.session = ns.Sessions.Begin(d, key, t, isInitialLogin == true, isReloadingUi == true)
-  if isInitialLogin then ns.Sessions.Compact(d, t) end
+  if isInitialLogin then
+    ns.Sessions.Compact(d, t)
+    ns.Bags.PruneTransit(d, t)
+  end
 
   local money = tonumber(ask(api.GetMoney))
   if money then
@@ -368,6 +382,7 @@ handlers.MERCHANT_SHOW = clearMerchant
 handlers.MERCHANT_CLOSED = clearMerchant
 local function clearMail()
   state.mailQueue, state.mailTake, state.recipient, state.cod, state.mailStage = {}, nil, nil, nil, nil
+  state.sendMoney = nil
 end
 handlers.MAIL_SHOW = clearMail
 handlers.MAIL_CLOSED = clearMail
@@ -514,8 +529,8 @@ function E.Wire()
   else
     hook(_G, "UseContainerItem")
   end
-  for _, name in ipairs({ "BuyMerchantItem", "RepairAllItems", "TakeInboxMoney", "TakeInboxItem",
-      "AutoLootMailItem", "SendMail" }) do
+  for _, name in ipairs({ "BuyMerchantItem", "PickupMerchantItem", "RepairAllItems", "TakeInboxMoney",
+      "TakeInboxItem", "AutoLootMailItem", "SendMail", "TakeTaxiNode" }) do
     hook(_G, name)
   end
   hook(_G.C_MerchantFrame, "SellAllJunkItems")

@@ -5,9 +5,11 @@ local _, ns = ...
 local E = ns.Events
 local handlers, hooks, state = E.handlers, E.hooks, E.state
 local ask, plain, now, db, charData, isAlt = E.ask, E.plain, E.now, E.db, E.charData, E.isAlt
-local itemInfo, fullInfo, probe = E.itemInfo, E.fullInfo, E.probe
+local fullInfo, probe = E.fullInfo, E.probe
 
--- Trade: the partner at TRADE_SHOW; items and money read once both accepted (before close).
+-- Trade: the partner at TRADE_SHOW; money read once both accepted (before close). Items traded
+-- to an alt do not go into transit: a trade partner is online at the same time, so on another
+-- account, whose CofferDB never reads this one's transit.
 local function partnerName()
   local name, realm = ask(E.api.UnitName, "NPC")
   if type(name) ~= "string" then return nil end
@@ -16,37 +18,30 @@ local function partnerName()
 end
 
 function handlers.TRADE_SHOW()
-  state.tradePartner, state.tradeSnap, state.tradeAlt = partnerName(), nil, false
+  state.tradePartner, state.tradeSnap = partnerName(), nil
 end
 
+-- Both accepted: snapshot. Anything else (a change un-accepts both) drops the snapshot, so a trade
+-- cancelled after that is not taken as done.
 function handlers.TRADE_ACCEPT_UPDATE(player, target)
-  if player ~= 1 or target ~= 1 then return end
-  local api = E.api
-  local snap = { items = {}, partner = state.tradePartner or partnerName(),
-    give = tonumber(ask(api.GetPlayerTradeMoney)) or 0, get = tonumber(ask(api.GetTargetTradeMoney)) or 0 }
-  for i = 1, (tonumber(api.MAX_TRADABLE_ITEMS) or 6) do
-    local id = itemInfo(ask(api.GetTradePlayerItemLink, i))
-    local _, _, n = ask(api.GetTradePlayerItemInfo, i)
-    if id then snap.items[#snap.items + 1] = { id, tonumber(n) or 1 } end
+  if player ~= 1 or target ~= 1 then
+    state.tradeSnap = nil
+    return
   end
+  local api = E.api
+  local snap = { partner = state.tradePartner or partnerName(),
+    give = tonumber(ask(api.GetPlayerTradeMoney)) or 0, get = tonumber(ask(api.GetTargetTradeMoney)) or 0 }
   state.tradeSnap = snap
-  probe(string.format("trade accepted with %s: give %d, get %d, %d item(s) out",
-    tostring(snap.partner), snap.give, snap.get, #snap.items))
+  probe(string.format("trade accepted with %s: give %d, get %d", tostring(snap.partner), snap.give, snap.get))
 end
 
--- Closed after both accepted: taken as done. Items given to an alt go into transit.
+-- Closed after both accepted: taken as done.
 function handlers.TRADE_CLOSED()
   local snap = state.tradeSnap
   state.tradeSnap = nil
   if not snap then return end
   state.tradeDoneAt = now()
   state.tradePartner = snap.partner
-  state.tradeAlt = isAlt(snap.partner)
-  local d, char = db(), charData()
-  if state.tradeAlt and d and char then
-    local key = ns.Alts.Key(snap.partner, state.realm)
-    for _, it in ipairs(snap.items) do ns.Bags.ToTransit(d, char, key, it[1], it[2]) end
-  end
 end
 
 -- Hooks (hooksecurefunc: they run right after the client function, before the server answers).
@@ -84,7 +79,8 @@ function hooks.SellAllJunkItems()
   end
 end
 
-function hooks.BuyMerchantItem(index)
+-- A purchase at the open merchant: its per-unit cost, for the items' bag increase.
+local function captureBuy(index)
   local api = E.api
   local id = ask(api.GetMerchantItemID, index)
   local price, stack
@@ -99,6 +95,21 @@ function hooks.BuyMerchantItem(index)
     stack = math.max(tonumber(stack) or 1, 1)
     state.buys[id] = { cost = math.floor(price / stack) }
   end
+end
+
+hooks.BuyMerchantItem = captureBuy
+
+-- A plain left click on a merchant row picks the item up and buys it when dropped in a bag.
+-- Index 0 is the drop-to-sell call; with the merchant closed it is not a purchase.
+function hooks.PickupMerchantItem(index)
+  index = tonumber(index)
+  if not (state.context.merchant and index and index >= 1) then return end
+  captureBuy(index)
+end
+
+-- Taking a flight: the map closes before the money moves, so open a short taxi window.
+function hooks.TakeTaxiNode()
+  state.taxiAt = now()
 end
 
 -- A guild-paid repair moves no money of ours.
@@ -155,10 +166,10 @@ end
 function hooks.TakeInboxMoney(index)
   local m = readMail(index)
   if m.itype == "seller" then
-    state.mailQueue[#state.mailQueue + 1] = { invoice = { name = m.name, count = m.count,
+    state.mailQueue[#state.mailQueue + 1] = { money = m.money, invoice = { name = m.name, count = m.count,
       gross = m.bid, cut = m.cut, deposit = m.deposit } }
   else
-    state.mailQueue[#state.mailQueue + 1] = { sender = m.sender, ahRefund = isAHRefund(m) or nil }
+    state.mailQueue[#state.mailQueue + 1] = { money = m.money, sender = m.sender, ahRefund = isAHRefund(m) or nil }
   end
 end
 
@@ -230,6 +241,9 @@ hooks.ConfirmPostCommodity = confirm
 -- event at all) drops the stage on MAIL_FAILED, MAIL_CLOSED or the next SendMail.
 function hooks.SendMail(recipient)
   state.recipient = recipient
+  -- Money sent along (read after the call: the send frame resets only on MAIL_SEND_SUCCESS).
+  state.sendMoney = tonumber(ask(E.api.GetSendMailMoney)) or 0
+  probe(string.format("send mail to %s: money %d", tostring(recipient), state.sendMoney))
   state.mailStage = nil
   local d, char = db(), charData()
   if not (d and char and isAlt(recipient)) then return end

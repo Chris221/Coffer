@@ -87,6 +87,7 @@ function new_world(opts)
     local v = w.inbox[i] and w.inbox[i].invoice
     if v then return v.type, v.name, "Buyer", v.bid, v.bid, v.deposit, v.cut, 0, 0, 0, v.count end
   end
+  api.GetSendMailMoney = function() return w.sendMoney or 0 end
   api.GetSendMailItem = function(i)
     local s = w.send[i]
     if s then return ITEMS[s.id].name, s.id, 0, s.n end
