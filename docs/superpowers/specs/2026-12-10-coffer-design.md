@@ -61,7 +61,7 @@ So the addon answers **"which activity earned this gold?"**: herbing, mining, sk
 
 ### Activities (origins)
 
-`herbing`, `mining`, `skinning`, `fishing`, `mob` (creature loot), `container` (chests, lockboxes, clams, other GameObjects and opened items), `quest` (quest reward items), `bought` (vendor or AH purchase), `crafted`, `trade` (from another player), `mail` (from a non-alt player), `unknown`. Plus, for coin, not items: `quest` (reward money), `mob`/`container` (looted coin).
+`herbing`, `mining`, `skinning`, `fishing`, `mob` (creature loot), `container` (chests, lockboxes, clams, other GameObjects and opened items), `quest` (quest reward items), `bought` (vendor or AH purchase; shown as "Flipping" when resold, as profit), `crafted`, `trade` (from another player), `mail` (from a non-alt player), `unknown`. Plus, for coin, not items: `quest` (reward money), `mob`/`container` (looted coin).
 
 **Fallback guess** for items with no tally (shown as e.g. "Herbing (estimated)"): Herb → herbing; Metal & Stone → mining; Leather → skinning; raw fish → fishing; gray (poor quality) → mob; else `unknown`.
 
@@ -76,7 +76,7 @@ Other ways items arrive, from bag changes during a known context: quest turn-in 
 
 ### The tally
 
-For each character, each itemID holds an ordered list of `{origin, count}` (oldest first). Places: `bags` (bags + bank together) and `listed` (on the AH, kept per itemID with the name, because invoices only carry names).
+For each character, each itemID holds an ordered list of entries (oldest first): `{origin, count, session, char, cost}`. `session` and `char` are where the item was picked up (so later sales credit that session, even on another character). `cost` is copper paid per unit for `bought` items (nil otherwise), so resales count as profit, not gross. Places: `bags` (bags + bank together) and `listed` (on the AH, kept per itemID with the name, because invoices only carry names).
 
 - Pickup adds to the end. Sale/consume removes from the front (oldest first).
 - Posting on the AH moves counts from `bags` to `listed`. An expired/cancelled auction coming back by mail moves them back. A sale invoice takes them from `listed`.
@@ -103,17 +103,27 @@ AH money is counted **when the gold arrives** (`TakeInboxMoney` followed by the 
 
 A vendor sale of several items in one visit is split by each item's sell price (`GetItemInfo` sell price × count) and attributed per item through the tally.
 
-**Alts** = characters Coffer has seen on this account (same realm), stored in the DB.
+**Resold `bought` items** (Chris's decision): the sale counts as profit (sale − tally cost), shown under "Flipping". A loss shows as negative.
+
+**Alts** (Chris's decision): every character that logs in with Coffer is added automatically. `/coffer alt add Name[-Realm]` / `alt remove` covers alts on other realms or accounts, or ones not yet logged in. Mail/trade with an alt is a transfer, and the tally entries (origin, session, cost) move with the items.
 
 ### Sessions
 
-A session starts at `PLAYER_ENTERING_WORLD` with `isInitialLogin` and ends at logout. `/reload` continues it. Gold per hour = net ÷ duration. Chris's call needed on AFK handling (see Open questions); proposed: periods flagged AFK (`PLAYER_FLAGS_CHANGED` / `UnitIsAFK`) are left out of the duration.
+A session is one character's login: it starts at `PLAYER_ENTERING_WORLD` with `isInitialLogin` and ends at logout. `/reload` continues it.
+
+**Two kinds of earnings per session** (Chris's decision):
+- **Cash in:** gold that actually arrived during the session (matches the wallet).
+- **Earned by this session's activity:** sales of items *picked up* in this session, credited back to it whenever and on whichever character they sell. Shown as "Herbing: 8g sold so far · 40 still unsold/listed". This keeps growing after the session ends. Gold per hour uses this figure (with cash in shown beside it), because "I made a lot doing that" is the point.
+
+So when a sale happens, it is recorded in the selling session's cash-in **and** in the origin session's activity earnings. Today/Week/All time summed by activity use the origin session's time.
+
+**Gold per hour, AFK** (Chris's decision): time is left out of the duration while flagged AFK (`PLAYER_FLAGS_CHANGED` / `UnitIsAFK("player")`) and after 5 minutes with no money change, loot, or own spellcast, until the next one of those. Sessions store active seconds.
 
 ### Storage
 
 Account-wide SavedVariables `CofferDB`:
 - `chars[Name-Realm]`: class, faction, last gold, tally.
-- `sessions[]`: start, end, active seconds, char, and roll-ups `[direction][origin][channel][itemID] = {copper, count}`.
+- `sessions[id]`: start, end, active seconds, char, and two roll-ups: `cash[direction][category][channel][itemID]` and `activity[origin][channel][itemID]` (each `{copper, count}`). The activity roll-up of an old session keeps being updated as its items sell, so session IDs must stay stable and compaction must keep a session's activity roll-up addressable (compact into per-day buckets that tally entries can still point to).
 - `events[]`: a capped raw log (proposed 2,000 entries, oldest dropped) for the detail view and debugging.
 - All-time / today / week figures are summed from session roll-ups. Sessions older than ~90 days are compacted into per-day roll-ups so the file stays small.
 
@@ -142,6 +152,15 @@ One movable window, opened with `/coffer` and a minimap/addon-compartment button
 - Raw log cap and compaction age (2,000 / 90 days proposed).
 - Optional: on first run, read Blizzard's lifetime statistics (as IRS does) to show "before Coffer" totals in All time, clearly labeled.
 
-## Open questions for Chris
+## Decided after the builder check (2026-12-10)
 
-- (filled after the builder check)
+Chris accepted all five proposals: sales credited back to the session where items were picked up (plus cash-in per session); cross-character credit follows the items; resold purchases count as profit; AFK and 5-minute idle are excluded from gold/hour; alts are auto-learned plus `/coffer alt add`.
+
+## Claude's calls (check while reading)
+
+- Name "Coffer"; GPL v3; Interface 16001 only to start; no required dependencies, Snag optional.
+- Origin list and the item-type fallback mapping above.
+- Vendor sales split by each item's sell price; AH money counted when taken from mail.
+- Bags and bank are one place in the tally; reconcile-to-truth drops oldest / adds estimated.
+- Raw log cap 2,000; sessions compacted after ~90 days.
+- Standard Blizzard frame art, `/coffer` plus minimap/compartment button.
