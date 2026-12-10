@@ -67,6 +67,23 @@ function hooks.UseContainerItem(bag, slot)
   end
 end
 
+-- The merchant's Sell Junk button (C_MerchantFrame.SellAllJunkItems, if this client has it)
+-- sells without UseContainerItem: queue every grey stack in the bags that has a sell price.
+function hooks.SellAllJunkItems()
+  local c = E.api.C_Container
+  if not (c and state.context.merchant) then return end
+  for _, bag in ipairs(ns.Bags.BAGS) do
+    for slot = 1, tonumber(ask(c.GetContainerNumSlots, bag)) or 0 do
+      local info = ask(c.GetContainerItemInfo, bag, slot)
+      if type(info) == "table" and plain(info.quality) == 0 then
+        local id, n = plain(info.itemID), tonumber(plain(info.stackCount)) or 1
+        local sell = type(id) == "number" and tonumber((select(11, fullInfo(id)))) or 0
+        if sell > 0 then state.sold[#state.sold + 1] = { id, n, sell * n } end
+      end
+    end
+  end
+end
+
 function hooks.BuyMerchantItem(index)
   local api = E.api
   local id = ask(api.GetMerchantItemID, index)
@@ -84,7 +101,10 @@ function hooks.BuyMerchantItem(index)
   end
 end
 
-function hooks.RepairAllItems() state.repair = true end
+-- A guild-paid repair moves no money of ours.
+function hooks.RepairAllItems(guildBank)
+  if not guildBank then state.repair = true end
+end
 
 -- Auction mail without an invoice that brings a lot back (expired / cancelled), by the client's
 -- own subject formats; the English sender as a last resort.
@@ -145,7 +165,7 @@ function hooks.AutoLootMailItem(index)
 end
 
 local function post(itemLocation, _, quantity)
-  state.ahAction = "post"
+  state.posts = state.posts + 1
   local api, char = E.api, charData()
   local ci = api.C_Item
   local id = ci and ask(ci.GetItemID, itemLocation)
@@ -157,15 +177,24 @@ local function post(itemLocation, _, quantity)
 end
 hooks.PostItem = post
 hooks.PostCommodity = post
-hooks.ConfirmPostItem = post
-hooks.ConfirmPostCommodity = post
 
--- The client stopped the post to ask for confirmation: it has not gone up (yet).
+-- The client stopped the post to ask for confirmation: it has not gone up (yet). Only a post
+-- stopped this way is listed again by its Confirm, so a Post + Confirm pair lists once.
 function handlers.AUCTION_HOUSE_POST_WARNING()
   local p, char = state.lastPost, charData()
   state.lastPost = nil
+  state.posts = math.max(0, state.posts - 1)
   if p and char then ns.Tally.Unlist(char, p.id, p.n) end
+  state.warnedPost = true
 end
+
+local function confirm(...)
+  if not state.warnedPost then return end
+  state.warnedPost = nil
+  post(...)
+end
+hooks.ConfirmPostItem = confirm
+hooks.ConfirmPostCommodity = confirm
 
 -- Mail to an alt: the attachments' tally entries travel with them.
 function hooks.SendMail(recipient)

@@ -401,3 +401,94 @@ test("events: missing APIs do not error", function()
   w.hooks.SendMail("Alty")
   w.hooks.BuyMerchantItem(1, 1)
 end)
+
+local function listedCount(w, id)
+  local l = w:char().tally.listed[id]
+  local n = 0
+  for _, e in ipairs(l and l.entries or {}) do n = n + e.n end
+  return n
+end
+
+test("events: AH post and confirm list once", function()
+  local w = new_world({ money = 1000 })
+  w:login()
+  w:add(765, 30)
+  w:fire("AUCTION_HOUSE_SHOW")
+  -- Post then Confirm with no warning between them.
+  w.hooks.PostItem({ id = 765 }, 1, 10)
+  w.hooks.ConfirmPostItem({ id = 765 }, 1, 10)
+  eq(listedCount(w, 765), 10)
+  -- Post, warning, Confirm.
+  w.hooks.PostCommodity({ id = 765 }, 1, 10)
+  w:fire("AUCTION_HOUSE_POST_WARNING")
+  eq(listedCount(w, 765), 10)
+  w.hooks.ConfirmPostCommodity({ id = 765 }, 1, 10)
+  eq(listedCount(w, 765), 20)
+  -- Post, warning, then the window closes.
+  w.hooks.PostItem({ id = 765 }, 1, 10)
+  w:fire("AUCTION_HOUSE_POST_WARNING")
+  w:fire("AUCTION_HOUSE_CLOSED")
+  w:fire("AUCTION_HOUSE_SHOW")
+  w.hooks.ConfirmPostItem({ id = 765 }, 1, 10)
+  eq(listedCount(w, 765), 20)
+end)
+
+test("events: burst of AH posts charges every deposit as a deposit", function()
+  local w = new_world({ money = 1000 })
+  w:login()
+  w:add(765, 20)
+  w:fire("AUCTION_HOUSE_SHOW")
+  w.hooks.PostItem({ id = 765 }, 1, 10)
+  w.hooks.PostItem({ id = 765 }, 1, 10)
+  w:pay(-30)
+  w:pay(-30)
+  w:pay(-200)
+  eq(#w:events("ahdeposit"), 2)
+  eq(w:events("ahbuy")[1].d, -200)
+end)
+
+test("events: guild-paid repair does not mark the next buy", function()
+  local w = new_world({ money = 1000 })
+  w:login()
+  w.merchant[1] = { id = 159, price = 25, stack = 5 }
+  w:fire("MERCHANT_SHOW")
+  w.hooks.RepairAllItems(true)
+  w:buy(1)
+  eq(#w:events("repair"), 0)
+  eq(w:events("vendorbuy")[1].d, -25)
+end)
+
+test("events: traded items landing before TRADE_CLOSED are trade", function()
+  local w = new_world({ money = 0 })
+  w:login()
+  w.tradePartner = "Stranger"
+  w:fire("TRADE_SHOW")
+  w:add(2318, 1)                      -- an item lands while the window is still open, not accepted
+  w.tradeIn[1] = { id = 2318, n = 2 }
+  w:fire("TRADE_ACCEPT_UPDATE", 1, 1)
+  w:add(2318, 2)
+  w:fire("TRADE_CLOSED")
+  local bags = w:char().tally.bags[2318]
+  eq(#bags, 1)
+  eq(bags[1].o, "trade")
+  eq(bags[1].n, 2)
+end)
+
+test("events: Sell Junk button sales are credited per item", function()
+  local w = new_world({ money = 0 })
+  w:login()
+  loot(w, { { id = 4865, n = 2, guid = "Creature-0-1-2-3-4-5" } })
+  w:add(4865, 2)
+  w:fire("LOOT_CLOSED")
+  w:add(2318, 1)
+  w:wait(5)
+  w:fire("MERCHANT_SHOW")
+  w.hooks.SellAllJunkItems()
+  w:remove(4865, 2)
+  w:pay(6)
+  w:fire("MERCHANT_CLOSED")
+  local sale = w:events("vendor")
+  eq(#sale, 1)
+  eq({ sale[1].item, sale[1].n, sale[1].d, sale[1].o }, { 4865, 2, 6, "mob" })
+  eq(w:char().tally.bags[2318][1].n, 1)
+end)

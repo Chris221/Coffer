@@ -12,6 +12,7 @@ local ITEMS = {
   [159] = { name = "Refreshing Spring Water", class = 0, sub = 5, quality = 1, sell = 1 },
   [4470] = { name = "Simple Wood", class = 7, sub = 11, quality = 1, sell = 5 },
   [2318] = { name = "Light Leather", class = 7, sub = 6, quality = 1, sell = 15 },
+  [4865] = { name = "Ruined Pelt", class = 15, sub = 0, quality = 0, sell = 3 },
 }
 
 local function idOf(item)
@@ -52,7 +53,7 @@ function new_world(opts)
     GetContainerNumSlots = function(bag) return bag == 0 and 32 or 0 end,
     GetContainerItemInfo = function(bag, slot)
       local s = bag == 0 and w.bag[slot]
-      if s then return { itemID = s.id, stackCount = s.n, hasLoot = s.hasLoot } end
+      if s then return { itemID = s.id, stackCount = s.n, hasLoot = s.hasLoot, quality = ITEMS[s.id].quality } end
     end,
   }
   api.GetItemInfoInstant = function(item)

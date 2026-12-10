@@ -26,7 +26,9 @@ local state = {
   lootOrigin = nil, lootClosedAt = nil,
   sold = {},          -- merchant sales waiting for their money: { itemID, n, price } (FIFO)
   buys = {},          -- itemID -> { cost } bought at the open merchant
-  repair = false, ahAction = nil, lastSpend = nil, lastPost = nil,
+  repair = false, lastSpend = nil,
+  posts = 0,          -- AH posts whose deposit has not been charged yet
+  lastPost = nil, warnedPost = nil,
   mailQueue = {},     -- inbox money takes waiting for their money: { invoice = ... } or { sender = ... }
   mailTake = nil,     -- last inbox item take: { at, ahReturn, buyCost, alt }
   recipient = nil, cod = nil,
@@ -218,7 +220,7 @@ local function buildCtx(delta)
   local kind = contextKind()
   local ctx = {
     kind = kind ~= "none" and kind or nil, now = epoch(), session = state.session.id,
-    repair = state.repair, ahAction = state.ahAction, recipient = state.recipient, cod = state.cod,
+    repair = state.repair, ahAction = state.posts > 0 and "post" or nil, recipient = state.recipient, cod = state.cod,
     tradePartner = state.tradePartner, lootOrigin = state.lootOrigin,
   }
   if kind == "merchant" and delta > 0 then ctx.sold = takeSold(delta) end
@@ -241,11 +243,12 @@ local function onMoney()
     probe(string.format("money %+d copper, context=%s", delta, ctx.kind or "none"))
     local records = ns.Money.Attribute(delta, ctx, char, isAlt)
     ns.Sessions.Record(d, state.session, records)
-    if delta < 0 and ctx.kind == "auction" and ctx.ahAction ~= "post" then
-      state.lastSpend = { at = now(), delta = delta }
+    if delta < 0 and ctx.kind == "auction" then
+      if state.posts > 0 then state.posts = state.posts - 1 else state.lastSpend = { at = now(), delta = delta } end
     end
+    if delta < 0 and ctx.kind == "merchant" then state.repair = false end
     -- One-shots belong to this money change only.
-    state.repair, state.ahAction, state.recipient, state.cod = false, nil, nil, nil
+    state.recipient, state.cod = nil, nil
     tick()
   end
   char.lastMoney = money
@@ -340,7 +343,7 @@ handlers.MERCHANT_CLOSED = clearMerchant
 local function clearMail() state.mailQueue, state.mailTake, state.recipient, state.cod = {}, nil, nil, nil end
 handlers.MAIL_SHOW = clearMail
 handlers.MAIL_CLOSED = clearMail
-function handlers.AUCTION_HOUSE_CLOSED() state.ahAction, state.lastPost = nil, nil end
+function handlers.AUCTION_HOUSE_CLOSED() state.posts, state.lastPost, state.warnedPost = 0, nil, nil end
 
 -- Bank: refresh the stored bank counts (and the bag baseline) while it is open.
 local function bankChanged()
@@ -409,6 +412,7 @@ function E.Wire()
       "AutoLootMailItem", "SendMail" }) do
     hook(_G, name)
   end
+  hook(_G.C_MerchantFrame, "SellAllJunkItems")
   for _, name in ipairs({ "PostItem", "PostCommodity", "ConfirmPostItem", "ConfirmPostCommodity" }) do
     hook(_G.C_AuctionHouse, name)
   end

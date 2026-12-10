@@ -139,10 +139,12 @@ function Bags.Pickup(char, itemID, n)
   elseif kind == "quest" then
     return add("quest", n)
   elseif kind == "trade" then
-    local done = st.tradeDoneAt and t - st.tradeDoneAt <= Bags.TAKE_WINDOW
+    -- Both accepted (items may land before TRADE_CLOSED) or just closed after that.
+    local snap = st.tradeSnap
+    local done = snap or (st.tradeDoneAt and t - st.tradeDoneAt <= Bags.TAKE_WINDOW)
     if not done then return end -- items moving in and out of the trade window
     local rest = n
-    if st.tradeAlt then rest = Bags.FromTransit(db, char, st.charKey, itemID, n) end
+    if st.tradeAlt or (snap and E.isAlt(snap.partner)) then rest = Bags.FromTransit(db, char, st.charKey, itemID, n) end
     return add("trade", rest)
   elseif kind == "mail" then
     local m = st.mailTake
