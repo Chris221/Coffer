@@ -419,6 +419,10 @@ local function build()
   setTitle(f, "Coffer")
   placeFrame(f)
   table.insert(_G.UISpecialFrames, "CofferFrame")
+  -- The template's close button hides through HideUIPanel, which does nothing for addon frames in
+  -- combat. Hide the frame directly so the X works at any time (Escape already does).
+  local close = f.CloseButton or _G.CofferFrameCloseButton
+  if close then close:SetScript("OnClick", function() f:Hide() end) end
 
   -- Range buttons along the top.
   f.tabs = {}
