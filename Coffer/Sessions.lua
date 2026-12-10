@@ -29,18 +29,29 @@ local function addCash(cash, dir, cat, ch, item, copper, n)
   add(x, cat, ch, item, copper, n)
 end
 
+-- Active time: from session.last to now, but only up to IDLE seconds after the last activity
+-- (money, loot, own casts; see Touch), and none while AFK. The 30s ticker only calls Tick, so it
+-- cannot keep an idle session counting.
 function Sessions.Tick(session, now, isAFK)
-  local gap = now - session.last
-  if not isAFK and gap > 0 and gap <= IDLE then
-    session.active = session.active + gap
+  local last = session.last
+  if not isAFK and now > last then
+    local stop = math.min(now, (session.lastActivity or last) + IDLE)
+    if stop > last then session.active = session.active + (stop - last) end
   end
   session.last = now
+end
+
+-- Something the player did: count the time up to now, then restart the idle clock.
+function Sessions.Touch(session, now, isAFK)
+  Sessions.Tick(session, now, isAFK)
+  session.lastActivity = now
 end
 
 local function start(db, charKey, now)
   local id = db.nextSession or 1
   db.nextSession = id + 1
-  local s = { id = id, char = charKey, start = now, last = now, active = 0, cash = {}, activity = {} }
+  local s = { id = id, char = charKey, start = now, last = now, lastActivity = now, active = 0,
+              cash = {}, activity = {} }
   db.sessions[id] = s
   db.open = db.open or {}
   db.open[charKey] = id
@@ -56,7 +67,7 @@ function Sessions.Begin(db, charKey, now, isInitialLogin, isReload)
     open = nil
   end
   if open then
-    Sessions.Tick(open, now, false)
+    Sessions.Touch(open, now, false) -- a reload or zone change is the player acting
     return open
   end
   return start(db, charKey, now)

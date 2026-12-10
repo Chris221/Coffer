@@ -617,3 +617,27 @@ test("events: looted coin and quest money are filed under coin and reward", func
   eq(s.activity.quest.reward[0], { 250, 0 })
   eq(s.activity.mob["-"], nil)
 end)
+
+test("events: the ticker alone stops counting after 5 idle minutes", function()
+  local w = new_world({ money = 100 })
+  w:login()
+  local s = w:session()
+  for _ = 1, 20 do w:wait(30); w.ns.Events.Tick() end
+  eq(s.active, 300, "10 minutes of ticks with no activity")
+  local w2 = new_world({ money = 100 })
+  w2:login()
+  local s2 = w2:session()
+  for i = 1, 20 do
+    w2:wait(30)
+    if i % 2 == 0 then w2:pay(1) else w2.ns.Events.Tick() end
+  end
+  eq(s2.active, 600, "money every minute keeps it all")
+  -- Own casts and loot windows are activity too.
+  for i = 1, 20 do
+    w2:wait(30)
+    if i % 4 == 0 then w2:fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 2366)
+    elseif i % 4 == 2 then loot(w2, {}); w2:fire("LOOT_CLOSED")
+    else w2.ns.Events.Tick() end
+  end
+  eq(s2.active, 1200)
+end)

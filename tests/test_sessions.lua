@@ -41,16 +41,30 @@ test("sessions: new login starts new", function()
   truthy(c.id ~= b.id)
 end)
 
-test("sessions: gap over idle not counted", function()
+test("sessions: time counts only up to 5 minutes after the last activity", function()
   local db = newdb()
   local s = S.Begin(db, "Me-R", 1000, true, false)
-  S.Tick(s, 1100, false)
-  eq(s.active, 100)
-  S.Tick(s, 1100 + 301, false)
-  eq(s.active, 100)
-  eq(s.last, 1401)
-  S.Tick(s, 1401 + 300, false)
-  eq(s.active, 400)
+  -- Ticks alone are not activity: 10 minutes of 30s ticks count the first 5.
+  for t = 1030, 1600, 30 do S.Tick(s, t, false) end
+  eq(s.active, 300)
+  eq(s.last, 1600)
+  -- Activity starts the clock again; the idle stretch before it stays uncounted.
+  S.Touch(s, 1630, false)
+  eq(s.active, 300)
+  for t = 1660, 1720, 30 do S.Tick(s, t, false) end
+  eq(s.active, 300 + 90)
+  -- A long gap with nothing in it (no ticks, e.g. a reload much later) is capped the same way.
+  S.Tick(s, 5000, false)
+  eq(s.active, 300 + 300)
+end)
+
+test("sessions: activity every minute counts every tick", function()
+  local db = newdb()
+  local s = S.Begin(db, "Me-R", 1000, true, false)
+  for t = 1030, 1600, 30 do
+    if t % 60 == 40 then S.Touch(s, t, false) else S.Tick(s, t, false) end
+  end
+  eq(s.active, 600)
 end)
 
 test("sessions: afk not counted", function()

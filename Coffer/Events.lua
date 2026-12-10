@@ -157,12 +157,21 @@ local function spellName(spellID)
   return (ask(api.GetSpellInfo, spellID))
 end
 
+-- The ticker: counts time, but only up to 5 minutes after the last activity.
 local function tick()
   if state.session then
     ns.Sessions.Tick(state.session, epoch(), ask(E.api.UnitIsAFK, "player") == true)
   end
 end
 E.Tick = tick
+
+-- The player did something (money, loot, own cast): counts time and restarts the idle clock.
+local function activity()
+  if state.session then
+    ns.Sessions.Touch(state.session, epoch(), ask(E.api.UnitIsAFK, "player") == true)
+  end
+end
+E.Activity = activity
 
 local function isAlt(name)
   local d = db()
@@ -178,7 +187,7 @@ local function handleLoot()
   state.lootOpen = true
   state.context.loot = true
   state.lootOrigin = nil
-  tick()
+  activity()
   local api = E.api
   local fishing = ask(api.IsFishingLoot) == true
   local n = tonumber(ask(api.GetNumLootItems)) or 0
@@ -266,7 +275,7 @@ local function onMoney()
     if delta < 0 and ctx.kind == "merchant" then state.repair = false end
     -- One-shots belong to this money change only.
     state.recipient, state.cod = nil, nil
-    tick()
+    activity()
   end
   char.lastMoney = money
 end
@@ -331,7 +340,7 @@ function handlers.UNIT_SPELLCAST_SUCCEEDED(unit, _, spellID)
     local recipe = tsu and type(ask(tsu.GetRecipeInfo, spellID)) == "table"
     if state.context.tradeskill or recipe then state.craftAt = now() end
   end
-  tick()
+  activity()
 end
 
 -- Only the turn-in: QUEST_COMPLETE fires when the reward dialog opens.
