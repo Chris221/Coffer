@@ -3,6 +3,7 @@ package.path = "tests/?.lua;" .. package.path
 
 local FILES = {
   "test_load",
+  "test_origin",
 }
 
 local tests = {}
