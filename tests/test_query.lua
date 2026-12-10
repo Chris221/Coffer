@@ -164,7 +164,7 @@ end)
 
 test("query: compacted days count only in all, filtered by char", function()
   local db = newdb()
-  db.days["20260101"] = { cash = { loot = { [""] = { [0] = { 70, 1 } } } },
+  db.days["20260101"] = { cash = { ["in"] = { loot = { coin = { [0] = { 70, 1 } } } } },
     activity = { herbing = { ah = { [7] = { 70, 1 } } } }, active = 600, chars = { ["A-R"] = true } }
   eq(Q.View(db, { range = "all", now = NOW }).earned[1].copper, 70)
   eq(Q.View(db, { range = "all", char = "A-R", now = NOW }).earned[1].copper, 70)
@@ -206,4 +206,46 @@ test("query: unsold with no sales still gets a zero-copper row, sorted last", fu
   eq(by["herbing*"].unsold, 3); eq(by["herbing*"].estimated, true)
   eq(by.herbing.channels, {}); eq(by.herbing.items, {})
   eq(v.cashIn, 100)
+end)
+
+test("query: opposite flows in one session count both ways", function()
+  local db = newdb()
+  local s = S.Begin(db, "Me-R", NOW - 100, true, false)
+  S.Record(db, s, {
+    rec(500, "transfer", "mail"), rec(-300, "transfer", "mail"),
+    rec(120, "trade"), rec(-40, "trade"),
+    rec(30, "ahdeposit", "ah"), rec(-30, "ahdeposit", "ah"),
+    rec(25, "other"), rec(-10, "other"),
+  })
+  local v = Q.View(db, { range = "all", now = NOW })
+  eq(v.transfersIn, 500)
+  eq(v.transfersOut, 300)
+  eq(v.cashIn, 120 + 30 + 25)
+  eq(v.spent, { { cat = "trade", copper = 40 }, { cat = "ahdeposit", copper = 30 }, { cat = "other", copper = 10 } })
+  eq(v.net, 175 - 80)
+end)
+
+test("query: other income row so earned minus spent matches net", function()
+  local db = newdb()
+  local s = S.Begin(db, "Me-R", NOW - 1000, true, false)
+  S.Tick(s, NOW - 1000 + 240, false)
+  S.Record(db, s, {
+    rec(100, "loot", "coin", nil, nil, "mob"),
+    rec(77, "mail"), rec(30, "ahdeposit", "ah"), rec(50, "trade"), rec(5, "other"), rec(12, "ahbuy"),
+    rec(-30, "ahdeposit", "ah"), rec(-20, "repair"),
+    rec(400, "transfer", "mail"),
+  })
+  local v = Q.View(db, { range = "all", now = NOW })
+  local by = {}
+  for _, r in ipairs(v.earned) do by[r.origin] = r end
+  eq(by.income.copper, 77 + 30 + 50 + 5 + 12)
+  eq(by.income.channels, { { ch = "mail", copper = 77 }, { ch = "trade", copper = 50 },
+    { ch = "ahdeposit", copper = 30 }, { ch = "ahbuy", copper = 12 }, { ch = "other", copper = 5 } })
+  local earned, spent = 0, 0
+  for _, r in ipairs(v.earned) do earned = earned + r.copper end
+  for _, r in ipairs(v.spent) do spent = spent + r.copper end
+  eq(earned - spent, v.net)
+  eq(v.cashIn, 274)
+  eq(v.perHour, math.floor(100 * 3600 / 240), "per hour counts activity only")
+  eq(Q.Sessions(db, "Me-R")[1].earned, 100)
 end)

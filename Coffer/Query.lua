@@ -8,6 +8,7 @@ ns.Format = Format
 
 local DAY = 86400
 local MIN_ACTIVE = 60
+local INCOME = "income" -- Sessions.INCOME: positive cash with no origin
 
 -- 10520 -> "1g 05s 20c". Negative gets a leading "-". Zero parts are dropped except a lone "0c".
 function Format.Money(copper)
@@ -93,17 +94,20 @@ end
 local function cashTotals(buckets)
   local cashIn, spent, spentBy, tin, tout = 0, 0, {}, 0, 0
   for _, b in ipairs(buckets) do
-    for cat, chans in pairs(b.cash or {}) do
-      for _, items in pairs(chans) do
-        for _, e in pairs(items) do
-          local c = e[1]
-          if cat == "transfer" then
-            if c > 0 then tin = tin + c else tout = tout - c end
-          elseif c > 0 then
-            cashIn = cashIn + c
-          elseif c < 0 then
-            spent = spent - c
-            spentBy[cat] = (spentBy[cat] or 0) - c
+    for dir, cats in pairs(b.cash or {}) do
+      local inward = dir == "in"
+      for cat, chans in pairs(cats) do
+        for _, items in pairs(chans) do
+          for _, e in pairs(items) do
+            local c = e[1]
+            if cat == "transfer" then
+              if inward then tin = tin + c else tout = tout - c end
+            elseif inward then
+              cashIn = cashIn + c
+            else
+              spent = spent - c
+              spentBy[cat] = (spentBy[cat] or 0) - c
+            end
           end
         end
       end
@@ -166,9 +170,10 @@ local function earnedRows(sel, unsold)
                           chs = {}, its = {}, unsold = n }
     end
   end
+  -- Total is what the activities earned (gold per hour); the other-income row is left out of it.
   local total = 0
   for _, row in ipairs(rows) do
-    total = total + row.copper
+    if row.origin ~= INCOME then total = total + row.copper end
     row.channels = {}
     for ch, c in pairs(row.chs) do row.channels[#row.channels + 1] = { ch = ch, copper = c } end
     table.sort(row.channels, function(a, b)

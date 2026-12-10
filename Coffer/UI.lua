@@ -13,13 +13,19 @@ Labels.origins = {
   herbing = "Herbing", mining = "Mining", skinning = "Skinning", fishing = "Fishing",
   mob = "Mob drops", container = "Chests & containers", quest = "Quests", bought = "Flipping",
   crafted = "Crafted", trade = "Trades", mail = "Mail", loot = "Looted coin", unknown = "Unknown",
+  income = "Other income",
 }
 Labels.spent = {
   vendorbuy = "Vendor purchases", repair = "Repairs", ahdeposit = "AH deposits", ahbuy = "AH purchases",
   postage = "Postage", cod = "COD paid", training = "Training", flight = "Flights", trade = "Trades",
   mail = "Mail", other = "Other",
 }
-Labels.channels = { vendor = "vendor", ah = "AH" }
+-- Channels under an earned row. The other-income row's channels are spending categories seen
+-- with positive money: deposits back with an AH sale, outbid refunds.
+Labels.channels = {
+  vendor = "vendor", ah = "AH", coin = "coin", reward = "reward", mail = "mail", trade = "trade",
+  other = "other", ahdeposit = "deposits back", ahbuy = "AH refunds",
+}
 
 function Labels.Origin(origin, estimated)
   local text = Labels.origins[origin] or tostring(origin)
@@ -48,8 +54,11 @@ function UI.Lines(view, expanded)
     local note
     if row.channels and #row.channels > 0 then
       local parts = {}
-      for _, c in ipairs(row.channels) do parts[#parts + 1] = Labels.Channel(c.ch) .. " " .. Money(c.copper) end
-      note = "(" .. table.concat(parts, ", ") .. ")"
+      for _, c in ipairs(row.channels) do
+        -- "-" is a record with no channel (older saved data): never shown.
+        if c.ch ~= "-" then parts[#parts + 1] = Labels.Channel(c.ch) .. " " .. Money(c.copper) end
+      end
+      if #parts > 0 then note = "(" .. table.concat(parts, ", ") .. ")" end
     end
     local open = expanded[key] == true
     lines[#lines + 1] = { kind = "origin", key = key, text = text, indent = 0, copper = row.copper,
@@ -94,10 +103,13 @@ local function signed(copper)
 end
 UI.Signed = signed
 
--- Footer line, and the transfers line (nil when both sides are zero).
+-- Footer line (active time, cash in, net, gold per hour), and the transfers line (nil when both
+-- sides are zero).
 function UI.Footer(view)
-  local line = "Active " .. UI.Duration(view.active) .. " · Net " .. signed(view.net or 0)
-  if view.perHour then line = line .. " · ≈ " .. Money(view.perHour) .. " / hour" end
+  local line = "Active " .. UI.Duration(view.active) .. " · Cash in " .. Money(view.cashIn or 0)
+    .. " · Net " .. signed(view.net or 0)
+  -- "~", not an approximately-equal sign: the game font may not have that glyph.
+  if view.perHour then line = line .. " · ~ " .. Money(view.perHour) .. " / hour" end
   local tin, tout = view.transfersIn or 0, view.transfersOut or 0
   local transfers
   if tin ~= 0 or tout ~= 0 then

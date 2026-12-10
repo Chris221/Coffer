@@ -229,7 +229,7 @@ local function buildCtx(delta)
   if kind == "merchant" and delta > 0 then ctx.sold = takeSold(delta) end
   if kind == "mail" and delta > 0 then
     local m = table.remove(state.mailQueue, 1)
-    if m then ctx.invoice, ctx.sender = m.invoice, m.sender end
+    if m then ctx.invoice, ctx.sender, ctx.ahRefund = m.invoice, m.sender, m.ahRefund end
   end
   return ctx
 end

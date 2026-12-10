@@ -116,14 +116,14 @@ end)
 
 test("ui: footer with per hour, signed net, no transfers", function()
   local line, transfers = UI.Footer(view({}, {}, { active = 6720, net = 201400, perHour = 104500 }))
-  eq(line, "Active 1h 52m · Net +20g 14s · ≈ 10g 45s / hour")
+  eq(line, "Active 1h 52m · Cash in 0c · Net +20g 14s · ~ 10g 45s / hour")
   eq(transfers, nil)
 end)
 
 test("ui: footer without per hour, negative net, transfers", function()
   local line, transfers = UI.Footer(view({}, {}, { active = 30, net = -2500, transfersIn = 0,
     transfersOut = 10000 }))
-  eq(line, "Active 0m · Net -25s")
+  eq(line, "Active 0m · Cash in 0c · Net -25s")
   eq(transfers, "Transfers: in 0c / out 1g")
 end)
 
@@ -214,4 +214,25 @@ end)
 test("ui: coin colours do not touch digits inside colour codes", function()
   eq(UI.Coin(10520), "1|cffffd700g|r 05|cffc7c7cfs|r 20|cffeda55fc|r")
   eq(UI.Coin(-2500), "-25|cffc7c7cfs|r")
+end)
+
+test("ui: footer shows cash in", function()
+  local line = UI.Footer(view({}, {}, { active = 600, cashIn = 51000, net = 41000 }))
+  eq(line, "Active 10m · Cash in 5g 10s · Net +4g 10s")
+end)
+
+test("ui: coin and reward channels, other income, never a dash", function()
+  eq(L.Channel("coin"), "coin")
+  eq(L.Channel("reward"), "reward")
+  eq(L.Origin("income"), "Other income")
+  local v = view({
+    row("mob", 65000, { channels = { { ch = "vendor", copper = 45000 }, { ch = "-", copper = 1 },
+      { ch = "coin", copper = 19999 } } }),
+    row("income", 107, { channels = { { ch = "mail", copper = 77 }, { ch = "ahdeposit", copper = 30 } } }),
+  })
+  local lines = UI.Lines(v)
+  eq(lines[1].note, "(vendor 4g 50s, coin 1g 99s 99c)")
+  eq(lines[2].text, "Other income")
+  truthy(not lines[2].note:find("-", 1, true), "no dash: " .. lines[2].note)
+  for _, l in ipairs(lines) do truthy(not (l.note or ""):find("%(%- ") and not (l.note or ""):find(", %- "), "no - channel") end
 end)

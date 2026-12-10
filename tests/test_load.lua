@@ -40,9 +40,27 @@ test("load: InitDB fills empty and keeps existing", function()
   eq(ns.InitDB({}).nextSession, 1)
   eq(ns.InitDB({ nextSession = 7 }).nextSession, 7)
   local db = ns.InitDB({})
-  eq(db.v, 1)
+  eq(db.v, 2)
   eq(db.chars, {})
   eq(db.events, {})
+end)
+
+test("load: InitDB moves v1 cash cells under a direction by sign", function()
+  local ns = load_addon({}, "Coffer/Core.lua")
+  local db = ns.InitDB({ v = 1, sessions = { [1] = { cash = {
+    repair = { ["-"] = { [0] = { -30, 0 } } },
+    vendor = { vendor = { [5] = { 100, 2 } } },
+    transfer = { ["-"] = { [0] = { -200, 0 } }, mail = { [0] = { 300, 0 } } },
+  } } }, days = { ["20260101"] = { cash = { loot = { ["-"] = { [0] = { 70, 0 } } } } } } })
+  eq(db.v, 2)
+  eq(db.sessions[1].cash, {
+    ["in"] = { vendor = { vendor = { [5] = { 100, 2 } } }, transfer = { mail = { [0] = { 300, 0 } } } },
+    out = { repair = { ["-"] = { [0] = { -30, 0 } } }, transfer = { ["-"] = { [0] = { -200, 0 } } } },
+  })
+  eq(db.days["20260101"].cash, { ["in"] = { loot = { ["-"] = { [0] = { 70, 0 } } } }, out = {} })
+  -- Already v2: left alone.
+  local again = ns.InitDB(db)
+  eq(again.sessions[1].cash.out.repair["-"][0], { -30, 0 })
 end)
 
 test("load: toc has compartment entry", function()

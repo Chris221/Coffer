@@ -116,15 +116,29 @@ local function subjectPattern(fmt)
   return "^" .. esc(head) .. ".+" .. esc(tail) .. "$"
 end
 
+local function subjectIs(subject, keys)
+  if type(subject) ~= "string" then return false end
+  for _, k in ipairs(keys) do
+    local p = subjectPattern(E.api[k])
+    if p and subject:find(p) then return true end
+  end
+  return false
+end
+
+local function fromAH(sender)
+  return type(sender) == "string" and sender:find("Auction House", 1, true) ~= nil
+end
+
 local function isAHReturn(subject, invoiceType, sender)
   if invoiceType then return false end
-  if type(subject) == "string" then
-    for _, k in ipairs({ "AUCTION_EXPIRED_MAIL_SUBJECT", "AUCTION_REMOVED_MAIL_SUBJECT" }) do
-      local p = subjectPattern(E.api[k])
-      if p and subject:find(p) then return true end
-    end
-  end
+  if subjectIs(subject, { "AUCTION_EXPIRED_MAIL_SUBJECT", "AUCTION_REMOVED_MAIL_SUBJECT" }) then return true end
   return sender == "Auction House"
+end
+
+-- Money from the auction house that is not a sale (no seller invoice): an outbid refund.
+local function isAHRefund(m)
+  if m.itype == "seller" then return false end
+  return m.itype ~= nil or subjectIs(m.subject, { "AUCTION_OUTBID_MAIL_SUBJECT" }) or fromAH(m.sender)
 end
 
 local function readMail(index)
@@ -144,7 +158,7 @@ function hooks.TakeInboxMoney(index)
     state.mailQueue[#state.mailQueue + 1] = { invoice = { name = m.name, count = m.count,
       gross = m.bid, cut = m.cut, deposit = m.deposit } }
   else
-    state.mailQueue[#state.mailQueue + 1] = { sender = m.sender }
+    state.mailQueue[#state.mailQueue + 1] = { sender = m.sender, ahRefund = isAHRefund(m) or nil }
   end
 end
 

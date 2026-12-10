@@ -69,8 +69,8 @@ test("sessions: cash roll-up and events", function()
     { t = 2, d = 50, cat = "in", ch = "ah", item = 5, n = 1 },
     { t = 3, d = -30, cat = "repair" },
   })
-  eq(s.cash["in"].ah[5], { 150, 3 })
-  eq(s.cash.repair["-"][0], { -30, 0 })
+  eq(s.cash["in"]["in"].ah[5], { 150, 3 })
+  eq(s.cash.out.repair["-"][0], { -30, 0 })
   eq(#db.events, 3)
   eq(db.events[1].sid, s.id)
   eq(db.events[1].d, 100)
@@ -83,7 +83,7 @@ test("sessions: late sale credits old session activity", function()
   S.Record(db, cur, { { t = 9001, d = 500, cat = "in", ch = "ah", item = 7, n = 1, o = "herbing", s = old.id } })
   eq(old.activity.herbing.ah[7], { 500, 1 })
   eq(cur.activity.herbing, nil)
-  eq(cur.cash["in"].ah[7], { 500, 1 })
+  eq(cur.cash["in"]["in"].ah[7], { 500, 1 })
   -- profit overrides d
   S.Record(db, cur, { { t = 9002, d = 500, cat = "in", ch = "ah", item = 7, n = 1, o = "herbing", s = old.id, profit = 120 } })
   eq(old.activity.herbing.ah[7], { 620, 2 })
@@ -114,7 +114,7 @@ test("sessions: late sale after compaction lands in day bucket", function()
   truthy(day and db.days[day])
   eq(day, os.date("%Y%m%d", 1000))
   eq(db.days[day].activity.herbing.ah[7], { 70, 1 })
-  eq(db.days[day].cash["in"].ah[7], { 70, 1 })
+  eq(db.days[day].cash["in"]["in"].ah[7], { 70, 1 })
   eq(db.days[day].active, 300)
   eq(db.days[day].chars["Me-R"], true)
   S.Record(db, cur, { { t = 5, d = 30, cat = "in", ch = "ah", item = 7, n = 1, o = "herbing", s = old.id } })
@@ -146,4 +146,45 @@ test("sessions: estimated records roll up under a starred origin key", function(
   })
   eq(s.activity["herbing*"].vendor[5], { 40, 1 })
   eq(s.activity.herbing.vendor[5], { 60, 2 })
+end)
+
+test("sessions: opposite flows in one session keep both directions", function()
+  local db = newdb()
+  local s = S.Begin(db, "Me-R", 1000, true, false)
+  S.Record(db, s, {
+    { d = 500, cat = "transfer", ch = "mail" }, { d = -300, cat = "transfer", ch = "mail" },
+    { d = 120, cat = "trade" }, { d = -40, cat = "trade" },
+    { d = 30, cat = "ahdeposit", ch = "ah" }, { d = -30, cat = "ahdeposit", ch = "ah" },
+  })
+  eq(s.cash["in"].transfer.mail[0], { 500, 0 })
+  eq(s.cash.out.transfer.mail[0], { -300, 0 })
+  eq(s.cash["in"].trade["-"][0], { 120, 0 })
+  eq(s.cash.out.trade["-"][0], { -40, 0 })
+  eq(s.cash["in"].ahdeposit.ah[0], { 30, 0 })
+  eq(s.cash.out.ahdeposit.ah[0], { -30, 0 })
+  -- Compaction keeps both directions.
+  S.Tick(s, 1100, false)
+  S.Begin(db, "Me-R", 1000 + 100 * DAY, true, false)
+  S.Compact(db, 1000 + 100 * DAY)
+  local day = db.days[db.sessionDay[s.id]]
+  eq(day.cash["in"].transfer.mail[0], { 500, 0 })
+  eq(day.cash.out.transfer.mail[0], { -300, 0 })
+  eq(day.cash["in"].trade["-"][0], { 120, 0 })
+  eq(day.cash.out.trade["-"][0], { -40, 0 })
+end)
+
+test("sessions: positive cash with no origin is other income activity", function()
+  local db = newdb()
+  local s = S.Begin(db, "Me-R", 1000, true, false)
+  S.Record(db, s, {
+    { d = 77, cat = "mail" }, { d = 30, cat = "ahdeposit", ch = "ah" }, { d = 5, cat = "other" },
+    { d = 500, cat = "transfer", ch = "mail" }, { d = -20, cat = "other" },
+    { d = 40, cat = "loot", ch = "coin", o = "mob" },
+  })
+  eq(s.activity.income.mail[0], { 77, 0 })
+  eq(s.activity.income.ahdeposit[0], { 30, 0 })
+  eq(s.activity.income.other[0], { 5, 0 })
+  eq(s.activity.income.transfer, nil, "transfers are never income")
+  eq(s.activity.income.loot, nil, "records with an origin credit that origin")
+  eq(s.activity.mob.coin[0], { 40, 0 })
 end)

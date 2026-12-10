@@ -89,9 +89,9 @@ end
 local function positive(out, t, delta, ctx, char, alts)
   local k = ctx.kind
   if k == "loot" then
-    return { t = t, d = delta, cat = "loot", o = ctx.lootOrigin or "unknown", s = ctx.session }
+    return { t = t, d = delta, cat = "loot", ch = "coin", o = ctx.lootOrigin or "unknown", s = ctx.session }
   elseif k == "quest" then
-    return { t = t, d = delta, cat = "quest", o = "quest", s = ctx.session }
+    return { t = t, d = delta, cat = "quest", ch = "reward", o = "quest", s = ctx.session }
   elseif k == "merchant" then
     if ctx.sold and #ctx.sold > 0 then
       vendorSale(out, t, delta, ctx, char)
@@ -103,6 +103,8 @@ local function positive(out, t, delta, ctx, char, alts)
       ahSale(out, t, ctx, char)
       return nil
     end
+    -- Auction house money with no sale behind it: an outbid (or cancelled bid) refund.
+    if ctx.ahRefund then return { t = t, d = delta, cat = "ahbuy" } end
     return { t = t, d = delta, cat = isAlt(alts, ctx.sender) and "transfer" or "mail" }
   elseif k == "trade" then
     return { t = t, d = delta, cat = isAlt(alts, ctx.tradePartner) and "transfer" or "trade" }

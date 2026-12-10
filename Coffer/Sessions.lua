@@ -5,6 +5,7 @@ local Sessions = {}
 ns.Sessions = Sessions
 
 local IDLE = 300
+Sessions.INCOME = "income" -- activity key for positive cash with no origin
 local EVENT_CAP = 2000
 local COMPACT_AGE = 90 * 86400
 
@@ -20,6 +21,12 @@ local function add(tbl, a, b, c, copper, n)
   if not e then e = { 0, 0 }; y[c] = e end
   e[1] = e[1] + copper
   e[2] = e[2] + n
+end
+
+-- cash[direction][category][channel][itemID]: direction "in" or "out" by the record's sign.
+local function addCash(cash, dir, cat, ch, item, copper, n)
+  local x = cash[dir]; if not x then x = {}; cash[dir] = x end
+  add(x, cat, ch, item, copper, n)
 end
 
 function Sessions.Tick(session, now, isAFK)
@@ -69,10 +76,14 @@ function Sessions.Record(db, session, records)
   db.events = db.events or {}
   for _, rec in ipairs(records) do
     local ch, item, n = rec.ch or "-", rec.item or 0, rec.n or 0
-    add(session.cash, rec.cat, ch, item, rec.d, n)
+    addCash(session.cash, rec.d < 0 and "out" or "in", rec.cat, ch, item, rec.d, n)
     if rec.o then
       local target = activityTarget(db, session, rec.s)
       add(target.activity, rec.est and (rec.o .. "*") or rec.o, ch, item, rec.profit or rec.d, n)
+    elseif rec.d > 0 and rec.cat ~= "transfer" then
+      -- Income no activity explains (mail from players, trades, refunds, other): its own row,
+      -- channel = category, so earned minus spent still matches net.
+      add(session.activity, Sessions.INCOME, rec.cat, 0, rec.d, n)
     end
     local copy = {}
     for k, v in pairs(rec) do copy[k] = v end
@@ -120,7 +131,10 @@ function Sessions.Compact(db, now)
       d = { cash = {}, activity = {}, active = 0, chars = {} }
       db.days[day] = d
     end
-    merge3(d.cash, s.cash)
+    for dir, cats in pairs(s.cash) do
+      d.cash[dir] = d.cash[dir] or {}
+      merge3(d.cash[dir], cats)
+    end
     merge3(d.activity, s.activity)
     d.active = d.active + s.active
     d.chars[s.char] = true
