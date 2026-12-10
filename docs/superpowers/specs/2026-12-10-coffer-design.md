@@ -42,7 +42,7 @@ So the addon answers **"which activity earned this gold?"**: herbing, mining, sk
   - GoldCap keeps its ledger inside the addon's private namespace for its companion app. It isn't a public API, so we don't depend on it.
   - ForeverIRS reads Blizzard's lifetime statistics (gold looted, quest rewards, vendor sales, AH income). Coffer can read the same statistics API itself as an "all time before Coffer" baseline (optional, see Left to the builder). Note for Chris: both `ForeverIRS` and `ForeverIRS - Reloaded` are installed and share `ForeverIRSDB`; keep one.
   - DataStore / Syndicator / TitanGold know only current balances.
-  - **Snag** is an OptionalDep (`X-Snag: 1`) for error reports, same as Drink.
+  - **Snag** catches Coffer's errors, same as Drink (Chris's decision): every Coffer TOC carries `## OptionalDeps: Snag` and `## X-Snag: 1`. Coffer still works without Snag. Chris adds Coffer to the allowed list at bugs.chrissiena.com (My addons) before the first in-game test; on CurseForge, Snag is marked Required.
 - **Repo layout follows Drink/Snag:** `C:\Users\Chris\Documents\GitHub\Coffer\` with the addon in `Coffer/`, `tests/` with a fake WoW env and a Lua runner, `.github/workflows/tests.yml` + `release.yml`, `.pkgmeta`, CHANGELOG, README, GPL v3 like Chris's other addons.
 - **Install for testing:** a directory junction `_forever_\Interface\AddOns\Coffer` → `GitHub\Coffer\Coffer`. Created in the first build step, not before.
 
