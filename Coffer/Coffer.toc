@@ -8,6 +8,8 @@
 ## SavedVariables: CofferDB
 ## OptionalDeps: Snag
 ## X-Snag: 1
+## AddonCompartmentFunc: Coffer_OnCompartmentClick
+## IconTexture: Interface\Icons\INV_Misc_Coin_02
 
 Core.lua
 Origin.lua
@@ -16,6 +18,7 @@ Money.lua
 Sessions.lua
 Alts.lua
 Query.lua
+UI.lua
 Bags.lua
 Events.lua
 Hooks.lua

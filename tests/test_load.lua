@@ -44,3 +44,29 @@ test("load: InitDB fills empty and keeps existing", function()
   eq(db.chars, {})
   eq(db.events, {})
 end)
+
+test("load: toc has compartment entry", function()
+  local _, meta = tocFiles()
+  eq(meta["AddonCompartmentFunc"], "Coffer_OnCompartmentClick")
+  eq(meta["IconTexture"], [[Interface\Icons\INV_Misc_Coin_02]])
+end)
+
+-- Load every toc file in order with a fake SlashCmdList (no CreateFrame, so nothing is wired and
+-- no frame may be built). Globals set here are cleared again even when the test fails.
+test("load: slash commands registered", function()
+  local files = tocFiles()
+  local saved = { SlashCmdList = _G.SlashCmdList, SLASH_COFFER1 = _G.SLASH_COFFER1,
+                  Coffer_OnCompartmentClick = _G.Coffer_OnCompartmentClick }
+  _G.SlashCmdList = {}
+  local ok, err = pcall(function()
+    local ns = {}
+    for _, f in ipairs(files) do load_addon(ns, "Coffer/" .. f) end
+    eq(type(_G.SlashCmdList.COFFER), "function", "SlashCmdList.COFFER")
+    eq(_G.SLASH_COFFER1, "/coffer")
+    eq(type(_G.Coffer_OnCompartmentClick), "function", "Coffer_OnCompartmentClick")
+    eq(type(ns.UI), "table", "ns.UI")
+    eq(ns.UI.frame, nil, "no window built at load")
+  end)
+  for k, v in pairs(saved) do _G[k] = v end
+  if not ok then error(err, 0) end
+end)

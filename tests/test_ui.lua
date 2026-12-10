@@ -1,0 +1,217 @@
+-- Pure parts of the window: labels, display lines, footer text, slash commands.
+require("fake_wow")
+
+local ns = load_addon({}, "Coffer/Core.lua")
+load_addon(ns, "Coffer/Query.lua")
+load_addon(ns, "Coffer/UI.lua")
+_G.Coffer_OnCompartmentClick = nil  -- defined by UI.lua for the game; not needed here
+local L, UI = ns.Labels, ns.UI
+
+local function view(earned, spent, extra)
+  local v = { earned = earned or {}, spent = spent or {}, cashIn = 0, net = 0, active = 0,
+              perHour = nil, transfersIn = 0, transfersOut = 0 }
+  for k, val in pairs(extra or {}) do v[k] = val end
+  return v
+end
+
+local function row(origin, copper, opts)
+  opts = opts or {}
+  return { origin = origin, copper = copper, estimated = opts.est or false, unsold = opts.unsold or 0,
+           channels = opts.channels or {}, items = opts.items or {} }
+end
+
+test("ui: origin labels incl. estimated and Flipping", function()
+  eq(L.Origin("herbing"), "Herbing")
+  eq(L.Origin("mob"), "Mob drops")
+  eq(L.Origin("container"), "Chests & containers")
+  eq(L.Origin("bought"), "Flipping")
+  eq(L.Origin("loot"), "Looted coin")
+  eq(L.Origin("herbing", true), "Herbing (estimated)")
+  eq(L.Origin("weird"), "weird")
+end)
+
+test("ui: spent and channel labels", function()
+  eq(L.Spent("vendorbuy"), "Vendor purchases")
+  eq(L.Spent("ahdeposit"), "AH deposits")
+  eq(L.Spent("cod"), "COD paid")
+  eq(L.Spent("other"), "Other")
+  eq(L.Spent("weird"), "weird")
+  eq(L.Channel("ah"), "AH")
+  eq(L.Channel("vendor"), "vendor")
+  eq(L.Channel("quest"), "quest")
+end)
+
+test("ui: collapsed origin row with channels inline", function()
+  local v = view({ row("herbing", 102500, {
+    channels = { { ch = "ah", copper = 81000 }, { ch = "vendor", copper = 21500 } },
+    items = { { itemID = 765, n = 12, copper = 102500 } } }) })
+  local lines = UI.Lines(v)
+  eq(#lines, 1)
+  eq(lines[1].kind, "origin")
+  eq(lines[1].text, "Herbing")
+  eq(lines[1].indent, 0)
+  eq(lines[1].copper, 102500)
+  eq(lines[1].note, "(AH 8g 10s, vendor 2g 15s)")
+  eq(lines[1].key, "herbing")
+  eq(lines[1].expanded, false)
+end)
+
+test("ui: expanded origin row lists items indented", function()
+  local v = view({
+    row("herbing", 600, { channels = { { ch = "vendor", copper = 600 } },
+      items = { { itemID = 765, n = 12, copper = 500 }, { itemID = 2589, n = 1, copper = 100 } } }),
+    row("quest", 300, { channels = { { ch = "quest", copper = 300 } } }),
+  })
+  local lines = UI.Lines(v, { herbing = true })
+  eq(#lines, 4)
+  eq(lines[1].expanded, true)
+  eq({ lines[2].kind, lines[2].indent, lines[2].itemID, lines[2].n, lines[2].copper, lines[2].text },
+     { "item", 1, 765, 12, 500, "item:765" })
+  eq(lines[3].itemID, 2589)
+  eq(lines[4].text, "Quests")
+  eq(lines[4].kind, "origin")
+end)
+
+test("ui: estimated row keyed apart from the tallied one", function()
+  local v = view({ row("herbing", 500), row("herbing", 200, { est = true,
+    items = { { itemID = 765, n = 4, copper = 200 } } }) })
+  local lines = UI.Lines(v, { ["herbing*"] = true })
+  eq(#lines, 3)
+  eq(lines[1].key, "herbing")
+  eq(lines[1].expanded, false)
+  eq(lines[2].text, "Herbing (estimated)")
+  eq(lines[2].key, "herbing*")
+  eq(lines[3].kind, "item")
+end)
+
+test("ui: unsold suffix, incl. a row with only unsold stock", function()
+  local v = view({ row("mob", 500, { unsold = 3 }), row("herbing", 0, { est = true, unsold = 7 }) })
+  local lines = UI.Lines(v)
+  eq(lines[1].text, "Mob drops · 3 unsold")
+  eq(lines[2].text, "Herbing (estimated) · 7 unsold")
+  eq(lines[2].copper, 0)
+  eq(lines[2].note, nil)
+end)
+
+test("ui: spent lines", function()
+  local v = view({}, { { cat = "repair", copper = 18000 }, { cat = "ahdeposit", copper = 9000 } })
+  local lines = UI.SpentLines(v)
+  eq(#lines, 2)
+  eq({ lines[1].text, lines[1].copper, lines[1].kind, lines[1].indent }, { "Repairs", 18000, "spent", 0 })
+  eq(lines[2].text, "AH deposits")
+end)
+
+test("ui: totals", function()
+  local v = view({ row("mob", 500), row("quest", 250) }, { { cat = "repair", copper = 100 } })
+  eq({ UI.Totals(v) }, { 750, 100 })
+end)
+
+test("ui: duration", function()
+  eq(UI.Duration(6720), "1h 52m")
+  eq(UI.Duration(3900), "1h 05m")
+  eq(UI.Duration(300), "5m")
+  eq(UI.Duration(0), "0m")
+  eq(UI.Duration(nil), "0m")
+end)
+
+test("ui: footer with per hour, signed net, no transfers", function()
+  local line, transfers = UI.Footer(view({}, {}, { active = 6720, net = 201400, perHour = 104500 }))
+  eq(line, "Active 1h 52m · Net +20g 14s · ≈ 10g 45s / hour")
+  eq(transfers, nil)
+end)
+
+test("ui: footer without per hour, negative net, transfers", function()
+  local line, transfers = UI.Footer(view({}, {}, { active = 30, net = -2500, transfersIn = 0,
+    transfersOut = 10000 }))
+  eq(line, "Active 0m · Net -25s")
+  eq(transfers, "Transfers: in 0c / out 1g")
+end)
+
+test("ui: past session line", function()
+  local s = { id = 3, char = "Mainy-Realm", start = 0, active = 6720, net = 201400, earned = 0, perHour = 104500 }
+  local fmt = function() return "Dec 10 14:02" end
+  eq(UI.SessionLine(s, false, fmt), "Dec 10 14:02 · 1h 52m · +20g 14s · 10g 45s/h")
+  s.perHour = nil
+  eq(UI.SessionLine(s, true, fmt), "Dec 10 14:02 · Mainy-Realm · 1h 52m · +20g 14s")
+end)
+
+-- Slash commands, driven through the fake client.
+local function slashWorld()
+  local w = new_world()
+  w:login()
+  local said = {}
+  w.api.DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) said[#said + 1] = m end }
+  return w, said
+end
+
+local function joined(said) return table.concat(said, "\n") end
+
+test("slash: empty toggles the window", function()
+  local w = slashWorld()
+  local n = 0
+  w.ns.UI = { Toggle = function() n = n + 1 end }
+  w.ns.Events.Slash("")
+  w.ns.Events.Slash("   ")
+  eq(n, 2)
+end)
+
+test("slash: alt add, list, remove", function()
+  local w, said = slashWorld()
+  local E = w.ns.Events
+  E.Slash("alt add twinky")
+  eq(w:db().alts["Twinky-Realm"], true)
+  E.Slash("alt add Foo-Argent Dawn")
+  eq(w:db().alts["Foo-ArgentDawn"], true)
+  for i = #said, 1, -1 do said[i] = nil end
+  E.Slash("ALT list")
+  local out = joined(said)
+  truthy(out:find("Foo%-ArgentDawn"), "list shows Foo")
+  truthy(out:find("Mainy%-Realm"), "list shows self")
+  truthy(out:find("Foo%-ArgentDawn") < out:find("Twinky%-Realm"), "list sorted")
+  E.Slash("alt remove Twinky")
+  eq(w:db().alts["Twinky-Realm"], nil)
+  E.Slash("alt remove Nobody")
+  truthy(said[#said]:find("not"), "remove of unknown says so")
+end)
+
+test("slash: alt add with no name prints usage", function()
+  local w, said = slashWorld()
+  w.ns.Events.Slash("alt add")
+  truthy(joined(said):find("/coffer alt add"), "usage shown")
+end)
+
+test("slash: reset ui clears saved window state", function()
+  local w = slashWorld()
+  w:db().ui = { point = "LEFT", x = 5, y = 5 }
+  local reset = false
+  w.ns.UI = { Reset = function() reset = true end }
+  w.ns.Events.Slash("reset ui")
+  eq(w:db().ui, nil)
+  eq(reset, true)
+end)
+
+test("slash: help and unknown print the command list", function()
+  local w, said = slashWorld()
+  w.ns.Events.Slash("help")
+  local help = joined(said)
+  for _, c in ipairs({ "/coffer alt add", "/coffer alt remove", "/coffer alt list", "/coffer reset ui",
+                       "/coffer probe" }) do
+    truthy(help:find(c, 1, true), "help lists " .. c)
+  end
+  for i = #said, 1, -1 do said[i] = nil end
+  w.ns.Events.Slash("bogus")
+  eq(joined(said), help)
+end)
+
+test("slash: probe still toggles", function()
+  local w = slashWorld()
+  w.ns.Events.Slash("probe")
+  eq(w.ns.state.probe, true)
+  w.ns.Events.Slash("probe")
+  eq(w.ns.state.probe, false)
+end)
+
+test("ui: coin colours do not touch digits inside colour codes", function()
+  eq(UI.Coin(10520), "1|cffffd700g|r 05|cffc7c7cfs|r 20|cffeda55fc|r")
+  eq(UI.Coin(-2500), "-25|cffc7c7cfs|r")
+end)

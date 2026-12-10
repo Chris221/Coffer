@@ -400,11 +400,75 @@ function commands.probe(rest)
   say("Coffer probe: " .. (state.probe and "on" or "off"))
 end
 
+local HELP = {
+  "|cffffd100Coffer|r commands:",
+  "  /coffer - show or hide the window",
+  "  /coffer alt add <Name[-Realm]> - count gold moved to this character as a transfer",
+  "  /coffer alt remove <Name[-Realm]> - forget an alt",
+  "  /coffer alt list - list known alts",
+  "  /coffer reset ui - put the window back in the middle",
+  "  /coffer probe [dump] - debug output for loot and money events",
+  "  /coffer help - this list",
+}
+
+function commands.help()
+  for _, line in ipairs(HELP) do say(line) end
+end
+
+-- The window lives in UI.lua (loaded before this file); looked up at call time.
+commands[""] = function()
+  if ns.UI and ns.UI.Toggle then ns.UI.Toggle() end
+end
+
+function commands.alt(rest)
+  local d = db()
+  if not d then return end
+  local sub, arg = (rest or ""):match("^(%S*)%s*(.-)$")
+  sub = (sub or ""):lower()
+  if sub == "add" then
+    local key = ns.Alts.Add(d, arg, state.realm)
+    if key then say("Coffer: " .. key .. " added to your alts.")
+    else say("Coffer: usage /coffer alt add <Name[-Realm]>") end
+  elseif sub == "remove" then
+    if arg == "" then
+      say("Coffer: usage /coffer alt remove <Name[-Realm]>")
+    elseif ns.Alts.Remove(d, arg, state.realm) then
+      say("Coffer: " .. (ns.Alts.Key(arg, state.realm) or arg) .. " removed from your alts.")
+    else
+      say("Coffer: " .. arg .. " is not on your alt list.")
+    end
+  elseif sub == "list" then
+    local keys = {}
+    for key in pairs(d.alts) do keys[#keys + 1] = key end
+    table.sort(keys)
+    say(string.format("Coffer: %d alt(s): %s", #keys, #keys > 0 and table.concat(keys, ", ") or "none"))
+  else
+    commands.help()
+  end
+end
+
+function commands.reset(rest)
+  if (rest or ""):lower() ~= "ui" then return commands.help() end
+  local d = db()
+  if d then d.ui = nil end
+  if ns.UI and ns.UI.Reset then ns.UI.Reset() end
+  say("Coffer: window position reset.")
+end
+
 local function slash(msg)
   local cmd, rest = (msg or ""):match("^%s*(%S*)%s*(.-)%s*$")
   local fn = commands[(cmd or ""):lower()]
-  if fn then fn(rest) else say("Coffer: /coffer probe [dump]") end
+  if fn then fn(rest) else commands.help() end
 end
+E.Slash = slash
+
+-- Registered at load: the client's SlashCmdList exists before addons load, no frame needed.
+local function registerSlash()
+  if type(_G.SlashCmdList) ~= "table" then return end
+  _G.SLASH_COFFER1 = "/coffer"
+  _G.SlashCmdList["COFFER"] = slash
+end
+registerSlash()
 
 -- Wire up inside the game. Called by Hooks.lua, the last file, once every handler exists.
 function E.Wire()
@@ -435,7 +499,5 @@ function E.Wire()
     hook(_G.C_AuctionHouse, name)
   end
 
-  _G.SLASH_COFFER1 = "/coffer"
-  _G.SlashCmdList = _G.SlashCmdList or {}
-  _G.SlashCmdList["COFFER"] = slash
+  registerSlash()
 end
