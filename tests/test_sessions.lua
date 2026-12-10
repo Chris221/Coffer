@@ -1,0 +1,138 @@
+local ns = load_addon({}, "Coffer/Core.lua")
+load_addon(ns, "Coffer/Sessions.lua")
+local S = ns.Sessions
+
+local DAY = 86400
+local function newdb()
+  return { v = 1, chars = {}, alts = {}, sessions = {}, days = {}, events = {}, nextSession = 1 }
+end
+
+test("sessions: reload continues", function()
+  local db = newdb()
+  local a = S.Begin(db, "Me-R", 1000, true, false)
+  local b = S.Begin(db, "Me-R", 1100, false, true)
+  eq(a.id, b.id)
+  eq(b.active, 100)
+  eq(b.last, 1100)
+end)
+
+test("sessions: zone change continues, or starts if none open", function()
+  local db = newdb()
+  local a = S.Begin(db, "Me-R", 1000, false, false)
+  eq(a.id, 1)
+  local b = S.Begin(db, "Me-R", 1050, false, false)
+  eq(b.id, 1)
+end)
+
+test("sessions: new login starts new", function()
+  local db = newdb()
+  local a = S.Begin(db, "Me-R", 1000, true, false)
+  S.Tick(a, 1060, false)
+  local b = S.Begin(db, "Me-R", 5000, true, false)
+  truthy(b.id ~= a.id)
+  eq(a["end"], 1060)
+  eq(db.open["Me-R"], b.id)
+  eq(b.char, "Me-R")
+  eq(b.start, 5000)
+  eq(db.nextSession, 3)
+  -- other character's session is untouched
+  local c = S.Begin(db, "Alt-R", 5001, true, false)
+  eq(db.sessions[b.id]["end"], nil)
+  truthy(c.id ~= b.id)
+end)
+
+test("sessions: gap over idle not counted", function()
+  local db = newdb()
+  local s = S.Begin(db, "Me-R", 1000, true, false)
+  S.Tick(s, 1100, false)
+  eq(s.active, 100)
+  S.Tick(s, 1100 + 301, false)
+  eq(s.active, 100)
+  eq(s.last, 1401)
+  S.Tick(s, 1401 + 300, false)
+  eq(s.active, 400)
+end)
+
+test("sessions: afk not counted", function()
+  local db = newdb()
+  local s = S.Begin(db, "Me-R", 1000, true, false)
+  S.Tick(s, 1100, true)
+  eq(s.active, 0)
+  eq(s.last, 1100)
+end)
+
+test("sessions: cash roll-up and events", function()
+  local db = newdb()
+  local s = S.Begin(db, "Me-R", 1000, true, false)
+  S.Record(db, s, {
+    { t = 1, d = 100, cat = "in", ch = "ah", item = 5, n = 2 },
+    { t = 2, d = 50, cat = "in", ch = "ah", item = 5, n = 1 },
+    { t = 3, d = -30, cat = "repair" },
+  })
+  eq(s.cash["in"].ah[5], { 150, 3 })
+  eq(s.cash.repair["-"][0], { -30, 0 })
+  eq(#db.events, 3)
+  eq(db.events[1].sid, s.id)
+  eq(db.events[1].d, 100)
+end)
+
+test("sessions: late sale credits old session activity", function()
+  local db = newdb()
+  local old = S.Begin(db, "Me-R", 1000, true, false)
+  local cur = S.Begin(db, "Me-R", 9000, true, false)
+  S.Record(db, cur, { { t = 9001, d = 500, cat = "in", ch = "ah", item = 7, n = 1, o = "herbing", s = old.id } })
+  eq(old.activity.herbing.ah[7], { 500, 1 })
+  eq(cur.activity.herbing, nil)
+  eq(cur.cash["in"].ah[7], { 500, 1 })
+  -- profit overrides d
+  S.Record(db, cur, { { t = 9002, d = 500, cat = "in", ch = "ah", item = 7, n = 1, o = "herbing", s = old.id, profit = 120 } })
+  eq(old.activity.herbing.ah[7], { 620, 2 })
+end)
+
+test("sessions: sale with no s credits current session", function()
+  local db = newdb()
+  local cur = S.Begin(db, "Me-R", 1000, true, false)
+  S.Record(db, cur, { { t = 1, d = 40, cat = "in", ch = "vendor", item = 9, n = 1, o = "unknown" } })
+  eq(cur.activity.unknown.vendor[9], { 40, 1 })
+  -- records without o have no activity
+  S.Record(db, cur, { { t = 2, d = 40, cat = "in", ch = "vendor", item = 9, n = 1 } })
+  eq(cur.activity.unknown.vendor[9], { 40, 1 })
+  -- unknown s falls back to current
+  S.Record(db, cur, { { t = 3, d = 10, cat = "in", ch = "vendor", item = 9, n = 1, o = "unknown", s = 99 } })
+  eq(cur.activity.unknown.vendor[9], { 50, 2 })
+end)
+
+test("sessions: late sale after compaction lands in day bucket", function()
+  local db = newdb()
+  local old = S.Begin(db, "Me-R", 1000, true, false)
+  S.Record(db, old, { { t = 1, d = 70, cat = "in", ch = "ah", item = 7, n = 1, o = "herbing" } })
+  S.Tick(old, 1300, false)
+  local cur = S.Begin(db, "Me-R", 1000 + 100 * DAY, true, false)
+  S.Compact(db, 1000 + 100 * DAY)
+  eq(db.sessions[old.id], nil)
+  local day = db.sessionDay[old.id]
+  truthy(day and db.days[day])
+  eq(day, os.date("%Y%m%d", 1000))
+  eq(db.days[day].activity.herbing.ah[7], { 70, 1 })
+  eq(db.days[day].cash["in"].ah[7], { 70, 1 })
+  eq(db.days[day].active, 300)
+  eq(db.days[day].chars["Me-R"], true)
+  S.Record(db, cur, { { t = 5, d = 30, cat = "in", ch = "ah", item = 7, n = 1, o = "herbing", s = old.id } })
+  eq(db.days[day].activity.herbing.ah[7], { 100, 2 })
+  eq(cur.activity.herbing, nil)
+  -- open session is never compacted
+  eq(db.sessions[cur.id], cur)
+  S.Compact(db, 1000 + 1000 * DAY)
+  eq(db.sessions[cur.id], cur)
+end)
+
+test("sessions: event log capped at 2000", function()
+  local db = newdb()
+  local s = S.Begin(db, "Me-R", 1000, true, false)
+  local recs = {}
+  for i = 1, 2005 do recs[i] = { t = i, d = 1, cat = "other" } end
+  S.Record(db, s, recs)
+  eq(#db.events, 2000)
+  eq(db.events[1].t, 6)
+  eq(db.events[2000].t, 2005)
+end)
