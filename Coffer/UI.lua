@@ -261,13 +261,17 @@ end
 ---------------------------------------------------------------------------------------------------
 -- Frame. Everything below runs only after the first /coffer (or compartment click).
 
-local W, H = 760, 460
-local ROW_H = 16
+local W, H = 560, 440
+local ROW_H = 20
 local RANGES = { { "session", "Session" }, { "today", "Today" }, { "week", "Week" }, { "all", "All time" } }
+local TABS = { { "earned", "Earned" }, { "spent", "Spent" }, { "history", "History" } }
 local REFRESH_DELAY = 0.5
 local PAST = 20
+local BAR_TEXTURE = "Interface\\TargetingFrame\\UI-StatusBar"
+local PCT_W = 38
 
-local cur = { range = "session", who = "me", expanded = {} }  -- who: "me", "all" or a char key
+-- who: "me", "all" or a char key; tab: one of TABS
+local cur = { range = "session", who = "me", tab = "earned", expanded = {} }
 UI.state = cur
 
 local function db() return ns.Events and ns.Events.db() end
@@ -323,100 +327,137 @@ local function placeFrame(f)
   end
 end
 
--- A scrolling list whose rows are buttons with label / money / note font strings, reused.
-local function makeList(parent, name, x, y, w, h, cols)
+-- A scrolling list of reused rows. Each row is a status bar (empty for item, history and plain
+-- lines) carrying its icon, label, money and percent, so the text always draws over the bar.
+local function makeList(parent, name, x, y, w, h)
   local scroll = _G.CreateFrame("ScrollFrame", name, parent, "UIPanelScrollFrameTemplate")
   scroll:SetPoint("TOPLEFT", x, y)
   scroll:SetSize(w, h)
   local content = _G.CreateFrame("Frame", nil, scroll)
   content:SetSize(w, h)
   scroll:SetScrollChild(content)
-  local list = { scroll = scroll, content = content, rows = {}, w = w, cols = cols }
+  local list = { scroll = scroll, content = content, rows = {}, w = w }
 
   function list:Row(i)
     local r = self.rows[i]
     if r then return r end
-    r = _G.CreateFrame("Button", nil, self.content)
-    r:SetHeight(ROW_H)
+    r = _G.CreateFrame("StatusBar", nil, self.content)
+    r:SetHeight(ROW_H - 2)
     r:SetPoint("TOPLEFT", 0, -(i - 1) * ROW_H)
     r:SetPoint("RIGHT", self.content, "RIGHT")
-    r:RegisterForClicks("LeftButtonUp")
-    r:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-    r.icon = r:CreateTexture(nil, "ARTWORK")
-    r.icon:SetSize(ROW_H - 2, ROW_H - 2)
-    r.label = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    r:SetStatusBarTexture(BAR_TEXTURE)
+    r:SetMinMaxValues(0, 1)
+    r:EnableMouse(true)
+    r.bg = r:CreateTexture(nil, "BACKGROUND")
+    r.bg:SetAllPoints()
+    r.hl = r:CreateTexture(nil, "OVERLAY")
+    r.hl:SetAllPoints()
+    r.hl:SetColorTexture(1, 1, 1, 0.08)
+    r.hl:Hide()
+    r.icon = r:CreateTexture(nil, "OVERLAY")
+    r.icon:SetSize(ROW_H - 4, ROW_H - 4)
+    r.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    r.pct = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    r.pct:SetJustifyH("RIGHT")
+    r.pct:SetPoint("RIGHT", r, "RIGHT", -4, 0)
+    r.pct:SetWidth(PCT_W)
+    r.money = r:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    r.money:SetJustifyH("RIGHT")
+    r.money:SetPoint("RIGHT", r.pct, "LEFT", -4, 0)
+    r.label = r:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     r.label:SetJustifyH("LEFT")
     r.label:SetWordWrap(false)
-    r.money = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    r.money:SetJustifyH("RIGHT")
-    r.money:SetPoint("RIGHT", r, "LEFT", self.cols.money, 0)
-    r.money:SetWidth(80)
-    if self.cols.note then
-      r.note = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-      r.note:SetJustifyH("LEFT")
-      r.note:SetWordWrap(false)
-      r.note:SetPoint("LEFT", r, "LEFT", self.cols.money + 6, 0)
-      r.note:SetPoint("RIGHT", r, "RIGHT")
-    end
-    r:SetScript("OnClick", function(btn)
-      local line = btn.line
+    r:SetScript("OnMouseUp", function(row)
+      local line = row.line
       if line and line.kind == "origin" and line.hasItems then
         cur.expanded[line.key] = not cur.expanded[line.key] or nil
         UI.Refresh()
       end
     end)
-    r:SetScript("OnEnter", function(btn)
-      local line = btn.line
-      if not (line and (line.kind == "item" or line.kind == "origin")) then return end
+    r:SetScript("OnEnter", function(row)
+      local line = row.line
+      if not line then return end
+      if line.kind then row.hl:Show() end
+      if not (line.kind == "item" or line.kind == "origin") then return end
       local tip = _G.GameTooltip
-      tip:SetOwner(btn, "ANCHOR_RIGHT")
+      tip:SetOwner(row, "ANCHOR_RIGHT")
       if line.kind == "item" then
         if tip.SetItemByID then tip:SetItemByID(line.itemID) else tip:SetHyperlink("item:" .. line.itemID) end
       else
-        -- The whole activity line, in case the row is too narrow for it.
         tip:SetText(line.text)
-        if line.copper and line.copper ~= 0 then tip:AddLine(UI.Coin(line.copper), 1, 1, 1) end
+        if line.copper and line.copper ~= 0 then
+          tip:AddLine(UI.Coin(line.copper) .. "  |cffaaaaaa(" .. (line.pct or 0) .. "% of earned)|r", 1, 1, 1)
+        end
         if line.note then tip:AddLine(line.note, 0.7, 0.7, 0.7, true) end
-        if line.hasItems then tip:AddLine("Click to show the items.", 0.5, 0.8, 1) end
+        if line.hasItems then
+          tip:AddLine(line.expanded and "Click to hide the items." or "Click to show the items.", 0.5, 0.8, 1)
+        end
       end
       tip:Show()
     end)
-    r:SetScript("OnLeave", function() _G.GameTooltip:Hide() end)
+    r:SetScript("OnLeave", function(row) row.hl:Hide(); _G.GameTooltip:Hide() end)
     self.rows[i] = r
     return r
   end
 
-  -- lines: { text, indent, copper, kind, ... } as from UI.Lines / SpentLines, or { text } only.
+  -- lines: from UI.Lines / SpentLines (after UI.Bars), history lines { kind = "history", text },
+  -- or { text } only for an empty list.
   function list:Show(lines)
+    local stripe = 0
     for i, line in ipairs(lines) do
       local r = self:Row(i)
       r.line = line
-      local indent = 4 + (line.indent or 0) * 14
-      local text = line.text
+      local kind = line.kind
+      local left = 4 + (kind == "item" and 22 or 0)
+      local text, icon = line.text, nil
+      local bar = kind == "origin" or kind == "spent"
       r.icon:Hide()
-      if line.kind == "item" then
-        local label, icon = itemText(line.itemID)
-        text = label .. " ×" .. tostring(line.n or 0)
-        if icon then
-          r.icon:SetTexture(icon)
-          r.icon:SetPoint("LEFT", r, "LEFT", indent, 0)
-          r.icon:Show()
-          indent = indent + ROW_H
-        end
-      elseif line.kind == "origin" then
-        text = (line.hasItems and (line.expanded and "- " or "+ ") or "   ") .. text
+      r.pct:SetText("")
+      r.money:SetText("")
+      r.label:SetFontObject(kind == "item" and "GameFontHighlightSmall" or "GameFontHighlight")
+      r.money:SetFontObject(kind == "item" and "GameFontHighlightSmall" or "GameFontHighlight")
+      if kind == "origin" then
+        icon = Labels.Icon(line.key)
+        local c = Labels.Color(line.key)
+        r:SetStatusBarColor(c[1], c[2], c[3], 0.85)
+        if line.hasItems then text = text .. (line.expanded and "  |cff999999-|r" or "  |cff999999+|r") end
+      elseif kind == "spent" then
+        icon = Labels.Icon(line.cat, true)
+        local c = Labels.SPENT_COLOR
+        r:SetStatusBarColor(c[1], c[2], c[3], 0.85)
+      elseif kind == "item" then
+        local label, itemIcon = itemText(line.itemID)
+        text = label .. " |cffaaaaaa×" .. tostring(line.n or 0) .. "|r"
+        icon = itemIcon
+      end
+      r:SetValue(bar and (line.frac or 0) or 0)
+      if bar then
+        r.bg:SetColorTexture(0.10, 0.09, 0.07, 0.75)
+      elseif kind == "history" then
+        stripe = stripe + 1
+        r.bg:SetColorTexture(1, 1, 1, stripe % 2 == 1 and 0.05 or 0)
+      else
+        r.bg:SetColorTexture(0, 0, 0, 0)
+      end
+      if icon then
+        r.icon:SetTexture(icon)
+        r.icon:SetPoint("LEFT", r, "LEFT", left, 0)
+        r.icon:Show()
+        left = left + ROW_H
+      end
+      if line.copper then
+        r.money:SetText((line.copper ~= 0 or kind ~= "origin") and UI.Coin(line.copper) or "")
+        if bar then r.pct:SetText(line.pct and line.pct > 0 and (line.pct .. "%") or "") end
       end
       r.label:ClearAllPoints()
-      r.label:SetPoint("LEFT", r, "LEFT", indent, 0)
+      r.label:SetPoint("LEFT", r, "LEFT", left, 0)
       if line.copper then
-        r.label:SetPoint("RIGHT", r, "LEFT", self.cols.money - 82, 0)
-        r.money:SetText((line.copper ~= 0 or line.kind ~= "origin") and UI.Coin(line.copper) or "")
+        r.label:SetPoint("RIGHT", r.money, "LEFT", -8, 0)
       else
-        r.label:SetPoint("RIGHT", r, "RIGHT")
-        r.money:SetText("")
+        r.label:SetPoint("RIGHT", r, "RIGHT", -4, 0)
       end
+      if kind == nil then r.label:SetTextColor(0.6, 0.6, 0.6) else r.label:SetTextColor(1, 1, 1) end
       r.label:SetText(text)
-      if r.note then r.note:SetText(line.note or "") end
       r:Show()
     end
     for i = #lines + 1, #self.rows do
@@ -468,6 +509,57 @@ local function openWhoMenu(button)
   chooseWho(choices[nextIdx])
 end
 
+local CARD_ACCENT = {
+  earned = { 1, 0.82, 0 }, spent = { 0.85, 0.30, 0.25 }, net = { 0.25, 0.80, 0.40 }, perHour = { 1, 0.82, 0 },
+}
+
+-- One summary card: a dark tile with a coloured strip on top, a small label and a big value.
+local function makeCard(parent, key, label, x, y, w, h)
+  local c = _G.CreateFrame("Frame", nil, parent)
+  c:SetPoint("TOPLEFT", x, y)
+  c:SetSize(w, h)
+  local bg = c:CreateTexture(nil, "BACKGROUND")
+  bg:SetAllPoints()
+  bg:SetColorTexture(0.06, 0.05, 0.04, 0.85)
+  c.strip = c:CreateTexture(nil, "BORDER")
+  c.strip:SetPoint("TOPLEFT")
+  c.strip:SetPoint("TOPRIGHT")
+  c.strip:SetHeight(2)
+  local a = CARD_ACCENT[key]
+  c.strip:SetColorTexture(a[1], a[2], a[3], 0.9)
+  c.label = c:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  c.label:SetPoint("TOPLEFT", 8, -7)
+  c.label:SetText(label)
+  c.value = c:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
+  c.value:SetPoint("BOTTOMLEFT", 8, 7)
+  c.value:SetPoint("RIGHT", -6, 0)
+  c.value:SetJustifyH("LEFT")
+  c.value:SetWordWrap(false)
+  return c
+end
+
+local function saveChoice(field, value)
+  cur[field] = value
+  local u = uiSaved()
+  if u then u[field] = value end
+  UI.Refresh()
+end
+
+-- A row of plain buttons; the current one is shown disabled.
+local function buttonRow(parent, items, x, y, w, field)
+  local out = {}
+  for i, it in ipairs(items) do
+    local b = _G.CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+    b:SetSize(w, 22)
+    b:SetPoint("TOPLEFT", x + (i - 1) * (w + 4), y)
+    b:SetText(it[2])
+    b:SetScript("OnClick", function() saveChoice(field, it[1]) end)
+    b.value = it[1]
+    out[i] = b
+  end
+  return out
+end
+
 local function build()
   local tpl = _G.ButtonFrameTemplate_HidePortrait and "ButtonFrameTemplate" or "BasicFrameTemplateWithInset"
   local f = _G.CreateFrame("Frame", "CofferFrame", _G.UIParent, tpl)
@@ -498,25 +590,10 @@ local function build()
   local close = f.CloseButton or _G.CofferFrameCloseButton
   if close then close:SetScript("OnClick", function() f:Hide() end) end
 
-  -- Range buttons along the top.
-  f.tabs = {}
-  for i, r in ipairs(RANGES) do
-    local b = _G.CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-    b:SetSize(88, 22)
-    b:SetPoint("TOPLEFT", 12 + (i - 1) * 92, -28)
-    b:SetText(r[2])
-    b:SetScript("OnClick", function()
-      cur.range = r[1]
-      local u = uiSaved()
-      if u then u.range = r[1] end
-      UI.Refresh()
-    end)
-    b.range = r[1]
-    f.tabs[i] = b
-  end
-
+  -- Range buttons and the character picker along the top.
+  f.tabs = buttonRow(f, RANGES, 12, -28, 78, "range")
   local who = _G.CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-  who:SetSize(170, 22)
+  who:SetSize(160, 22)
   who:SetPoint("TOPRIGHT", -14, -28)
   who:SetScript("OnClick", function(self) openWhoMenu(self) end)
   f.who = who
@@ -528,23 +605,25 @@ local function build()
   body:SetFrameLevel((f.Inset or f):GetFrameLevel() + 1)
   f.body = body
 
-  -- Column headers and lists.
-  f.earnedHead = body:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  f.earnedHead:SetPoint("TOPLEFT", 16, -60)
-  f.spentHead = body:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  f.spentHead:SetPoint("TOPLEFT", 534, -60)
-  f.earned = makeList(body, "CofferEarnedScroll", 12, -78, 484, 214, { money = 270, note = true })
-  f.spent = makeList(body, "CofferSpentScroll", 530, -78, 194, 214, { money = 190 })
+  -- Summary cards.
+  local cardW = math.floor((W - 24 - 3 * 6) / 4)
+  f.cards = {}
+  for i, c in ipairs({ { "earned", "EARNED" }, { "spent", "SPENT" }, { "net", "NET" }, { "perHour", "PER HOUR" } }) do
+    f.cards[c[1]] = makeCard(body, c[1], c[2], 12 + (i - 1) * (cardW + 6), -58, cardW, 46)
+  end
+  f.sub = body:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  f.sub:SetPoint("TOPLEFT", 14, -110)
+  f.sub:SetPoint("RIGHT", -14, 0)
+  f.sub:SetJustifyH("LEFT")
 
-  f.footer = body:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  f.footer:SetPoint("TOPLEFT", 16, -300)
-  f.transfers = body:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-  f.transfers:SetPoint("TOPLEFT", 16, -318)
-
-  f.pastHead = body:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  f.pastHead:SetPoint("TOPLEFT", 16, -336)
-  f.pastHead:SetText("Past sessions")
-  f.past = makeList(body, "CofferPastScroll", 12, -352, 712, 92, { money = 0 })
+  -- Earned | Spent | History, then the one list they share.
+  f.views = buttonRow(body, TABS, 12, -126, 90, "tab")
+  local line = body:CreateTexture(nil, "ARTWORK")
+  line:SetPoint("TOPLEFT", 12, -152)
+  line:SetPoint("TOPRIGHT", -12, -152)
+  line:SetHeight(1)
+  line:SetColorTexture(1, 0.82, 0, 0.25)
+  f.list = makeList(body, "CofferListScroll", 12, -158, W - 48, H - 158 - 14)
 
   -- Refresh while shown, throttled.
   local pending = false
@@ -569,6 +648,11 @@ local function dateText(t)
   return fn("%b %d %H:%M", t)
 end
 
+local function setCard(card, text, r, g, b)
+  card.value:SetText(text)
+  card.value:SetTextColor(r or 1, g or 1, b or 1)
+end
+
 function UI.Refresh()
   local f = UI.frame
   if not (f and f:IsShown()) then return end
@@ -578,30 +662,45 @@ function UI.Refresh()
   local v = ns.Query.View(d, { range = cur.range, char = char })
 
   for _, b in ipairs(f.tabs) do
-    if b.range == cur.range then b:Disable() else b:Enable() end  -- disabled = the current tab
+    if b.value == cur.range then b:Disable() else b:Enable() end  -- disabled = the current choice
+  end
+  for _, b in ipairs(f.views) do
+    if b.value == cur.tab then b:Disable() else b:Enable() end
   end
   f.who:SetText(whoLabel(cur.who))
 
-  local earned, spent = UI.Totals(v)
-  f.earnedHead:SetText("EARNED  " .. UI.Coin(earned))
-  f.spentHead:SetText("SPENT  " .. UI.Coin(spent))
-  local earnedLines = UI.Lines(v, cur.expanded)
-  if #earnedLines == 0 then earnedLines = { { text = "Nothing earned yet." } } end
-  f.earned:Show(earnedLines)
-  local spentLines = UI.SpentLines(v)
-  if #spentLines == 0 then spentLines = { { text = "Nothing spent." } } end
-  f.spent:Show(spentLines)
-
-  local line, transfers = UI.Footer(v)
-  f.footer:SetText(line)
-  f.transfers:SetText(transfers or "")
-
-  local past = {}
-  for _, s in ipairs(ns.Query.Sessions(d, char, PAST)) do
-    past[#past + 1] = { text = UI.SessionLine(s, char == nil, dateText) }
+  local c = UI.Cards(v)
+  setCard(f.cards.earned, UI.Coin(c.earned))
+  setCard(f.cards.spent, UI.Coin(c.spent), 1, 0.6, 0.55)
+  local net = f.cards.net
+  if c.net > 0 then
+    setCard(net, "+" .. UI.Coin(c.net), 0.4, 1, 0.5)
+    net.strip:SetColorTexture(0.25, 0.80, 0.40, 0.9)
+  elseif c.net < 0 then
+    setCard(net, "-" .. UI.Coin(-c.net), 1, 0.45, 0.4)
+    net.strip:SetColorTexture(0.85, 0.30, 0.25, 0.9)
+  else
+    setCard(net, UI.Coin(0))
+    net.strip:SetColorTexture(0.5, 0.5, 0.5, 0.9)
   end
-  if #past == 0 then past[1] = { text = "No sessions yet." } end
-  f.past:Show(past)
+  if c.perHour then setCard(f.cards.perHour, UI.Coin(c.perHour)) else setCard(f.cards.perHour, "n/a", 0.5, 0.5, 0.5) end
+  f.sub:SetText(UI.SubLine(v))
+
+  local lines
+  if cur.tab == "spent" then
+    lines = UI.Bars(UI.SpentLines(v))
+    if #lines == 0 then lines = { { text = "Nothing spent." } } end
+  elseif cur.tab == "history" then
+    lines = {}
+    for _, s in ipairs(ns.Query.Sessions(d, char, PAST)) do
+      lines[#lines + 1] = { kind = "history", text = UI.SessionLine(s, char == nil, dateText) }
+    end
+    if #lines == 0 then lines = { { text = "No sessions yet." } } end
+  else
+    lines = UI.Bars(UI.Lines(v, cur.expanded))
+    if #lines == 0 then lines = { { text = "Nothing earned yet." } } end
+  end
+  f.list:Show(lines)
 end
 
 function UI.Toggle()
@@ -611,6 +710,7 @@ function UI.Toggle()
     local u = uiSaved()
     cur.range = u and u.range or cur.range
     cur.who = u and u.who or cur.who
+    cur.tab = u and u.tab or cur.tab
     f = build()
     f:Show()
     UI.Refresh()
@@ -621,7 +721,7 @@ end
 
 -- /coffer reset ui: the saved table is already cleared; put the window back.
 function UI.Reset()
-  cur.range, cur.who, cur.expanded = "session", "me", {}
+  cur.range, cur.who, cur.tab, cur.expanded = "session", "me", "earned", {}
   if UI.frame then
     placeFrame(UI.frame)
     UI.Refresh()

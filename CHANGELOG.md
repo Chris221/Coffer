@@ -5,7 +5,7 @@
 - First release, for WoW Forever (Interface 16001)
 - Shows what earned your gold, grouped by activity (herbing, mining, mob drops, quests, looted coin, flipping, and Other income for gold from other players and refunds), with the channel it came in by (AH, vendor) and the items behind it
 - Shows what you spent, grouped by category (repairs, vendor and AH purchases, deposits, postage, flights, training)
-- Footer with active time, cash in, net and gold per hour; Session, Today, Week and All time views, for this character or all characters, and a list of past sessions
+- A meter-style window: cards for earned, spent, net and gold per hour, then Earned, Spent and History tabs with a coloured bar, icon and share per activity; Session, Today, Week and All time views, for this character or all characters, and a list of past sessions
 - Sales are credited to the session where the items were picked up, so a session's earnings keep growing as its items sell later
 - "(est.)" and "(some est.)" mark activities Coffer had to guess from the item's type, one row per activity
 - Gear you bought, wore and then sold shows as "Gear resold" at the full price (the purchase is already under Spent); it is left out of gold per hour. Coffer follows equipped items, so putting gear on no longer loses where it came from

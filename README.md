@@ -8,18 +8,19 @@ It works on **WoW Forever** for now.
 
 Type `/coffer` (or click Coffer in the addon compartment) to open it. Pick Session, Today, Week or All time along the top, and this character or all characters from the button at the top right.
 
-- **Earned** lists gold by activity: herbing, mining, mob drops, quests, looted coin and so on. Each row shows where the gold came in beside it (for example "AH 8g 10s, vendor 2g 15s") and how many of its items are still unsold or listed. Click a row to see its items. Money that no activity explains (gold mailed or traded to you by other players, auction deposits returned with a sale, outbid refunds) is its own **Other income** row.
-- **Spent** lists gold by category: repairs, vendor purchases, AH deposits and purchases, postage, flights, training and so on.
-- The footer shows **Active** time, **Cash in**, **Net** and gold **per hour**, and a list of past sessions sits underneath.
+- Four cards along the top show **Earned**, **Spent**, **Net** and gold **Per hour**, with active time, cash in and any transfers in a line underneath.
+- The **Earned** tab is a meter: one coloured bar per activity (herbing, mining, mob drops, quests, looted coin and so on) with its icon, its gold and its share of what you earned, longest bar first. Hover a bar to see where the gold came in (for example "AH 8g 10s, vendor 2g 15s") and how many of its items are still unsold or listed; click it to see its items. Money that no activity explains (gold mailed or traded to you by other players, auction deposits returned with a sale, outbid refunds) is its own **Other income** bar.
+- The **Spent** tab shows the same bars by category: repairs, vendor purchases, AH deposits and purchases, postage, flights, training and so on.
+- The **History** tab lists your past sessions.
 
 Two numbers answer different questions:
 
 - **Cash in** is the gold that actually arrived, the same as your wallet. Net is cash in minus spent.
 - **Earned** credits sales to the session where the items were picked up, whenever and on whichever character they sell. It keeps growing after the session ends: herbs you gather today and sell on the auction house tomorrow count toward today's herbing. Gold per hour uses this number (without Other income), because it answers "what was worth doing?".
 
-**(est.)** after an activity means Coffer had to guess where those items came from by the item's type (for example items already in your bags before Coffer was installed); **(some est.)** means part of it was guessed. **Already owned** is money from items Coffer could not place at all. Each activity is one row with its unsold count at the end of the note; hover a row to see it in full. **Gear resold** is gear you bought, wore and then sold: the full sale price, since the purchase is already under Spent. It does not count toward gold per hour, and neither does Other income.
+**(est.)** after an activity means Coffer had to guess where those items came from by the item's type (for example items already in your bags before Coffer was installed); **(some est.)** means part of it was guessed. **Already owned** is money from items Coffer could not place at all. **Gear resold** is gear you bought, wore and then sold: the full sale price, since the purchase is already under Spent. It does not count toward gold per hour, and neither does Other income.
 
-Gold you move between your own characters (mail, trade) is a transfer, not income or spending. It shows on its own Transfers line. Items you mail to an alt keep the activity they came from. Characters are learned as you log in with them; use `/coffer alt add` for alts on another realm or account. Without a realm (`/coffer alt add Name`), the alt is taken to be on your current realm.
+Gold you move between your own characters (mail, trade) is a transfer, not income or spending. It shows in the line under the cards. Items you mail to an alt keep the activity they came from. Characters are learned as you log in with them; use `/coffer alt add` for alts on another realm or account. Without a realm (`/coffer alt add Name`), the alt is taken to be on your current realm.
 
 Time spent AFK, or more than 5 minutes after your last money change, loot or spellcast, is left out of a session's active time so gold per hour isn't dragged down by it.
 
