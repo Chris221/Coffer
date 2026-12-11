@@ -545,7 +545,7 @@ local function saveChoice(field, value)
   UI.Refresh()
 end
 
--- A row of plain buttons; the current one is shown disabled.
+-- A row of plain buttons; the current one stays lit.
 local function buttonRow(parent, items, x, y, w, field)
   local out = {}
   for i, it in ipairs(items) do
@@ -662,10 +662,10 @@ function UI.Refresh()
   local v = ns.Query.View(d, { range = cur.range, char = char })
 
   for _, b in ipairs(f.tabs) do
-    if b.value == cur.range then b:Disable() else b:Enable() end  -- disabled = the current choice
+    if b.value == cur.range then b:LockHighlight() else b:UnlockHighlight() end  -- lit = the current choice
   end
   for _, b in ipairs(f.views) do
-    if b.value == cur.tab then b:Disable() else b:Enable() end
+    if b.value == cur.tab then b:LockHighlight() else b:UnlockHighlight() end
   end
   f.who:SetText(whoLabel(cur.who))
 
