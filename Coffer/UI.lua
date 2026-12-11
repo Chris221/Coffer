@@ -144,7 +144,8 @@ function UI.Lines(view, expanded)
     if row.unsold > 0 then note = (note and note .. " · " or "") .. row.unsold .. " unsold" end
     local open = expanded[key] == true
     lines[#lines + 1] = { kind = "origin", key = key, text = text, indent = 0, copper = row.copper,
-                          note = note, expanded = open, hasItems = #row.items > 0 }
+                          note = note, expanded = open, hasItems = #row.items > 0,
+                          unsold = row.unsold }
     if open then
       for _, it in ipairs(row.items) do
         lines[#lines + 1] = { kind = "item", itemID = it.itemID, n = it.n, text = "item:" .. it.itemID,
@@ -226,8 +227,9 @@ function UI.Bars(lines)
       if c > 0 and top > 0 then
         l.frac = c / top
         l.pct = math.floor(c * 100 / total + 0.5)
+        l.pctText = l.pct > 0 and (l.pct .. "%") or "<1%"
       else
-        l.frac, l.pct = 0, 0
+        l.frac, l.pct, l.pctText = 0, 0, ""
       end
     end
   end
@@ -336,6 +338,8 @@ local function makeList(parent, name, x, y, w, h)
   local content = _G.CreateFrame("Frame", nil, scroll)
   content:SetSize(w, h)
   scroll:SetScrollChild(content)
+  -- Blizzard's scroll range handler hides the bar (arrows too) while everything fits.
+  scroll.scrollBarHideable = true
   local list = { scroll = scroll, content = content, rows = {}, w = w }
 
   function list:Row(i)
@@ -446,8 +450,13 @@ local function makeList(parent, name, x, y, w, h)
         left = left + ROW_H
       end
       if line.copper then
-        r.money:SetText((line.copper ~= 0 or kind ~= "origin") and UI.Coin(line.copper) or "")
-        if bar then r.pct:SetText(line.pct and line.pct > 0 and (line.pct .. "%") or "") end
+        if line.copper == 0 and kind == "origin" then
+          -- Nothing sold yet: say what is still waiting instead of a bare 0c.
+          r.money:SetText((line.unsold or 0) > 0 and ("|cff999999" .. line.unsold .. " unsold|r") or "")
+        else
+          r.money:SetText(UI.Coin(line.copper))
+        end
+        if bar then r.pct:SetText(line.pctText or "") end
       end
       r.label:ClearAllPoints()
       r.label:SetPoint("LEFT", r, "LEFT", left, 0)
@@ -465,6 +474,16 @@ local function makeList(parent, name, x, y, w, h)
       self.rows[i]:Hide()
     end
     self.content:SetHeight(math.max(1, #lines * ROW_H))
+    -- Also hide the bar ourselves, in case this client's template ignores scrollBarHideable.
+    local bar = self.scroll.ScrollBar or _G[(self.scroll:GetName() or "") .. "ScrollBar"]
+    if bar then
+      if #lines * ROW_H <= self.scroll:GetHeight() then
+        bar:Hide()
+        self.scroll:SetVerticalScroll(0)
+      else
+        bar:Show()
+      end
+    end
   end
 
   return list

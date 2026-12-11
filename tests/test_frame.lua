@@ -32,6 +32,9 @@ local function frameStub()
   f.GetPoint = function() return "CENTER", nil, "CENTER", 0, 0 end
   f.StartMoving = function() end
   f.Inset = false  -- the template part; absent here
+  f.ScrollBar = false
+  f.GetHeight = function() return 270 end
+  f.GetName = function() return nil end
   return f
 end
 
