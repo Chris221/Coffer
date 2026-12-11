@@ -78,7 +78,10 @@ test("load: slash commands registered", function()
   _G.SlashCmdList = {}
   local ok, err = pcall(function()
     local ns = {}
-    for _, f in ipairs(files) do load_addon(ns, "Coffer/" .. f) end
+    -- Embedded libraries need the game (LibDBIcon builds a tooltip at load): left out here.
+    for _, f in ipairs(files) do
+      if not f:match("^Libs/") then load_addon(ns, "Coffer/" .. f) end
+    end
     eq(type(_G.SlashCmdList.COFFER), "function", "SlashCmdList.COFFER")
     eq(_G.SLASH_COFFER1, "/coffer")
     eq(type(_G.Coffer_OnCompartmentClick), "function", "Coffer_OnCompartmentClick")

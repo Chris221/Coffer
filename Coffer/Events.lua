@@ -349,6 +349,7 @@ end
 function handlers.ADDON_LOADED(addon)
   if addon ~= "Coffer" then return end
   E.api.CofferDB = ns.InitDB(E.api.CofferDB or {})
+  if ns.UI and ns.UI.SetupMinimap then ns.UI.SetupMinimap() end
 end
 
 handlers.LOOT_READY = handleLoot
@@ -452,9 +453,16 @@ local HELP = {
   "  /coffer alt remove <Name[-Realm]> - forget an alt",
   "  /coffer alt list - list known alts",
   "  /coffer reset ui - put the window back in the middle",
+  "  /coffer minimap - show or hide the minimap button",
   "  /coffer probe [dump] - debug output for loot and money events",
   "  /coffer help - this list",
 }
+
+function commands.minimap()
+  local shown = ns.UI and ns.UI.ToggleMinimapButton and ns.UI.ToggleMinimapButton()
+  if shown == nil then say("Coffer: the minimap button is not available.") return end
+  say("Coffer: minimap button " .. (shown and "shown" or "hidden") .. ".")
+end
 
 function commands.help()
   for _, line in ipairs(HELP) do say(line) end

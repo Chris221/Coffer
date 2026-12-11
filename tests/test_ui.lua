@@ -313,3 +313,62 @@ test("ui: tiny shares read <1%, rows with only unsold stock carry the count", fu
   eq(l[1].unsold, 3)
   eq(UI.Bars({ { kind = "origin", copper = 0 } })[1].pctText, "")
 end)
+
+test("ui: minimap tooltip lines with the best activity", function()
+  local v = view({ row("quest", 300), row("mob", 500) }, {}, { net = -200, perHour = nil })
+  local l = UI.ButtonLines(v)
+  eq(l[1][1], "Earned")
+  eq(l[2][2]:sub(1, 1), "-")
+  eq(l[3][2], "n/a")
+  eq(l[4][1], "Best: Mob drops")
+  eq(#UI.ButtonLines(view()), 3)
+end)
+
+test("minimap: registers one launcher with the saved position table", function()
+  local w = new_world()
+  w:login()
+  load_addon(w.ns, "Coffer/Query.lua")
+  load_addon(w.ns, "Coffer/UI.lua")
+  _G.Coffer_OnCompartmentClick = nil
+  local made, registered = {}, {}
+  local libs = {
+    ["LibDataBroker-1.1"] = { NewDataObject = function(_, name, obj) made[name] = obj; return obj end },
+    ["LibDBIcon-1.0"] = {
+      Register = function(_, name, obj, saved) registered[#registered + 1] = { name, obj, saved } end,
+      Hide = function() end, Show = function() end,
+    },
+  }
+  local old = _G.LibStub
+  _G.LibStub = function(name) return libs[name] end
+  local ok, err = pcall(function()
+    w:db().minimap = { minimapPos = 200 }
+    w.ns.UI.SetupMinimap()
+    w.ns.UI.SetupMinimap()  -- a second call does nothing
+    eq(#registered, 1)
+    eq(registered[1][1], "Coffer")
+    eq(registered[1][3].minimapPos, 200)
+    eq(made.Coffer.type, "launcher")
+    eq(w.ns.UI.ToggleMinimapButton(), false)
+    eq(w:db().minimap.hide, true)
+    eq(w.ns.UI.ToggleMinimapButton(), true)
+    eq(w:db().minimap.hide, nil)
+  end)
+  _G.LibStub = old
+  if not ok then error(err, 0) end
+end)
+
+test("slash: minimap toggles the button, or says it is unavailable", function()
+  local w, said = slashWorld()
+  local shown = true
+  w.ns.UI = { ToggleMinimapButton = function() shown = not shown; return shown end }
+  w.ns.Events.Slash("minimap")
+  truthy(said[#said]:find("hidden", 1, true), said[#said])
+  w.ns.UI = {}
+  w.ns.Events.Slash("minimap")
+  truthy(said[#said]:find("not available", 1, true), said[#said])
+end)
+
+test("load: saved minimap position survives InitDB", function()
+  local ns = load_addon({}, "Coffer/Core.lua")
+  eq(ns.InitDB({ minimap = { minimapPos = 42 } }).minimap.minimapPos, 42)
+end)

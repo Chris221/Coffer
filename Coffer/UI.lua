@@ -749,3 +749,58 @@ end
 
 -- Addon compartment (TOC: AddonCompartmentFunc).
 function _G.Coffer_OnCompartmentClick() UI.Toggle() end
+
+-- Minimap button tooltip for a view: { left, right } pairs, the best-paying activity last.
+function UI.ButtonLines(view)
+  local c = UI.Cards(view)
+  local out = {
+    { "Earned", UI.Coin(c.earned) },
+    { "Net", (c.net > 0 and "+" or c.net < 0 and "-" or "") .. UI.Coin(math.abs(c.net)) },
+    { "Per hour", c.perHour and UI.Coin(c.perHour) or "n/a" },
+  }
+  local top = mergeRows(view.earned)[1]
+  if top and top.copper > 0 then out[#out + 1] = { "Best: " .. Labels.Origin(top.origin), UI.Coin(top.copper) } end
+  return out
+end
+
+local BUTTON_ICON = "Interface\\Icons\\INV_Misc_Coin_02"
+
+-- The minimap button, through LibDataBroker + LibDBIcon (embedded), so it sits with the other
+-- addon buttons and in any broker display (Titan Panel). Its position and hidden flag live in
+-- CofferDB.minimap. Called once the saved variables are loaded.
+function UI.SetupMinimap()
+  local LibStub = _G.LibStub
+  local d = db()
+  if not (LibStub and d) or UI.broker then return end
+  local LDB, Icon = LibStub("LibDataBroker-1.1", true), LibStub("LibDBIcon-1.0", true)
+  if not (LDB and Icon) then return end
+  d.minimap = d.minimap or {}
+  UI.broker = LDB:NewDataObject("Coffer", {
+    type = "launcher",
+    label = "Coffer",
+    icon = BUTTON_ICON,
+    OnClick = function() UI.Toggle() end,
+    OnTooltipShow = function(tip)
+      tip:AddLine("Coffer")
+      local data = db()
+      if data and ns.Query then
+        tip:AddLine("This session", 1, 0.82, 0)
+        local v = ns.Query.View(data, { range = "session", char = me() })
+        for _, l in ipairs(UI.ButtonLines(v)) do tip:AddDoubleLine(l[1], l[2], 0.8, 0.8, 0.8, 1, 1, 1) end
+      end
+      tip:AddLine("Click to open or close the window.", 0.5, 0.8, 1)
+    end,
+  })
+  Icon:Register("Coffer", UI.broker, d.minimap)
+  UI.icon = Icon
+end
+
+-- /coffer minimap: show or hide the button. Returns true when it is now shown, nil when there is
+-- no button (libraries missing).
+function UI.ToggleMinimapButton()
+  local d = db()
+  if not (d and UI.icon) then return nil end
+  d.minimap.hide = not d.minimap.hide or nil
+  if d.minimap.hide then UI.icon:Hide("Coffer") else UI.icon:Show("Coffer") end
+  return not d.minimap.hide
+end

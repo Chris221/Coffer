@@ -6,7 +6,7 @@ It works on **WoW Forever** for now.
 
 ## The window
 
-Type `/coffer` (or click Coffer in the addon compartment) to open it. Pick Session, Today, Week or All time along the top, and this character or all characters from the button at the top right.
+Type `/coffer`, click the coin on the minimap, or click Coffer in the addon compartment to open it. Hover the minimap coin for this session's earnings at a glance. Pick Session, Today, Week or All time along the top, and this character or all characters from the button at the top right.
 
 - Four cards along the top show **Earned**, **Spent**, **Net** and gold **Per hour**, with active time, cash in and any transfers in a line underneath.
 - The **Earned** tab is a meter: one coloured bar per activity (herbing, mining, mob drops, quests, looted coin and so on) with its icon, its gold and its share of what you earned, longest bar first. Hover a bar to see where the gold came in (for example "AH 8g 10s, vendor 2g 15s") and how many of its items are still unsold or listed; click it to see its items. Money that no activity explains (gold mailed or traded to you by other players, auction deposits returned with a sale, outbid refunds) is its own **Other income** bar.
@@ -33,6 +33,7 @@ Time spent AFK, or more than 5 minutes after your last money change, loot or spe
 | `/coffer alt remove <Name[-Realm]>` | Forget an alt |
 | `/coffer alt list` | List the alts Coffer knows |
 | `/coffer reset ui` | Put the window back in the middle of the screen |
+| `/coffer minimap` | Show or hide the minimap button |
 | `/coffer help` | List the commands |
 | `/coffer probe` | Turn debug output for loot and money events on or off |
 | `/coffer probe dump` | Print the latest saved debug lines |
