@@ -255,3 +255,51 @@ end)
 test("ui: gear label", function()
   eq(L.Origin("gear"), "Gear resold")
 end)
+
+test("ui: bars scale to the top line and give percents of the total", function()
+  local lines = UI.Bars({
+    { kind = "origin", copper = 300 }, { kind = "item", copper = 999 },
+    { kind = "origin", copper = 100 }, { kind = "origin", copper = 0 },
+  })
+  eq(lines[1].frac, 1)
+  eq(lines[1].pct, 75)
+  eq(lines[2].frac, nil)
+  eq(lines[3].frac, 100 / 300)
+  eq(lines[3].pct, 25)
+  eq(lines[4].frac, 0)
+  eq(lines[4].pct, 0)
+end)
+
+test("ui: bars with nothing earned are empty, never divide by zero", function()
+  local lines = UI.Bars({ { kind = "origin", copper = 0 }, { text = "Nothing earned yet." } })
+  eq(lines[1].frac, 0)
+  eq(lines[1].pct, 0)
+  eq(lines[2].frac, 0)
+end)
+
+test("ui: every activity and spending category has an icon and a colour", function()
+  for key in pairs(L.origins) do
+    assert(L.icons[key], "icon for " .. key)
+    assert(L.colors[key], "colour for " .. key)
+  end
+  for key in pairs(L.spent) do assert(L.icons["spent:" .. key], "icon for spent " .. key) end
+  eq(L.Icon("weird"), "Interface\\Icons\\INV_Misc_QuestionMark")
+  local c = L.Color("weird")
+  assert(c[1] and c[2] and c[3])
+  eq(L.Icon("repair", true), L.icons["spent:repair"])
+end)
+
+test("ui: cards from a view", function()
+  local c = UI.Cards(view({ row("mob", 500) }, { { cat = "repair", copper = 200 } }, { net = 300, perHour = 900 }))
+  eq(c.earned, 500)
+  eq(c.spent, 200)
+  eq(c.net, 300)
+  eq(c.perHour, 900)
+  eq(UI.Cards(view()).perHour, nil)
+end)
+
+test("ui: sub line with and without transfers", function()
+  eq(UI.SubLine(view({}, {}, { active = 6720, cashIn = 200 })), "Active 1h 52m · Cash in 2s")
+  local s = UI.SubLine(view({}, {}, { active = 60, cashIn = 0, transfersIn = 100, transfersOut = 0 }))
+  assert(s:find("Transfers in 1s / out 0c", 1, true), s)
+end)

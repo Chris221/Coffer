@@ -27,6 +27,39 @@ Labels.channels = {
   other = "other", ahdeposit = "deposits back", ahbuy = "AH refunds",
 }
 
+-- Bar icon per activity, and per spending category under "spent:<cat>".
+local I = "Interface\\Icons\\"
+local FALLBACK_ICON = I .. "INV_Misc_QuestionMark"
+Labels.icons = {
+  herbing = I .. "INV_Misc_Herb_07", mining = I .. "INV_Ore_Copper_01",
+  skinning = I .. "INV_Misc_LeatherScrap_02", fishing = I .. "Trade_Fishing",
+  mob = I .. "INV_Sword_04", container = I .. "INV_Box_01", quest = I .. "INV_Scroll_03",
+  bought = I .. "INV_Misc_Coin_04", crafted = I .. "Trade_BlackSmithing", trade = I .. "INV_Misc_Bag_07",
+  mail = I .. "INV_Letter_15", loot = I .. "INV_Misc_Coin_01", unknown = FALLBACK_ICON,
+  income = I .. "INV_Misc_Coin_17", gear = I .. "INV_Chest_Chain_05",
+  ["spent:vendorbuy"] = I .. "INV_Misc_Bag_08", ["spent:repair"] = I .. "INV_Hammer_20",
+  ["spent:ahdeposit"] = I .. "INV_Misc_Note_02", ["spent:ahbuy"] = I .. "INV_Misc_Coin_03",
+  ["spent:postage"] = I .. "INV_Letter_15", ["spent:cod"] = I .. "INV_Letter_08",
+  ["spent:training"] = I .. "INV_Misc_Book_09", ["spent:flight"] = I .. "Ability_Mount_Gryphon_01",
+  ["spent:trade"] = I .. "INV_Misc_Bag_07", ["spent:mail"] = I .. "INV_Letter_15",
+  ["spent:other"] = FALLBACK_ICON,
+}
+-- Bar colour per activity ({r, g, b}); spending bars share one muted red.
+Labels.colors = {
+  herbing = { 0.28, 0.62, 0.28 }, mining = { 0.55, 0.45, 0.35 }, skinning = { 0.62, 0.42, 0.24 },
+  fishing = { 0.24, 0.48, 0.72 }, mob = { 0.70, 0.24, 0.20 }, container = { 0.60, 0.50, 0.25 },
+  quest = { 0.85, 0.68, 0.12 }, bought = { 0.52, 0.34, 0.68 }, crafted = { 0.30, 0.55, 0.62 },
+  trade = { 0.40, 0.55, 0.40 }, mail = { 0.45, 0.45, 0.60 }, loot = { 0.80, 0.62, 0.20 },
+  unknown = { 0.45, 0.45, 0.45 }, income = { 0.55, 0.55, 0.35 }, gear = { 0.35, 0.50, 0.70 },
+}
+local FALLBACK_COLOR = { 0.45, 0.45, 0.45 }
+Labels.SPENT_COLOR = { 0.62, 0.22, 0.20 }
+
+function Labels.Icon(key, spent)
+  return Labels.icons[(spent and "spent:" or "") .. tostring(key)] or FALLBACK_ICON
+end
+function Labels.Color(key) return Labels.colors[key] or FALLBACK_COLOR end
+
 function Labels.Origin(origin, estimated)
   local text = Labels.origins[origin] or tostring(origin)
   if estimated then text = text .. " (estimated)" end
@@ -174,6 +207,47 @@ function UI.SessionLine(s, showChar, fmt)
   parts[#parts + 1] = signed(s.net or 0)
   if s.perHour then parts[#parts + 1] = Money(s.perHour) .. "/h" end
   return table.concat(parts, " · ")
+end
+
+-- Bar length and share for each line with money (item lines are left alone): frac is copper over
+-- the biggest line (the top bar is full), pct its whole-percent share of all lines. Nothing earned
+-- gives empty bars, never a division by zero.
+function UI.Bars(lines)
+  local total, top = 0, 0
+  for _, l in ipairs(lines) do
+    if l.kind ~= "item" and (l.copper or 0) > 0 then
+      total = total + l.copper
+      if l.copper > top then top = l.copper end
+    end
+  end
+  for _, l in ipairs(lines) do
+    if l.kind ~= "item" then
+      local c = l.copper or 0
+      if c > 0 and top > 0 then
+        l.frac = c / top
+        l.pct = math.floor(c * 100 / total + 0.5)
+      else
+        l.frac, l.pct = 0, 0
+      end
+    end
+  end
+  return lines
+end
+
+-- The four cards along the top: earned, spent (both positive), net, per hour (nil when too short).
+function UI.Cards(view)
+  local earned, spent = UI.Totals(view)
+  return { earned = earned, spent = spent, net = view.net or 0, perHour = view.perHour }
+end
+
+-- The dim line under the cards: active time, cash in, and transfers when there were any.
+function UI.SubLine(view)
+  local line = "Active " .. UI.Duration(view.active) .. " · Cash in " .. Money(view.cashIn or 0)
+  local tin, tout = view.transfersIn or 0, view.transfersOut or 0
+  if tin ~= 0 or tout ~= 0 then
+    line = line .. " · Transfers in " .. Money(tin) .. " / out " .. Money(tout)
+  end
+  return line
 end
 
 -- Coin-coloured money for the frame: "1g 05s" with gold/silver/copper letters coloured.
