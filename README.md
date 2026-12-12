@@ -46,6 +46,8 @@ Everything stays on your computer, in the `CofferDB` saved variable. Nothing is 
 
 ## Errors
 
+With the optional [GoldCap](https://goldcap.gg) addon installed, Coffer asks it for auction prices and shows what loot you haven't sold yet is worth, for example "6 unsold ~1g 20s" on an activity and "Unsold ~3g" in the line under the cards. It's only an estimate: it never counts toward Earned, Net or gold per hour. Without GoldCap, unsold loot shows just its count.
+
 If something goes wrong, the error goes to the game's normal error handler. With the optional [Snag](https://github.com/Chris221/Snag) addon installed, it's collected there so it can be reported.
 
 ## Development

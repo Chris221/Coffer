@@ -78,13 +78,16 @@ local function mergeRows(earned)
   for i, row in ipairs(earned or {}) do
     local m = byOrigin[row.origin]
     if not m then
-      m = { origin = row.origin, copper = 0, unsold = 0, hasEst = false, hasTallied = false,
+      m = { origin = row.origin, copper = 0, unsold = 0, unsoldValue = nil, unpriced = 0,
+            hasEst = false, hasTallied = false,
             chs = {}, chOrder = {}, its = {}, items = {}, first = i }
       byOrigin[row.origin] = m
       order[#order + 1] = m
     end
     m.copper = m.copper + (row.copper or 0)
     m.unsold = m.unsold + (row.unsold or 0)
+    if row.unsoldValue then m.unsoldValue = (m.unsoldValue or 0) + row.unsoldValue end
+    m.unpriced = m.unpriced + (row.unpriced or 0)
     if row.estimated then m.hasEst = true else m.hasTallied = true end
     for _, c in ipairs(row.channels or {}) do
       if not m.chs[c.ch] then m.chs[c.ch] = 0; m.chOrder[#m.chOrder + 1] = c.ch end
@@ -121,6 +124,13 @@ local function mergeRows(earned)
   return order
 end
 
+-- "6 unsold", plus "~1g 20s" when the stock has a market value (Prices, GoldCap).
+function UI.UnsoldText(row)
+  local text = (row.unsold or 0) .. " unsold"
+  if (row.unsoldValue or 0) > 0 then text = text .. " ~" .. Money(row.unsoldValue) end
+  return text
+end
+
 -- Earned column. One line per activity: { kind = "origin", key = origin, text, indent = 0, copper,
 -- note = "(AH 8g 10s, vendor 2g 15s) · 4 unsold" or nil, expanded, hasItems }. When the key is in
 -- `expanded`, its items follow: { kind = "item", itemID, n, text = "item:ID", indent = 1, copper }.
@@ -141,11 +151,15 @@ function UI.Lines(view, expanded)
       if c.ch ~= "-" then parts[#parts + 1] = Labels.Channel(c.ch) .. " " .. Money(c.copper) end
     end
     local note = #parts > 0 and "(" .. table.concat(parts, ", ") .. ")" or nil
-    if row.unsold > 0 then note = (note and note .. " · " or "") .. row.unsold .. " unsold" end
+    if row.unsold > 0 then
+      local u = UI.UnsoldText(row)
+      if row.unpriced > 0 and (row.unsoldValue or 0) > 0 then u = u .. " (" .. row.unpriced .. " unpriced)" end
+      note = (note and note .. " · " or "") .. u
+    end
     local open = expanded[key] == true
     lines[#lines + 1] = { kind = "origin", key = key, text = text, indent = 0, copper = row.copper,
                           note = note, expanded = open, hasItems = #row.items > 0,
-                          unsold = row.unsold }
+                          unsold = row.unsold, unsoldValue = row.unsoldValue }
     if open then
       for _, it in ipairs(row.items) do
         lines[#lines + 1] = { kind = "item", itemID = it.itemID, n = it.n, text = "item:" .. it.itemID,
@@ -249,6 +263,7 @@ function UI.SubLine(view)
   if tin ~= 0 or tout ~= 0 then
     line = line .. " · Transfers in " .. Money(tin) .. " / out " .. Money(tout)
   end
+  if (view.unsoldValue or 0) > 0 then line = line .. " · Unsold ~" .. Money(view.unsoldValue) end
   return line
 end
 
@@ -452,7 +467,7 @@ local function makeList(parent, name, x, y, w, h)
       if line.copper then
         if line.copper == 0 and kind == "origin" then
           -- Nothing sold yet: say what is still waiting instead of a bare 0c.
-          r.money:SetText((line.unsold or 0) > 0 and ("|cff999999" .. line.unsold .. " unsold|r") or "")
+          r.money:SetText((line.unsold or 0) > 0 and ("|cff999999" .. UI.UnsoldText(line) .. "|r") or "")
         else
           r.money:SetText(UI.Coin(line.copper))
         end
@@ -678,7 +693,7 @@ function UI.Refresh()
   local d = db()
   if not d then return end
   local char = charFilter()
-  local v = ns.Query.View(d, { range = cur.range, char = char })
+  local v = ns.Query.View(d, { range = cur.range, char = char, price = ns.Prices and ns.Prices.Value })
 
   for _, b in ipairs(f.tabs) do
     if b.value == cur.range then b:LockHighlight() else b:UnlockHighlight() end  -- lit = the current choice
@@ -760,6 +775,7 @@ function UI.ButtonLines(view)
   }
   local top = mergeRows(view.earned)[1]
   if top and top.copper > 0 then out[#out + 1] = { "Best: " .. Labels.Origin(top.origin), UI.Coin(top.copper) } end
+  if (view.unsoldValue or 0) > 0 then out[#out + 1] = { "Unsold (est.)", "~" .. UI.Coin(view.unsoldValue) } end
   return out
 end
 
@@ -785,7 +801,7 @@ function UI.SetupMinimap()
       local data = db()
       if data and ns.Query then
         tip:AddLine("This session", 1, 0.82, 0)
-        local v = ns.Query.View(data, { range = "session", char = me() })
+        local v = ns.Query.View(data, { range = "session", char = me(), price = ns.Prices and ns.Prices.Value })
         for _, l in ipairs(UI.ButtonLines(v)) do tip:AddDoubleLine(l[1], l[2], 0.8, 0.8, 0.8, 1, 1, 1) end
       end
       tip:AddLine("Click to open or close the window.", 0.5, 0.8, 1)

@@ -6,7 +6,7 @@
 ## X-License: GNU GPL v3
 ## X-Website: https://github.com/Chris221/Coffer
 ## SavedVariables: CofferDB
-## OptionalDeps: Snag
+## OptionalDeps: Snag, GoldCap
 ## X-Snag: 1
 ## AddonCompartmentFunc: Coffer_OnCompartmentClick
 ## IconTexture: Interface\Icons\INV_Misc_Coin_02
@@ -16,6 +16,7 @@ Libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
 Libs\LibDataBroker-1.1\LibDataBroker-1.1.lua
 Libs\LibDBIcon-1.0\LibDBIcon-1.0.lua
 Core.lua
+Prices.lua
 Origin.lua
 Tally.lua
 Money.lua

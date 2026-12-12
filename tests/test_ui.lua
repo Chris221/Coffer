@@ -372,3 +372,39 @@ test("load: saved minimap position survives InitDB", function()
   local ns = load_addon({}, "Coffer/Core.lua")
   eq(ns.InitDB({ minimap = { minimapPos = 42 } }).minimap.minimapPos, 42)
 end)
+
+test("ui: unsold value joins the note, the empty-row money text and the sub line", function()
+  local r = row("herbing", 500, { unsold = 4 }); r.unsoldValue = 12000; r.unpriced = 0
+  local z = row("mob", 0, { unsold = 3 }); z.unsoldValue = 150; z.unpriced = 1
+  local v = view({ r, z }, {}, { unsoldValue = 12150 })
+  local lines = UI.Lines(v)
+  eq(lines[1].note, "4 unsold ~1g 20s")
+  eq(lines[2].note, "3 unsold ~1s 50c (1 unpriced)")
+  eq(lines[2].unsoldValue, 150)
+  eq(UI.UnsoldText(lines[2]), "3 unsold ~1s 50c")
+  eq(UI.UnsoldText({ unsold = 3 }), "3 unsold")
+  eq(UI.SubLine(view({}, {}, { active = 60, cashIn = 0, unsoldValue = 12150 })),
+     "Active 1m · Cash in 0c · Unsold ~1g 21s 50c")
+  local bl = UI.ButtonLines(v)
+  eq(bl[#bl][1], "Unsold (est.)"); eq(bl[#bl][2], "~" .. UI.Coin(12150))
+end)
+
+test("prices: GoldCap value when installed, else nothing", function()
+  load_addon(ns, "Coffer/Prices.lua")
+  local P = ns.Prices
+  _G.GoldCap = nil
+  eq(P.Value(5), nil); eq(P.Available(), false)
+  _G.GoldCap = {}  -- another addon's `GoldCap = GoldCap or {}` before GoldCap loaded
+  eq(P.Value(5), nil); eq(P.Available(), false)
+  _G.GoldCap = { GetValue = function(id)
+    if id == 1 then return 1234.6, 900 end
+    if id == 2 then return nil, 800 end
+    if id == 3 then error("boom") end
+  end }
+  eq(P.Available(), true)
+  eq(P.Value(1), 1234, "headline value, whole copper")
+  eq(P.Value(2), 800, "cheapest lot when no headline")
+  eq(P.Value(3), nil, "an error in GoldCap is nothing")
+  eq(P.Value(4), nil)
+  _G.GoldCap = nil
+end)

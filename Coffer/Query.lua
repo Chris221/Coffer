@@ -122,25 +122,47 @@ local function cashTotals(buckets)
   return cashIn, spent, spentBy, tin, tout
 end
 
+-- Unsold stock per origin key: { [key] = { n = units, items = { [itemID] = units } } }.
 local function unsoldCounts(db, sel)
   local counts = {}
-  local function visit(entries)
+  local function visit(itemID, entries)
     for _, e in ipairs(entries or {}) do
       local s = e.s
       if s and (sel.ids[s] or (db.sessionDay and sel.days[db.sessionDay[s]])) then
         local key = (e.o or "unknown") .. (e.est and "*" or "")
-        counts[key] = (counts[key] or 0) + (e.n or 0)
+        local c = counts[key]
+        if not c then c = { n = 0, items = {} }; counts[key] = c end
+        c.n = c.n + (e.n or 0)
+        c.items[itemID] = (c.items[itemID] or 0) + (e.n or 0)
       end
     end
   end
   for _, char in pairs(db.chars or {}) do
     local t = char.tally
     if t then
-      for _, list in pairs(t.bags or {}) do visit(list) end
-      for _, l in pairs(t.listed or {}) do visit(l.entries) end
+      for id, list in pairs(t.bags or {}) do visit(id, list) end
+      for id, l in pairs(t.listed or {}) do visit(id, l.entries) end
     end
   end
   return counts
+end
+
+-- With a price source, each row's unsold stock gets unsoldValue (copper, priced units only) and
+-- unpriced (units with no price). Returns the value of all activities' unsold stock, or nil.
+local function priceUnsold(rows, unsold, price)
+  if type(price) ~= "function" then return nil end
+  local total = 0
+  for _, row in ipairs(rows) do
+    local value, unpriced = 0, 0
+    local c = unsold[row.origin .. (row.estimated and "*" or "")]
+    for id, n in pairs(c and c.items or {}) do
+      local p = price(id)
+      if type(p) == "number" and p > 0 then value = value + p * n else unpriced = unpriced + n end
+    end
+    row.unsoldValue, row.unpriced = value, unpriced
+    if row.origin ~= INCOME and row.origin ~= GEAR then total = total + value end
+  end
+  return total > 0 and total or nil
 end
 
 local function earnedRows(sel, unsold)
@@ -151,7 +173,7 @@ local function earnedRows(sel, unsold)
       if not row then
         local est = key:sub(-1) == "*"
         row = { origin = est and key:sub(1, -2) or key, copper = 0, estimated = est,
-                chs = {}, its = {}, unsold = unsold[key] or 0 }
+                chs = {}, its = {}, unsold = unsold[key] and unsold[key].n or 0 }
         byKey[key] = row
         rows[#rows + 1] = row
       end
@@ -169,7 +191,8 @@ local function earnedRows(sel, unsold)
       end
     end
   end
-  for key, n in pairs(unsold) do
+  for key, c in pairs(unsold) do
+    local n = c.n
     if n > 0 and not byKey[key] then
       local est = key:sub(-1) == "*"
       rows[#rows + 1] = { origin = est and key:sub(1, -2) or key, copper = 0, estimated = est,
@@ -205,7 +228,9 @@ function Query.View(db, opts)
   local sel = pick(db, opts)
   local active = 0
   for _, b in ipairs(sel.list) do active = active + (b.active or 0) end
-  local earned, earnedTotal = earnedRows(sel, unsoldCounts(db, sel))
+  local unsold = unsoldCounts(db, sel)
+  local earned, earnedTotal = earnedRows(sel, unsold)
+  local unsoldValue = priceUnsold(earned, unsold, opts.price)
   local cashIn, spentTotal, spentBy, tin, tout = cashTotals(sel.list)
   local spent = {}
   for cat, c in pairs(spentBy) do spent[#spent + 1] = { cat = cat, copper = c } end
@@ -219,6 +244,7 @@ function Query.View(db, opts)
     perHour = perHour(earnedTotal, active),
     transfersIn = tin,
     transfersOut = tout,
+    unsoldValue = unsoldValue, -- market value of loot still held (opts.price), never in the cash figures
   }
 end
 

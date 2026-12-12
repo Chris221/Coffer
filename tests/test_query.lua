@@ -278,3 +278,27 @@ test("query: gear resold shows as earned but not in gold per hour", function()
   eq(by.gear.copper, 5382)
   eq(v.perHour, math.floor(100 * 3600 / v.active), "gear money back is not farming income")
 end)
+
+test("query: unsold stock valued with opts.price, unpriced units counted apart", function()
+  local db = newdb()
+  local a = S.Begin(db, "Me-R", NOW - 500, true, false)
+  S.Record(db, a, { rec(100, "ah", "ah", 5, 1, "herbing") })
+  db.chars["Me-R"] = { tally = {
+    bags = { [5] = { { o = "herbing", n = 4, s = a.id } }, [9] = { { o = "herbing", n = 2, s = a.id } },
+             [11] = { { o = "mob", n = 3, s = a.id } } },
+    listed = { [6] = { name = "X", entries = { { o = "herbing", n = 1, s = a.id } } } },
+  } }
+  local prices = { [5] = 50, [6] = 200 }
+  local v = Q.View(db, { range = "session", char = "Me-R", now = NOW, price = function(id) return prices[id] end })
+  local by = {}
+  for _, r in ipairs(v.earned) do by[r.origin] = r end
+  eq(by.herbing.unsold, 7)
+  eq(by.herbing.unsoldValue, 4 * 50 + 200)
+  eq(by.herbing.unpriced, 2, "item 9 has no price")
+  eq(by.mob.unsoldValue, 0); eq(by.mob.unpriced, 3)
+  eq(v.unsoldValue, 400)
+  -- Without a price source nothing is valued and nothing is said to be unpriced.
+  local plain = Q.View(db, { range = "session", char = "Me-R", now = NOW })
+  eq(plain.unsoldValue, nil)
+  eq(plain.earned[1].unsoldValue, nil)
+end)
