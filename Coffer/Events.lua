@@ -103,7 +103,18 @@ E.probe = probe
 
 -- Current money context.
 local CONTEXT_ORDER = { "merchant", "mail", "auction", "trade", "trainer", "taxi", "loot" }
+-- WoW: Forever can shut the mailbox with no MAIL_CLOSED (walking from it straight to an
+-- auctioneer, say), so a mail visit also ends when the client says the mailbox is not open.
+local function endStaleMail()
+  if not state.context.mail then return end
+  local api = E.api
+  local manager, kinds = api.C_PlayerInteractionManager, api.Enum and api.Enum.PlayerInteractionType
+  if not (manager and kinds and kinds.MailInfo) then return end
+  if ask(manager.IsInteractingWithNpcOfType, kinds.MailInfo) == false then E.Dispatch("MAIL_CLOSED") end
+end
+
 local function contextKind()
+  endStaleMail()
   local t = now()
   if state.questAt and t - state.questAt <= QUEST_WINDOW then return "quest" end
   for _, k in ipairs(CONTEXT_ORDER) do
@@ -422,9 +433,21 @@ handlers.BANKFRAME_OPENED = bankChanged
 handlers.PLAYERBANKSLOTS_CHANGED = bankChanged
 handlers.PLAYERREAGENTBANKSLOTS_CHANGED = bankChanged
 
+-- Windows that belong to an NPC or mailbox: the client shows one at a time, so opening one ends
+-- any other whose own close event never came.
+local NPC_CLOSE = {
+  merchant = "MERCHANT_CLOSED", mail = "MAIL_CLOSED", auction = "AUCTION_HOUSE_CLOSED",
+  taxi = "TAXIMAP_CLOSED", trainer = "TRAINER_CLOSED", bank = "BANKFRAME_CLOSED",
+}
+
 -- Dispatch: window flag first, then the handler. No pcall: errors must surface.
 function E.Dispatch(event, ...)
   local o = OPEN[event]
+  if o and o[2] and NPC_CLOSE[o[1]] then
+    for kind, close in pairs(NPC_CLOSE) do
+      if kind ~= o[1] and state.context[kind] then E.Dispatch(close) end
+    end
+  end
   if o then state.context[o[1]] = o[2] or nil end
   local h = handlers[event]
   if h then h(...) end

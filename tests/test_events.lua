@@ -854,3 +854,44 @@ test("events: gear you are wearing is not dropped from the tally", function()
   eq(w:char().tally.bags[13057][1].o, before)
   eq(w:char().tally.bags[13057][1].worn, nil, "only bought gear is marked worn")
 end)
+
+-- Forever: walking from the mailbox straight to another NPC can shut it with no MAIL_CLOSED.
+test("events: opening another NPC window ends a mail visit that never said it closed", function()
+  for _, case in ipairs({
+    { "TRAINER_SHOW", "training" }, { "AUCTION_HOUSE_SHOW", "ahbuy" }, { "TAXIMAP_OPENED", "flight" },
+  }) do
+    local w = new_world({ money = 10000 })
+    w:login()
+    w:fire("MAIL_SHOW")
+    w:fire(case[1])
+    w:pay(-4050)
+    eq(#w:events("postage"), 0, case[1])
+    eq(#w:events(case[2]), 1, case[1])
+  end
+end)
+
+test("events: an AH deposit after a mail visit that never closed is a deposit", function()
+  local w = new_world({ money = 1000 })
+  w:login()
+  w:fire("MAIL_SHOW")
+  postHerbs(w, 10)
+  eq(#w:events("postage"), 0)
+  eq(#w:events("ahdeposit"), 1)
+end)
+
+test("events: mail context ends when the client says the mailbox is shut", function()
+  local w = new_world({ money = 1000 })
+  local open = true
+  w.api.Enum = { PlayerInteractionType = { MailInfo = 17 } }
+  w.api.C_PlayerInteractionManager = { IsInteractingWithNpcOfType = function(k) return k == 17 and open end }
+  w:login()
+  w:fire("MAIL_SHOW")
+  w.hooks.SendMail("Stranger")
+  w:pay(-30)
+  eq(#w:events("postage"), 1, "a real send is still postage")
+  open = false
+  loot(w, { { n = 42, guid = "Creature-0-1-1-1-1-1" } })
+  w:pay(42)
+  eq(#w:events("mail"), 0)
+  eq(w:events("loot")[1].o, "mob")
+end)
