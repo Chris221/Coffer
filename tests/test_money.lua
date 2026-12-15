@@ -47,8 +47,8 @@ test("money: vendor sale credits origin session via tally", function()
   T.Add(c, 5, { o = "mob", n = 1, s = 8, c = "A" })
   local r = attr(40, { kind = "merchant", session = 99, sold = { { 5, 4, 40 } } }, c)
   eq(#r, 2)
-  eq(r[1], { t = r[1].t, d = 30, cat = "vendor", ch = "vendor", item = 5, n = 3, o = "herbing", s = 7 })
-  eq(r[2], { t = r[2].t, d = 10, cat = "vendor", ch = "vendor", item = 5, n = 1, o = "mob", s = 8 })
+  eq(r[1], { t = r[1].t, d = 30, cat = "vendor", ch = "vendor", item = 5, n = 3, o = "herbing", s = 7, c = "A" })
+  eq(r[2], { t = r[2].t, d = 10, cat = "vendor", ch = "vendor", item = 5, n = 1, o = "mob", s = 8, c = "A" })
   eq(c.tally.bags[5], nil, "sold items leave the tally")
 end)
 
@@ -73,8 +73,8 @@ test("money: ah sale credits listed origin", function()
   local inv = { name = "Copper Ore", count = 4, gross = 400, cut = 20, deposit = 15 }
   local r = attr(395, { kind = "mail", invoice = inv, session = 50 }, c)
   eq(#r, 3)
-  eq(r[1], { t = r[1].t, d = 285, cat = "ah", ch = "ah", item = 7, n = 3, o = "mining", s = 2 })
-  eq(r[2], { t = r[2].t, d = 95, cat = "ah", ch = "ah", item = 7, n = 1, o = "mob", s = 4 })
+  eq(r[1], { t = r[1].t, d = 285, cat = "ah", ch = "ah", item = 7, n = 3, o = "mining", s = 2, c = "A" })
+  eq(r[2], { t = r[2].t, d = 95, cat = "ah", ch = "ah", item = 7, n = 1, o = "mob", s = 4, c = "A" })
   eq(r[3].cat, "ahdeposit")
   eq(r[3].d, 15)
   eq(c.tally.listed[7], nil)
@@ -104,6 +104,16 @@ test("money: mail from alt is transfer", function()
   eq(attr(500, { kind = "mail", sender = "Alty" }, {})[1].cat, "mail", "nil alts: nobody is an alt")
 end)
 
+test("money: only gold attached to an alt mail is transferred", function()
+  local ctx = { kind = "mail", recipient = "Alty", sendMoney = 1000, now = 10 }
+  eq(attr(-1030, ctx, {}, isAlt), {
+    { t = 10, d = -1000, cat = "transfer" },
+    { t = 10, d = -30, cat = "postage" },
+  })
+  eq(attr(-1000, ctx, {}, isAlt), { { t = 10, d = -1000, cat = "transfer" } })
+  eq(attr(-500, ctx, {}, isAlt), { { t = 10, d = -500, cat = "transfer" } })
+end)
+
 test("money: trade to alt is transfer", function()
   eq(attr(-500, { kind = "trade", tradePartner = "Alty" }, {}, isAlt)[1].cat, "transfer")
   eq(attr(-500, { kind = "trade", tradePartner = "Bob" }, {}, isAlt)[1].cat, "trade")
@@ -128,7 +138,7 @@ test("money: negative deltas by context", function()
   local function cat(delta, ctx) return attr(delta, ctx, {}, isAlt)[1].cat end
   eq(cat(-30, { kind = "auction", ahAction = "post" }), "ahdeposit")
   eq(cat(-30, { kind = "auction" }), "ahbuy")
-  eq(cat(-30, { kind = "mail", recipient = "Alty" }), "transfer")
+  eq(cat(-30, { kind = "mail", recipient = "Alty" }), "postage")
   eq(cat(-30, { kind = "mail", recipient = "Bob", cod = true }), "cod")
   eq(cat(-30, { kind = "mail", recipient = "Bob" }), "postage")
   eq(cat(-30, { kind = "taxi" }), "flight")

@@ -165,6 +165,35 @@ test("events: looted herb added to tally with herbing origin and session", funct
   eq(w:char().tally.bags[765], { { o = "herbing", n = 3, s = w:session().id, c = "Mainy-Realm" } })
 end)
 
+test("events: one stack sold after midnight credits each pickup day and one wallet", function()
+  local w = new_world()
+  load_addon(w.ns, "Coffer/Query.lua")
+  local start = os.time({ year = 2026, month = 12, day = 10, hour = 23, min = 59, sec = 30 })
+  w.api.time = function() return start + w.clock - 1000 end
+  w:login()
+  local function gather(n)
+    w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 2366)
+    loot(w, { { id = 765, n = n, guid = "GameObject-0-1-2-3-4-5" } })
+    w:add(765, n)
+    w:fire("LOOT_CLOSED")
+  end
+  gather(2)
+  w:wait(60)
+  gather(3)
+  local function view(range, now)
+    return w.ns.Query.View(w:db(), { range = range, now = now, char = w:key() })
+  end
+  eq(view("today", start).earned[1].unsold, 2)
+  eq(view("today", w.api.time()).earned[1].unsold, 3)
+  w:fire("MERCHANT_SHOW")
+  w:sell(765)
+  local yesterday, today = view("today", start), view("today", w.api.time())
+  eq({ yesterday.cashIn, yesterday.earned[1].copper, yesterday.active }, { 0, 10, 30 })
+  eq({ today.cashIn, today.earned[1].copper, today.active }, { 25, 15, 30 })
+  local run = view("session", w.api.time())
+  eq({ run.cashIn, run.earned[1].copper, run.active }, { 25, 25, 60 })
+end)
+
 test("events: looted coins credit the loot origin", function()
   local w = new_world({ money = 10 })
   w:login()
@@ -262,7 +291,8 @@ test("events: items mailed to alt keep origin", function()
   w.send = {}
   w:pay(-30)
   w:fire("MAIL_CLOSED")
-  eq(w:events("transfer")[1].d, -30, "postage to an alt is a transfer")
+  eq(#w:events("transfer"), 0)
+  eq(w:events("postage")[1].d, -30, "mailing only items still costs postage")
   eq(w:char().tally.bags[765], nil)
 
   local alt = new_world({ name = "Alty", money = 50, db = w:db() })
@@ -361,6 +391,7 @@ test("events: wallet invariant over a scripted session", function()
   w.hooks.TakeInboxMoney(1); w:pay(980)                              -- 15
   w.hooks.TakeInboxMoney(2); w:pay(77)                               -- 16
   w.hooks.SendMail("Stranger", "hi", ""); w:pay(-30)                 -- 17
+  w.hooks.SetSendMailMoney(1000) -- the send form may already be clear when SendMail returns
   w.hooks.SendMail("Alty", "gold", ""); w:pay(-1030)                 -- 18
   w:fire("MAIL_CLOSED")
   w.tradePartner = "Stranger"
@@ -373,7 +404,8 @@ test("events: wallet invariant over a scripted session", function()
   truthy(#all >= 15, "a record per money change, got " .. #all)
   intD(all)
   eq(w:recordedSum(), w.money - start)
-  eq(w:events("transfer")[1].d, -1030)
+  eq(w:events("transfer")[1].d, -1000)
+  eq(w:events("postage")[2].d, -30)
   eq(w:events("mail")[1].d, 77)
   eq(w:events("postage")[1].d, -30)
   eq(w:events("flight")[1].d, -45)
@@ -894,4 +926,91 @@ test("events: mail context ends when the client says the mailbox is shut", funct
   w:pay(42)
   eq(#w:events("mail"), 0)
   eq(w:events("loot")[1].o, "mob")
+end)
+
+-- Open All: the client can answer several mail takes with one PLAYER_MONEY.
+local function oneLineSale(id, w, net)
+  return { sender = "Auction House", subject = "Auction successful", money = net,
+    invoice = { type = "seller", name = w.items[id].name, bid = net, deposit = 0, cut = 0, count = 2 } }
+end
+
+test("events: several mails paid in one money change are each credited", function()
+  local w = new_world({ money = 0 })
+  w:login()
+  local ids, nets = { 765, 2589, 4470, 2318 }, { 218, 1189, 149, 60 }
+  for i, id in ipairs(ids) do
+    w:add(id, 2)
+    w.ns.Tally.List(w:char(), id, w.items[id].name, 2)
+    w.inbox[i] = oneLineSale(id, w, nets[i])
+  end
+  w.inbox[5] = { sender = "Friend", subject = "gift", money = 7 }
+  w:fire("MAIL_SHOW")
+  for i = 1, 5 do w.hooks.TakeInboxMoney(i) end
+  w:pay(218 + 1189)
+  w:pay(149 + 60 + 7)
+  w:fire("MAIL_CLOSED")
+  local got = {}
+  for _, e in ipairs(w:events("ah")) do got[#got + 1] = { e.item, e.d } end
+  eq(got, { { 765, 218 }, { 2589, 1189 }, { 4470, 149 }, { 2318, 60 } })
+  eq(w:events("mail")[1].d, 7)
+  eq(#w:events("other"), 0)
+  eq(w:char().tally.listed, {}, "no sold lot stays listed")
+  eq(w:recordedSum(), w.money)
+end)
+
+test("events: mail money that matches no mail does not use up a sale", function()
+  local w = new_world({ money = 0 })
+  w:login()
+  w:add(765, 2)
+  w.ns.Tally.List(w:char(), 765, w.items[765].name, 2)
+  w.inbox[1] = oneLineSale(765, w, 1100)
+  w:fire("MAIL_SHOW")
+  w.hooks.TakeInboxMoney(1)
+  w:pay(712)
+  w:pay(1100)
+  eq(#w:events("other"), 0, "no made-up plus and minus")
+  eq(w:events("mail")[1].d, 712)
+  eq(w:events("ah")[1].d, 1100)
+end)
+
+test("events: a party member's coin share is mob coin, whatever window is open", function()
+  local w = new_world({ money = 0 })
+  w.api.IsInGroup = function() return true end
+  w:login()
+  w:pay(33)                                             -- nobody's window
+  w:fire("MAIL_SHOW"); w:pay(64); w:fire("MAIL_CLOSED")  -- reading mail, nothing taken
+  w:fire("TRAINER_SHOW"); w:pay(12); w:fire("TRAINER_CLOSED")
+  eq(w:session().activity.mob.coin[0], { 109, 0 })
+  eq(#w:events("other") + #w:events("mail"), 0)
+  -- Spending, mail money and guild bank money are still what they are.
+  w:pay(-5)
+  eq(w:events("other")[1].d, -5)
+  w.inbox[1] = { sender = "Friend", subject = "gift", money = 9 }
+  w:fire("MAIL_SHOW"); w.hooks.TakeInboxMoney(1); w:pay(9); w:fire("MAIL_CLOSED")
+  eq(w:events("mail")[1].d, 9)
+  w.api.Enum = { PlayerInteractionType = { GuildBanker = 10 } }
+  w.api.C_PlayerInteractionManager = { IsInteractingWithNpcOfType = function(k) return k == 10 end }
+  w:pay(5000)
+  eq(w:events("other")[2].d, 5000)
+end)
+
+test("events: unexplained coins while alone stay Other", function()
+  local w = new_world({ money = 0 })
+  w.api.IsInGroup = function() return false end
+  w:login()
+  w:pay(33)
+  eq(w:events("other")[1].d, 33)
+end)
+
+test("events: a loot window not ready on LOOT_READY is read on LOOT_OPENED", function()
+  local w = new_world({ money = 0 })
+  w:login()
+  w.loot = {}
+  w:fire("LOOT_READY", true)
+  w.loot = { { n = 0, guid = "Creature-0-1-2-3-4-5" }, { id = 765, n = 1, guid = "Creature-0-1-2-3-4-5" } }
+  w:fire("LOOT_OPENED", true)
+  w:pay(37); w:add(765, 1)
+  w:fire("LOOT_CLOSED")
+  eq(w:session().activity.mob.coin[0], { 37, 0 })
+  eq(w:char().tally.bags[765][1].o, "mob")
 end)

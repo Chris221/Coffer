@@ -101,6 +101,10 @@ local function mergeRows(earned)
         m.items[#m.items + 1] = t
       end
       t.n = t.n + (it.n or 0)
+      if it.held then
+        t.held = (t.held or 0) + it.held
+        t.listed = (t.listed or 0) + it.listed
+      end
       t.copper = t.copper + (it.copper or 0)
     end
   end
@@ -163,7 +167,7 @@ function UI.Lines(view, expanded)
     if open then
       for _, it in ipairs(row.items) do
         lines[#lines + 1] = { kind = "item", itemID = it.itemID, n = it.n, text = "item:" .. it.itemID,
-                              indent = 1, copper = it.copper }
+                              indent = 1, copper = it.copper, held = it.held, listed = it.listed }
       end
     end
   end
@@ -204,7 +208,7 @@ UI.Signed = signed
 -- sides are zero).
 function UI.Footer(view)
   local line = "Active " .. UI.Duration(view.active) .. " · Cash in " .. Money(view.cashIn or 0)
-    .. " · Net " .. signed(view.net or 0)
+    .. " · Cash net " .. signed(view.net or 0)
   if view.perHour then line = line .. " · " .. Money(view.perHour) .. " / hour" end
   local tin, tout = view.transfersIn or 0, view.transfersOut or 0
   local transfers
@@ -216,7 +220,8 @@ end
 
 -- One past session (from Query.Sessions). fmt(start) gives the date text.
 function UI.SessionLine(s, showChar, fmt)
-  local parts = { fmt(s.start) }
+  local parts = { s.startLabel or fmt(s.start) }
+  if s.name then parts[#parts + 1] = s.name end
   if showChar then parts[#parts + 1] = s.char end
   parts[#parts + 1] = UI.Duration(s.active)
   parts[#parts + 1] = signed(s.net or 0)
@@ -388,7 +393,11 @@ local function makeList(parent, name, x, y, w, h)
     r.label:SetWordWrap(false)
     r:SetScript("OnMouseUp", function(row)
       local line = row.line
-      if line and line.kind == "origin" and line.hasItems then
+      if line and line.kind == "history" then
+        cur.sessionID, cur.tab, cur.expanded = line.id, "earned", {}
+        scroll:SetVerticalScroll(0)
+        UI.Refresh()
+      elseif line and line.kind == "origin" and line.hasItems then
         cur.expanded[line.key] = not cur.expanded[line.key] or nil
         UI.Refresh()
       end
@@ -397,6 +406,14 @@ local function makeList(parent, name, x, y, w, h)
       local line = row.line
       if not line then return end
       if line.kind then row.hl:Show() end
+      if line.kind == "history" then
+        local tip = _G.GameTooltip
+        tip:SetOwner(row, "ANCHOR_RIGHT")
+        tip:SetText(line.text)
+        tip:AddLine("Click to inspect the full session.", 0.5, 0.8, 1)
+        tip:Show()
+        return
+      end
       if not (line.kind == "item" or line.kind == "origin") then return end
       local tip = _G.GameTooltip
       tip:SetOwner(row, "ANCHOR_RIGHT")
@@ -446,7 +463,11 @@ local function makeList(parent, name, x, y, w, h)
         r:SetStatusBarColor(c[1], c[2], c[3], 0.85)
       elseif kind == "item" then
         local label, itemIcon = itemText(line.itemID)
-        text = label .. " |cffaaaaaa×" .. tostring(line.n or 0) .. "|r"
+        local counts = {}
+        if line.n > 0 then counts[#counts + 1] = line.n .. " sold" end
+        if (line.held or 0) > 0 then counts[#counts + 1] = line.held .. " held" end
+        if (line.listed or 0) > 0 then counts[#counts + 1] = line.listed .. " listed" end
+        text = label .. " |cffaaaaaa" .. table.concat(counts, " · ") .. "|r"
         icon = itemIcon
       end
       r:SetValue(bar and (line.frac or 0) or 0)
@@ -505,6 +526,7 @@ local function makeList(parent, name, x, y, w, h)
 end
 
 local function chooseWho(who)
+  cur.sessionID = nil
   cur.who = who
   local u = uiSaved()
   if u then u.who = who end
@@ -573,9 +595,13 @@ local function makeCard(parent, key, label, x, y, w, h)
 end
 
 local function saveChoice(field, value)
+  if field == "range" or value == "history" then
+    cur.sessionID = nil
+    UI.frame.list.scroll:SetVerticalScroll(0)
+  end
   cur[field] = value
   local u = uiSaved()
-  if u then u[field] = value end
+  if u and not cur.sessionID then u[field] = value end
   UI.Refresh()
 end
 
@@ -632,6 +658,34 @@ local function build()
   who:SetScript("OnClick", function(self) openWhoMenu(self) end)
   f.who = who
 
+  f.runLabel = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  f.runLabel:SetPoint("TOPLEFT", 16, -33)
+  f.runLabel:SetText("Run name")
+  local name = _G.CreateFrame("EditBox", nil, f, "InputBoxTemplate")
+  name:SetSize(190, 22)
+  name:SetPoint("TOPLEFT", 96, -28)
+  name:SetAutoFocus(false)
+  name:SetMaxLetters(24)
+  name:SetScript("OnEscapePressed", function(self)
+    self:ClearFocus()
+    UI.Refresh()
+  end)
+  local save = _G.CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+  save:SetSize(104, 22)
+  save:SetPoint("LEFT", name, "RIGHT", 8, 0)
+  save:SetText("Save name")
+  local function saveName()
+    local run = db().sessions[cur.sessionID]
+    if not run then return end
+    local label = name:GetText():gsub("[|%c]", ""):match("^%s*(.-)%s*$")
+    run.name = label ~= "" and label or nil
+    name:ClearFocus()
+    UI.Refresh()
+  end
+  save:SetScript("OnClick", saveName)
+  name:SetScript("OnEnterPressed", saveName)
+  f.runName, f.saveName = name, save
+
   -- Content sits on its own frame above the template's Inset: a child frame (the Inset) draws over
   -- every region of its parent, so text created on f itself would be hidden behind the Inset's Bg.
   local body = _G.CreateFrame("Frame", nil, f)
@@ -642,7 +696,7 @@ local function build()
   -- Summary cards.
   local cardW = math.floor((W - 24 - 3 * 6) / 4)
   f.cards = {}
-  for i, c in ipairs({ { "earned", "EARNED" }, { "spent", "SPENT" }, { "net", "NET" }, { "perHour", "PER HOUR" } }) do
+  for i, c in ipairs({ { "earned", "EARNED" }, { "spent", "SPENT" }, { "net", "CASH NET" }, { "perHour", "PER HOUR" } }) do
     f.cards[c[1]] = makeCard(body, c[1], c[2], 12 + (i - 1) * (cardW + 6), -58, cardW, 46)
   end
   f.sub = body:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
@@ -693,9 +747,28 @@ function UI.Refresh()
   local d = db()
   if not d then return end
   local char = charFilter()
-  local v = ns.Query.View(d, { range = cur.range, char = char, price = ns.Prices and ns.Prices.Value })
+  local run = d.sessions[cur.sessionID]
+  local v = ns.Query.View(d, { range = cur.range, char = char, sessionID = cur.sessionID,
+                               price = ns.Prices and ns.Prices.Value })
+  if run then
+    setTitle(f, "Coffer · " .. run.startLabel .. " · " .. run.char)
+    f.runLabel:Show()
+    if not f.runName:HasFocus() then f.runName:SetText(run.name or "") end
+    f.runName:Show()
+    f.saveName:Show()
+    f.who:Hide()
+  else
+    setTitle(f, "Coffer")
+    f.runLabel:Hide()
+    f.runName:ClearFocus()
+    f.runName:Hide()
+    f.saveName:Hide()
+    f.who:Show()
+  end
+  f.views[3]:SetText(run and "< History" or "History")
 
   for _, b in ipairs(f.tabs) do
+    if run then b:Hide() else b:Show() end
     if b.value == cur.range then b:LockHighlight() else b:UnlockHighlight() end  -- lit = the current choice
   end
   for _, b in ipairs(f.views) do
@@ -718,7 +791,7 @@ function UI.Refresh()
     net.strip:SetColorTexture(0.5, 0.5, 0.5, 0.9)
   end
   if c.perHour then setCard(f.cards.perHour, UI.Coin(c.perHour)) else setCard(f.cards.perHour, "n/a", 0.5, 0.5, 0.5) end
-  f.sub:SetText(UI.SubLine(v))
+  f.sub:SetText(v.sharedArchive and "Older shared days appear only under All characters." or UI.SubLine(v))
 
   local lines
   if cur.tab == "spent" then
@@ -726,8 +799,10 @@ function UI.Refresh()
     if #lines == 0 then lines = { { text = "Nothing spent." } } end
   elseif cur.tab == "history" then
     lines = {}
-    for _, s in ipairs(ns.Query.Sessions(d, char, PAST)) do
-      lines[#lines + 1] = { kind = "history", text = UI.SessionLine(s, char == nil, dateText) }
+    for _, s in ipairs(ns.Query.Sessions(d, char, PAST, cur.range)) do
+      local run = d.sessions[s.id]
+      s.name, s.startLabel = run.name, run.startLabel
+      lines[#lines + 1] = { kind = "history", id = s.id, text = UI.SessionLine(s, char == nil, dateText) }
     end
     if #lines == 0 then lines = { { text = "No sessions yet." } } end
   else
@@ -755,6 +830,7 @@ end
 
 -- /coffer reset ui: the saved table is already cleared; put the window back.
 function UI.Reset()
+  cur.sessionID = nil
   cur.range, cur.who, cur.tab, cur.expanded = "session", "me", "earned", {}
   if UI.frame then
     placeFrame(UI.frame)
@@ -770,7 +846,7 @@ function UI.ButtonLines(view)
   local c = UI.Cards(view)
   local out = {
     { "Earned", UI.Coin(c.earned) },
-    { "Net", (c.net > 0 and "+" or c.net < 0 and "-" or "") .. UI.Coin(math.abs(c.net)) },
+    { "Cash net", (c.net > 0 and "+" or c.net < 0 and "-" or "") .. UI.Coin(math.abs(c.net)) },
     { "Per hour", c.perHour and UI.Coin(c.perHour) or "n/a" },
   }
   local top = mergeRows(view.earned)[1]

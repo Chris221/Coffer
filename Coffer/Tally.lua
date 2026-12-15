@@ -70,7 +70,7 @@ function Tally.Add(char, itemID, entry)
   local l = t.bags[itemID]
   if not l then l = {}; t.bags[itemID] = l end
   local last = l[#l]
-  if last and last.o == entry.o and last.s == entry.s and last.c == entry.c
+  if last and last.o == entry.o and last.s == entry.s and last.c == entry.c and last.day == entry.day
       and last.cost == entry.cost and last.est == entry.est and last.worn == entry.worn then
     last.n = last.n + entry.n
   else

@@ -126,7 +126,7 @@ test("sessions: late sale after compaction lands in day bucket", function()
   eq(db.sessions[old.id], nil)
   local day = db.sessionDay[old.id]
   truthy(day and db.days[day])
-  eq(day, os.date("%Y%m%d", 1000))
+  eq(db.days[day].day, os.date("%Y%m%d", 1000))
   eq(db.days[day].activity.herbing.ah[7], { 70, 1 })
   eq(db.days[day].cash["in"]["in"].ah[7], { 70, 1 })
   eq(db.days[day].active, 300)

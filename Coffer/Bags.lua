@@ -172,6 +172,13 @@ function Bags.Pickup(char, itemID, n)
   local function add(o, count, extra)
     if count <= 0 then return end
     local e = { o = o, n = count, s = base.s, c = base.c }
+    if st.session then
+      local day = ns.DayKey(tonumber(E.ask(E.api.time)) or st.session.last)
+      if day ~= st.session.startDay then
+        e.day = day
+        ns.Sessions.Bucket(st.session, day)
+      end
+    end
     for k, v in pairs(extra or {}) do e[k] = v end
     ns.Tally.Add(char, itemID, e)
   end

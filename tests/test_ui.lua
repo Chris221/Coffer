@@ -131,14 +131,14 @@ end)
 
 test("ui: footer with per hour, signed net, no transfers", function()
   local line, transfers = UI.Footer(view({}, {}, { active = 6720, net = 201400, perHour = 104500 }))
-  eq(line, "Active 1h 52m · Cash in 0c · Net +20g 14s · 10g 45s / hour")
+  eq(line, "Active 1h 52m · Cash in 0c · Cash net +20g 14s · 10g 45s / hour")
   eq(transfers, nil)
 end)
 
 test("ui: footer without per hour, negative net, transfers", function()
   local line, transfers = UI.Footer(view({}, {}, { active = 30, net = -2500, transfersIn = 0,
     transfersOut = 10000 }))
-  eq(line, "Active 0m · Cash in 0c · Net -25s")
+  eq(line, "Active 0m · Cash in 0c · Cash net -25s")
   eq(transfers, "Transfers: in 0c / out 1g")
 end)
 
@@ -233,7 +233,7 @@ end)
 
 test("ui: footer shows cash in", function()
   local line = UI.Footer(view({}, {}, { active = 600, cashIn = 51000, net = 41000 }))
-  eq(line, "Active 10m · Cash in 5g 10s · Net +4g 10s")
+  eq(line, "Active 10m · Cash in 5g 10s · Cash net +4g 10s")
 end)
 
 test("ui: coin and reward channels, other income, never a dash", function()

@@ -236,14 +236,19 @@ end
 hooks.ConfirmPostItem = confirm
 hooks.ConfirmPostCommodity = confirm
 
+-- Retain the compose amount before SendMail clears the form. Addons using the mail API
+-- directly go through the same setter as the default send button.
+function hooks.SetSendMailMoney(copper)
+  state.draftMoney = tonumber(plain(copper))
+end
+
 -- Mail to an alt: the attachments' tally entries travel with them, once the mail went
 -- (MAIL_SEND_SUCCESS). A failed or unanswered send (Forever refuses some recipients with no
 -- event at all) drops the stage on MAIL_FAILED, MAIL_CLOSED or the next SendMail.
 function hooks.SendMail(recipient)
   state.recipient = recipient
-  -- Money sent along, read right after the call (assumed still set until the send frame resets;
-  -- the probe line shows it in game).
-  state.sendMoney = tonumber(ask(E.api.GetSendMailMoney)) or 0
+  state.sendMoney = state.draftMoney or tonumber(ask(E.api.GetSendMailMoney)) or 0
+  state.draftMoney = nil
   probe(string.format("send mail to %s: money %d", tostring(recipient), state.sendMoney))
   state.mailStage = nil
   local d, char = db(), charData()
@@ -264,6 +269,8 @@ function handlers.MAIL_SEND_SUCCESS()
   for _, it in ipairs(stage.items) do ns.Bags.ToTransit(d, char, stage.key, it[1], it[2]) end
 end
 
-function handlers.MAIL_FAILED() state.mailStage = nil end
+function handlers.MAIL_FAILED()
+  state.mailStage, state.recipient, state.sendMoney = nil, nil, nil
+end
 
 if _G.CreateFrame then E.Wire() end

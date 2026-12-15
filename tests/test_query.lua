@@ -123,7 +123,7 @@ test("query: unsold counts listed and bags across chars", function()
   eq(Q.View(db, { range = "session", char = "Me-R", now = NOW }).earned[1].unsold, 7)
 end)
 
-test("query: range selection by session start", function()
+test("query: range selection by calendar date", function()
   local db = newdb()
   local old = S.Begin(db, "Me-R", NOW - 10 * DAY, true, false)
   local wk = S.Begin(db, "Me-R", NOW - 3 * DAY, true, false)
@@ -141,10 +141,28 @@ test("query: range selection by session start", function()
   eq(earned("week"), 1110)
   eq(earned("all"), 1111)
   eq(earned("session", "Me-R"), 1000, "open session")
-  -- exactly 7 days is inside
+  -- Week includes today plus six preceding dates.
   local edge = S.Begin(db, "Edge-R", NOW - 7 * DAY, true, false)
   S.Record(db, edge, { rec(5, "loot", nil, nil, nil, "mob") })
-  eq(earned("week", "Edge-R"), 5)
+  eq(earned("week", "Edge-R"), 0)
+end)
+
+test("query: calendar week spans a year boundary and history opens one complete run", function()
+  local db = ns.InitDB({})
+  local now = os.time({ year = 2027, month = 1, day = 2, hour = 14 })
+  local boundary = os.time({ year = 2026, month = 12, day = 27, hour = 0 })
+  S.Begin(db, "Main", boundary - 300, true, false)
+  local run = S.Begin(db, "Main", boundary - 60, true, false)
+  S.Record(db, run, {
+    { t = boundary - 30, d = 10, cat = "quest", o = "quest" },
+    { t = boundary, d = 15, cat = "quest", o = "quest" },
+  })
+  S.Begin(db, "Main", now, true, false)
+  eq(Q.View(db, { range = "week", now = now }).net, 15)
+  local history = Q.Sessions(db, "Main", 20, "week", now)
+  eq(#history, 2)
+  eq(history[2].id, run.id)
+  eq(Q.View(db, { sessionID = run.id }).net, 25)
 end)
 
 test("query: session range is latest per char and char filter", function()
@@ -170,6 +188,62 @@ test("query: compacted days count only in all, filtered by char", function()
   eq(Q.View(db, { range = "all", char = "A-R", now = NOW }).earned[1].copper, 70)
   eq(#Q.View(db, { range = "all", char = "B-R", now = NOW }).earned, 0)
   eq(#Q.View(db, { range = "week", now = NOW }).earned, 0)
+end)
+
+test("query: a westward timezone change preserves the recorded date through reload and archive", function()
+  local db = ns.InitDB({})
+  local t = MIDNIGHT + 1800
+  local run = S.Begin(db, "Main", t, true, false)
+  S.Record(db, run, { { t = t, cat = "quest", o = "quest", d = 100 } })
+  local label = run.startLabel
+  local original = _G.date
+  _G.date = function(fmt, stamp) return os.date(fmt, stamp - 3 * 3600) end
+  local ok, err = pcall(function()
+    db = ns.InitDB(deepcopy(db))
+    eq(db.sessions[run.id].startLabel, label)
+    eq(Q.View(db, { range = "today", now = t }).net, 0)
+    eq(Q.View(db, { range = "today", now = t + 4 * 3600 }).net, 100)
+    S.Begin(db, "Main", t + 100 * DAY, true, false)
+    S.Compact(db, t + 100 * DAY)
+    eq(db.days[db.sessionDay[run.id]].day, "20261210")
+    eq(Q.View(db, { char = "Main" }).net, 100)
+  end)
+  _G.date = original
+  if not ok then error(err) end
+end)
+
+test("query: archived characters keep their own time, unsold stock and late sale credit", function()
+  local db = ns.InitDB({})
+  local main = S.Begin(db, "Main", MIDNIGHT - 30, true, false)
+  S.Tick(main, MIDNIGHT + 30, false)
+  S.Record(db, main, { { t = MIDNIGHT, d = 100, o = "quest", cat = "quest", s = main.id } })
+  local alt = S.Begin(db, "Alt", MIDNIGHT, true, false)
+  S.Record(db, alt, { { t = MIDNIGHT, d = 30, o = "quest", cat = "quest" } })
+  local later = NOW + 100 * DAY
+  S.Begin(db, "Main", later, true, false)
+  local seller = S.Begin(db, "Alt", later, true, false)
+  S.Compact(db, later)
+  db.chars.Alt = {}
+  ns.Tally.Add(db.chars.Alt, 765, { o = "herbing", n = 2, s = main.id, c = "Main", day = "20261210" })
+  ns.Tally.List(db.chars.Alt, 765, "Silverleaf", 1)
+  S.Record(db, seller, { { t = later, cat = "vendor", d = 5, item = 765, n = 1,
+                          o = "herbing", s = main.id, c = "Main", day = "20261210" } })
+  local a, b = Q.View(db, { char = "Main" }), Q.View(db, { char = "Alt" })
+  eq({ a.net, b.net, a.active, b.active }, { 100, 35, 60, 0 })
+  eq({ a.earned[2].copper, a.earned[2].unsold, #b.earned }, { 5, 2, 1 })
+  eq(a.earned[2].items[1], { itemID = 765, copper = 5, n = 1, held = 1, listed = 1 })
+  eq(Q.View(db, {}).net, 135)
+end)
+
+test("query: mixed legacy days count once account-wide", function()
+  local db = ns.InitDB({})
+  db.days["20260101"] = { chars = { Main = true, Alt = true }, active = 75,
+    cash = { ["in"] = { loot = { coin = { [0] = { 130, 1 } } } } } }
+  eq(Q.View(db, {}).net, 130)
+  for _, char in ipairs({ "Main", "Alt" }) do
+    local view = Q.View(db, { char = char })
+    eq({ view.net, view.active, view.sharedArchive }, { 0, 0, true })
+  end
 end)
 
 test("query: sessions list newest first with limit", function()
@@ -204,7 +278,7 @@ test("query: unsold with no sales still gets a zero-copper row, sorted last", fu
   for _, r in ipairs(v.earned) do by[r.origin .. (r.estimated and "*" or "")] = r end
   eq(by.herbing.unsold, 40); eq(by.herbing.estimated, false)
   eq(by["herbing*"].unsold, 3); eq(by["herbing*"].estimated, true)
-  eq(by.herbing.channels, {}); eq(by.herbing.items, {})
+  eq(by.herbing.channels, {}); eq(by.herbing.items, { { itemID = 5, n = 0, copper = 0, held = 40, listed = 0 } })
   eq(v.cashIn, 100)
 end)
 

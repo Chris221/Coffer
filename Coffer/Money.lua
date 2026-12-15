@@ -38,6 +38,7 @@ local function fromEntries(out, t, copper, itemID, entries, cat)
   local shares = split(copper, weights)
   for i, e in ipairs(entries) do
     local r = { t = t, d = shares[i], cat = cat, ch = cat, item = itemID, n = e.n, o = e.o, s = e.s }
+    r.day, r.c = e.day, e.c
     if e.est then r.est = true end
     if e.cost and e.worn then
       -- Bought gear you wore: money back on a purchase, not a flip. Full price, no profit.
@@ -79,7 +80,6 @@ local function negativeCat(ctx, alts)
   if k == "merchant" then return ctx.repair and "repair" or "vendorbuy" end
   if k == "auction" then return ctx.ahAction == "post" and "ahdeposit" or "ahbuy" end
   if k == "mail" then
-    if isAlt(alts, ctx.recipient) then return "transfer" end
     if ctx.cod then return "cod" end
     -- Gold sent to a player who is not an alt (a gift or payment), postage included.
     if (ctx.sendMoney or 0) > 0 then return "mail" end
@@ -89,6 +89,13 @@ local function negativeCat(ctx, alts)
   if k == "taxi" then return "flight" end
   if k == "trainer" then return "training" end
   return "other"
+end
+
+-- Money from one mail that is not an auction sale.
+local function mailRecord(t, copper, mail, alts)
+  -- Auction house money with no sale behind it: an outbid (or cancelled bid) refund.
+  if mail.ahRefund then return { t = t, d = copper, cat = "ahbuy" } end
+  return { t = t, d = copper, cat = isAlt(alts, mail.sender) and "transfer" or "mail" }
 end
 
 -- Returns a single record for a positive delta, or nil when a multi-record path applies.
@@ -105,13 +112,17 @@ local function positive(out, t, delta, ctx, char, alts)
     end
     return { t = t, d = delta, cat = "vendor", ch = "vendor", o = "unknown" }
   elseif k == "mail" then
+    if ctx.mails then -- several mails paid at once; each entry carries its own money
+      for _, m in ipairs(ctx.mails) do
+        if m.invoice then ahSale(out, t, m, char) else out[#out + 1] = mailRecord(t, m.money, m, alts) end
+      end
+      return nil
+    end
     if ctx.invoice then
       ahSale(out, t, ctx, char)
       return nil
     end
-    -- Auction house money with no sale behind it: an outbid (or cancelled bid) refund.
-    if ctx.ahRefund then return { t = t, d = delta, cat = "ahbuy" } end
-    return { t = t, d = delta, cat = isAlt(alts, ctx.sender) and "transfer" or "mail" }
+    return mailRecord(t, delta, ctx, alts)
   elseif k == "trade" then
     return { t = t, d = delta, cat = isAlt(alts, ctx.tradePartner) and "transfer" or "trade" }
   end
@@ -126,6 +137,11 @@ function Money.Attribute(delta, ctx, char, alts)
   if delta == 0 then return out end
   if not ctx or not ctx.kind then
     out[1] = { t = t, d = delta, cat = "other" }
+  elseif delta < 0 and ctx.kind == "mail" and isAlt(alts, ctx.recipient) then
+    local attached = math.min(-delta, math.max(0, ctx.sendMoney or 0))
+    if attached > 0 then out[#out + 1] = { t = t, d = -attached, cat = "transfer" } end
+    local fee = -delta - attached
+    if fee > 0 then out[#out + 1] = { t = t, d = -fee, cat = "postage" } end
   elseif delta < 0 then
     out[1] = { t = t, d = delta, cat = negativeCat(ctx, alts) }
   else

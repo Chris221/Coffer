@@ -29,6 +29,7 @@ local function frameStub()
     return s
   end
   f.SetText = function(self, t) self.text = t end
+  f.GetText = function(self) return self.text end
   f.GetPoint = function() return "CENTER", nil, "CENTER", 0, 0 end
   f.StartMoving = function() end
   f.Inset = false  -- the template part; absent here
@@ -91,8 +92,26 @@ test("frame: builds and shows every tab without errors", function()
     truthy(texts():find("Vendor purchases", 1, true), "spent row")
     UI.state.tab = "history"
     UI.Refresh()
-    UI.state.tab = "earned"
+    local old = w:session()
+    w:wait(60)
+    w:login()
     UI.Refresh()
+    local f = UI.frame
+    local row = f.list.rows[2]
+    row.scripts.OnMouseUp(row)
+    eq(UI.state.sessionID, old.id)
+    eq(UI.state.tab, "earned")
+    eq(f.cards.earned.value:GetText(), UI.Coin(65))
+    eq(f.who:IsShown(), false)
+    f.runName:SetText("  Herb loop  ")
+    f.saveName.scripts.OnClick()
+    eq(old.name, "Herb loop")
+    f.views[2].scripts.OnClick()
+    eq(f.list.rows[1].line.cat, "vendorbuy")
+    f.views[3].scripts.OnClick()
+    eq(UI.state.sessionID, nil)
+    truthy(f.list.rows[2].line.text:find("Herb loop", 1, true))
+    truthy(f.who:IsShown())
     UI.Reset()
     UI.Toggle()
     truthy(not UI.frame:IsShown(), "toggled closed")

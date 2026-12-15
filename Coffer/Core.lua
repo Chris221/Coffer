@@ -17,6 +17,16 @@ local function splitCash(cash)
   return out
 end
 
+function ns.DayKey(t)
+  return (date or os.date)("%Y%m%d", t)
+end
+
+function ns.StampSession(s)
+  if not s.start then return end
+  s.startDay = s.startDay or ns.DayKey(s.start)
+  s.startLabel = s.startLabel or (date or os.date)("%b %d %H:%M", s.start)
+end
+
 -- Fill a saved-variables table with defaults, keeping anything already there.
 function ns.InitDB(saved)
   saved = saved or {}
@@ -32,5 +42,6 @@ function ns.InitDB(saved)
   if saved.days == nil then saved.days = {} end
   if saved.events == nil then saved.events = {} end
   if saved.nextSession == nil then saved.nextSession = 1 end
+  for _, s in pairs(saved.sessions) do ns.StampSession(s) end
   return saved
 end

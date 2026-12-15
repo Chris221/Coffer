@@ -175,6 +175,7 @@ end
 local function tick()
   if state.session then
     ns.Sessions.Tick(state.session, epoch(), ask(E.api.UnitIsAFK, "player") == true)
+    if ns.UI and ns.UI.frame and ns.UI.frame:IsShown() then ns.UI.Refresh() end
   end
 end
 E.Tick = tick
@@ -198,13 +199,13 @@ E.isAlt = isAlt
 -- becomes a pending loot entry for the bag diff; the first slot's origin credits looted coins.
 local function handleLoot()
   if state.lootOpen then return end
-  state.lootOpen = true
+  local api = E.api
+  local n = tonumber(ask(api.GetNumLootItems)) or 0
+  state.lootOpen = n > 0 -- nothing to read yet on LOOT_READY: LOOT_OPENED tries again
   state.context.loot = true
   state.lootOrigin = nil
   activity()
-  local api = E.api
   local fishing = ask(api.IsFishingLoot) == true
-  local n = tonumber(ask(api.GetNumLootItems)) or 0
   local spell, age
   if state.lastSpell then spell, age = state.lastSpell.kind, now() - state.lastSpell.at end
 
@@ -242,8 +243,51 @@ local function takeSold(delta)
   return out
 end
 
+-- The queued mail takes this money pays for: the one mail that held exactly this much, else the
+-- neighbours that add up to it (Open All can be answered with one change for several mails). A take
+-- whose money could not be read is the last resort. Nil when no mail explains the money; the
+-- queue is then left alone, so a take whose money never came cannot claim another mail's.
+local function takeMails(delta)
+  local q = state.mailQueue
+  local function cut(first, last)
+    local out = {}
+    for _ = first, last do out[#out + 1] = table.remove(q, first) end
+    return out
+  end
+  for i, m in ipairs(q) do
+    if m.money == delta then return cut(i, i) end
+  end
+  for i = 1, #q do
+    local sum = 0
+    for j = i, #q do
+      sum = sum + q[j].money
+      if sum == delta then return cut(i, j) end
+      if sum > delta then break end
+    end
+  end
+  for i, m in ipairs(q) do
+    if m.money == 0 then return cut(i, i) end
+  end
+  return nil
+end
+
+-- A party member looting a corpse pays everyone their share with no loot window here. So, in a
+-- group, income that nothing open explains is looted coin. The guild bank is the one other source.
+local UNPAID = { none = true, mail = true, auction = true, trainer = true, taxi = true }
+local function isCoinShare(kind)
+  local api = E.api
+  if not UNPAID[kind] or ask(api.IsInGroup) ~= true then return false end
+  local manager, kinds = api.C_PlayerInteractionManager, api.Enum and api.Enum.PlayerInteractionType
+  return not (manager and kinds and kinds.GuildBanker
+    and ask(manager.IsInteractingWithNpcOfType, kinds.GuildBanker) == true)
+end
+
 local function buildCtx(delta)
   local kind = contextKind()
+  local mails = kind == "mail" and delta > 0 and takeMails(delta) or nil
+  if delta > 0 and not mails and isCoinShare(kind) then
+    return { kind = "loot", now = epoch(), session = state.session.id, lootOrigin = "mob", share = true }
+  end
   local ctx = {
     kind = kind ~= "none" and kind or nil, now = epoch(), session = state.session.id,
     repair = state.repair, ahAction = E.depositOwed() and "post" or nil, recipient = state.recipient, cod = state.cod,
@@ -251,15 +295,11 @@ local function buildCtx(delta)
     tradePartner = state.tradePartner, lootOrigin = state.lootOrigin,
   }
   if kind == "merchant" and delta > 0 then ctx.sold = takeSold(delta) end
-  if kind == "mail" and delta > 0 then
-    -- The take whose mail held exactly this money; else the oldest (a take whose money never came
-    -- must not shift every later mail onto the wrong sender).
-    local pick = 1
-    for i, m in ipairs(state.mailQueue) do
-      if m.money == delta then pick = i break end
-    end
-    local m = table.remove(state.mailQueue, pick)
-    if m then ctx.invoice, ctx.sender, ctx.ahRefund = m.invoice, m.sender, m.ahRefund end
+  if mails and #mails > 1 then
+    ctx.mails = mails
+  elseif mails then
+    local m = mails[1]
+    ctx.invoice, ctx.sender, ctx.ahRefund = m.invoice, m.sender, m.ahRefund
   end
   return ctx
 end
@@ -287,7 +327,8 @@ local function onMoney()
   local delta = money - char.lastMoney
   if delta ~= 0 then
     local ctx = buildCtx(delta)
-    probe(string.format("money %+d copper, context=%s", delta, ctx.kind or "none"))
+    probe(string.format("money %+d copper, context=%s%s%s", delta, ctx.kind or "none",
+      ctx.share and " (group share)" or "", ctx.mails and (" (" .. #ctx.mails .. " mails)") or ""))
     local records = ns.Money.Attribute(delta, ctx, char, isAlt)
     ns.Sessions.Record(d, state.session, records)
     if delta < 0 and ctx.kind == "auction" then
@@ -414,7 +455,7 @@ handlers.MERCHANT_SHOW = clearMerchant
 handlers.MERCHANT_CLOSED = clearMerchant
 local function clearMail()
   state.mailQueue, state.mailTake, state.recipient, state.cod, state.mailStage = {}, nil, nil, nil, nil
-  state.sendMoney = nil
+  state.sendMoney, state.draftMoney = nil, nil
 end
 handlers.MAIL_SHOW = clearMail
 handlers.MAIL_CLOSED = clearMail
@@ -581,7 +622,7 @@ function E.Wire()
     hook(_G, "UseContainerItem")
   end
   for _, name in ipairs({ "BuyMerchantItem", "PickupMerchantItem", "RepairAllItems", "TakeInboxMoney",
-      "TakeInboxItem", "AutoLootMailItem", "SendMail", "TakeTaxiNode" }) do
+      "TakeInboxItem", "AutoLootMailItem", "SetSendMailMoney", "SendMail", "TakeTaxiNode" }) do
     hook(_G, name)
   end
   hook(_G.C_MerchantFrame, "SellAllJunkItems")

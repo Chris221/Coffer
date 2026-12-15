@@ -6,7 +6,6 @@ ns.Query = Query
 local Format = {}
 ns.Format = Format
 
-local DAY = 86400
 local MIN_ACTIVE = 60
 local INCOME = "income" -- Sessions.INCOME: positive cash with no origin
 local GEAR = "gear"     -- bought gear you wore, sold: money back on a purchase, not farming
@@ -36,15 +35,24 @@ local function timeFn()
   return (type(time) == "function") and time or os.time
 end
 
-local function midnight(now)
-  local t = dateFn()("*t", now)
-  return timeFn()({ year = t.year, month = t.month, day = t.day, hour = 0, min = 0, sec = 0 })
+-- Compare recorded calendar dates, even if the computer has since changed zones.
+local function dateRange(range, now)
+  if range ~= "today" and range ~= "week" then return function() return true end end
+  now = now or timeFn()()
+  local today = ns.DayKey(now)
+  local first = today
+  if range == "week" then
+    local t = dateFn()("*t", now)
+    first = ns.DayKey(timeFn()({ year = t.year, month = t.month, day = t.day - 6, hour = 12 }))
+  end
+  return function(day) return day >= first and day <= today end
 end
 
-local function dayStart(key)
-  local y, m, d = tostring(key):match("^(%d%d%d%d)(%d%d)(%d%d)$")
-  if not y then return 0 end
-  return timeFn()({ year = tonumber(y), month = tonumber(m), day = tonumber(d), hour = 0, min = 0, sec = 0 })
+local function selectDays(list, s, include)
+  if include(s.startDay or ns.DayKey(s.start)) then list[#list + 1] = s end
+  for day, bucket in pairs(s.extraDays or {}) do
+    if include(day) then list[#list + 1] = bucket end
+  end
 end
 
 -- Latest session of a character: the open one, else the highest id.
@@ -58,35 +66,38 @@ local function latestFor(db, char)
   return best
 end
 
--- Returns { list = {buckets with cash/activity/active}, ids = {sessionID = true}, days = {dayKey = true} }.
 local function pick(db, opts)
-  local range, char, now = opts.range or "all", opts.char, opts.now or timeFn()()
-  local sel = { list = {}, ids = {}, days = {} }
+  local range, char = opts.range or "all", opts.char
+  if opts.sessionID then range = "session" end
+  local sel = { list = {}, ids = {}, days = {}, include = dateRange(range, opts.now) }
   local function take(s)
-    sel.list[#sel.list + 1] = s
-    sel.ids[s.id] = true
+    if not s or (char and s.char ~= char) then return end
+    sel.ids[s.id] = s.startDay or ns.DayKey(s.start)
+    selectDays(sel.list, s, sel.include)
   end
-  if range == "session" then
+  if opts.sessionID then
+    take(db.sessions[opts.sessionID])
+  elseif range == "session" then
     if char then
-      local s = latestFor(db, char)
-      if s then take(s) end
+      take(latestFor(db, char))
     else
       local chars = {}
       for _, s in pairs(db.sessions) do chars[s.char] = true end
       for ch in pairs(chars) do take(latestFor(db, ch)) end
     end
-    return sel
-  end
-  local since
-  if range == "today" then since = midnight(now)
-  elseif range == "week" then since = now - 7 * DAY end
-  for _, s in pairs(db.sessions) do
-    if (not char or s.char == char) and (not since or s.start >= since) then take(s) end
-  end
-  for key, d in pairs(db.days or {}) do
-    if (not char or (d.chars and d.chars[char])) and (not since or dayStart(key) >= since) then
-      sel.list[#sel.list + 1] = d
-      sel.days[key] = true
+  else
+    for _, s in pairs(db.sessions) do take(s) end
+    for key, d in pairs(db.days or {}) do
+      if sel.include(d.day or key) and (not char or (d.chars and d.chars[char])) then
+        -- Legacy days may pool several characters. Only the account total is known.
+        local firstChar = d.chars and next(d.chars)
+        if char and next(d.chars, firstChar) then
+          sel.shared = true
+        else
+          sel.list[#sel.list + 1] = d
+          sel.days[key] = true
+        end
+      end
     end
   end
   return sel
@@ -125,15 +136,18 @@ end
 -- Unsold stock per origin key: { [key] = { n = units, items = { [itemID] = units } } }.
 local function unsoldCounts(db, sel)
   local counts = {}
-  local function visit(itemID, entries)
+  local function visit(itemID, entries, listed)
     for _, e in ipairs(entries or {}) do
       local s = e.s
-      if s and (sel.ids[s] or (db.sessionDay and sel.days[db.sessionDay[s]])) then
+      local archive = db.sessionDay and db.sessionDay[s]
+      if archive and e.day and e.c then archive = ns.Sessions.ArchiveKey(e.day, e.c) end
+      if (sel.ids[s] and sel.include(e.day or sel.ids[s])) or sel.days[archive] then
         local key = (e.o or "unknown") .. (e.est and "*" or "")
         local c = counts[key]
-        if not c then c = { n = 0, items = {} }; counts[key] = c end
+        if not c then c = { n = 0, items = {}, listed = {} }; counts[key] = c end
         c.n = c.n + (e.n or 0)
         c.items[itemID] = (c.items[itemID] or 0) + (e.n or 0)
+        if listed then c.listed[itemID] = (c.listed[itemID] or 0) + e.n end
       end
     end
   end
@@ -141,7 +155,7 @@ local function unsoldCounts(db, sel)
     local t = char.tally
     if t then
       for id, list in pairs(t.bags or {}) do visit(id, list) end
-      for id, l in pairs(t.listed or {}) do visit(id, l.entries) end
+      for id, l in pairs(t.listed or {}) do visit(id, l.entries, true) end
     end
   end
   return counts
@@ -209,6 +223,13 @@ local function earnedRows(sel, unsold)
       if a.copper ~= b.copper then return a.copper > b.copper end
       return a.ch < b.ch
     end)
+    local stock = unsold[row.origin .. (row.estimated and "*" or "")]
+    for id, count in pairs(stock and stock.items or {}) do
+      local it = row.its[id] or { itemID = id, n = 0, copper = 0 }
+      it.listed = stock.listed[id] or 0
+      it.held = count - it.listed
+      row.its[id] = it
+    end
     row.items = {}
     for _, it in pairs(row.its) do row.items[#row.items + 1] = it end
     table.sort(row.items, byCopper)
@@ -242,16 +263,24 @@ function Query.View(db, opts)
     net = cashIn - spentTotal,
     active = active,
     perHour = perHour(earnedTotal, active),
+    sharedArchive = sel.shared,
     transfersIn = tin,
     transfersOut = tout,
     unsoldValue = unsoldValue, -- market value of loot still held (opts.price), never in the cash figures
   }
 end
 
-function Query.Sessions(db, char, limit)
+function Query.Sessions(db, char, limit, range, now)
+  local include = dateRange(range, now)
   local list = {}
   for _, s in pairs(db.sessions) do
-    if not char or s.char == char then list[#list + 1] = s end
+    if not char or s.char == char then
+      local match = include(s.startDay or ns.DayKey(s.start))
+      for day in pairs(s.extraDays or {}) do
+        if include(day) then match = true break end
+      end
+      if match then list[#list + 1] = s end
+    end
   end
   table.sort(list, function(a, b)
     if a.start ~= b.start then return a.start > b.start end
@@ -260,10 +289,16 @@ function Query.Sessions(db, char, limit)
   local out = {}
   for i, s in ipairs(list) do
     if limit and i > limit then break end
-    local cashIn, spent = cashTotals({ s })
-    local _, earned = earnedRows({ list = { s }, ids = {}, days = {} }, {})
-    out[#out + 1] = { id = s.id, char = s.char, start = s.start, active = s.active,
-                      net = cashIn - spent, earned = earned, perHour = perHour(earned, s.active) }
+    local buckets = { s }
+    local active = s.active
+    for _, b in pairs(s.extraDays or {}) do
+      buckets[#buckets + 1] = b
+      active = active + b.active
+    end
+    local cashIn, spent = cashTotals(buckets)
+    local _, earned = earnedRows({ list = buckets }, {})
+    out[#out + 1] = { id = s.id, char = s.char, start = s.start, active = active,
+                      net = cashIn - spent, earned = earned, perHour = perHour(earned, active) }
   end
   return out
 end

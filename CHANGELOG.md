@@ -13,4 +13,7 @@
 - A minimap button (drag it around the minimap; `/coffer minimap` hides or shows it) whose tooltip shows this session's earned, net, gold per hour and best activity; it also shows up in broker displays such as Titan Panel
 - With GoldCap installed (optional), loot you still hold is valued at GoldCap's auction prices ("6 unsold ~1g 20s"), kept apart from real gold
 - Leaving the mailbox is noticed even when the game does not announce it, so later auction deposits, training and flights no longer count as postage
+- Collecting several auction sales at once (Open All) credits every sale, instead of one sale and a made-up amount under Other
+- Your share of coins a party member loots counts as mob drops instead of Other, so gold per hour in a group is no longer too low
+- Loot windows the game opens before their contents are ready are read once they are
 - Everything stays local in the `CofferDB` saved variable
