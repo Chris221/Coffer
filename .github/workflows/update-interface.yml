@@ -1,0 +1,41 @@
+name: Update TOC Interface versions
+
+# Coffer is WoW Forever only, so its one TOC follows Forever's live version (product "wowf" on
+# Blizzard's patch server), the way Snag corrects Snag_Camelot.toc. p3lim/toc-interface-updater is
+# not used: a TOC with no flavor suffix would get retail versions from it.
+
+on:
+  schedule:
+    - cron: 0 12 * * *
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read WoW Forever's version
+        run: |
+          forever="$(curl -fsS --max-time 30 http://us.patch.battle.net:1119/wowf/versions | awk -F'|' '$1 == "us" { print $6; exit }')" || true
+          if [[ "$forever" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)\. ]]; then
+            interface="$(printf '%d%02d%02d' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}")"
+            echo "WoW Forever $forever -> Interface $interface"
+            sed -i -E "s/^(## Interface:)\s*[0-9, ]*[0-9]/\1 ${interface}/" Coffer/Coffer.toc
+          else
+            echo "::warning::Could not read the WoW Forever version; leaving Coffer/Coffer.toc unchanged"
+          fi
+          git diff --stat
+
+      - uses: peter-evans/create-pull-request@v8
+        with:
+          title: Update Interface versions
+          commit-message: Update Interface versions
+          body: Automated bump from Blizzard's WoW Forever version server. Test in-game before releasing.
+          branch: interface-version
+          assignees: ${{ github.repository_owner }}
+          delete-branch: true

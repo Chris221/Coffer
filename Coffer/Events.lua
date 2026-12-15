@@ -1,0 +1,634 @@
+local _, ns = ...
+
+-- Glue between the WoW API and the pure logic. Every API read goes through E.api (the game's _G,
+-- or a fake in tests) and through ask(), so a missing API or a secret value (WoW: Forever restricts
+-- addons like Midnight does) reads as nil. Coffer's own logic is never wrapped in pcall: its errors
+-- reach the game's error handler (and Snag). Hooks are run through xpcall with that same handler
+-- (E.RunHook), so an error there is still reported but cannot break the client call it hooks.
+
+local E = { api = _G, handlers = {}, hooks = {} }
+ns.Events = E
+local handlers, hooks = E.handlers, E.hooks
+local unpack = unpack or table.unpack
+
+local PREFIX = "|cffffd100Coffer probe:|r"
+local PROBE_CAP = 300
+local QUEST_WINDOW = 3     -- s: QUEST_TURNED_IN -> money / items
+local TAXI_WINDOW = 3      -- s: TakeTaxiNode -> the flight's money (the map closes before it lands)
+local LOOT_AFTER = 1       -- s: autoloot coins can land just after LOOT_CLOSED
+local TICK = 30
+
+local state = {
+  probe = false,
+  lootOpen = false,   -- a loot window is open and already handled (LOOT_READY and LOOT_OPENED both fire)
+  lastSpell = nil,    -- { kind, at }
+  context = {},       -- open windows: merchant, mail, auction, trade, taxi, trainer, loot, bank, tradeskill
+  questAt = nil,
+  taxiAt = nil,       -- TakeTaxiNode called (the flight is paid after TAXIMAP_CLOSED)
+  pendingLoot = {},   -- itemID -> { o, est, at } from the last loot windows
+  lootOrigin = nil, lootClosedAt = nil,
+  sold = {},          -- merchant sales waiting for their money: { itemID, n, price } (FIFO)
+  buys = {},          -- itemID -> { cost } bought at the open merchant
+  repair = false, lastSpend = nil,
+  posts = 0,          -- AH posts created whose deposit has not been charged yet
+  pendingPosts = {},  -- posts sent, not yet answered: { id, name, n, charged } (FIFO)
+  warnedPost = nil,
+  mailStage = nil,    -- mail to an alt waiting for MAIL_SEND_SUCCESS: { key, items = { {id, n} } }
+  mailQueue = {},     -- inbox money takes waiting for their money: { money, invoice = ... } or { money, sender = ... }
+  mailTake = nil,     -- last inbox item take: { at, ahReturn, buyCost, alt }
+  recipient = nil, cod = nil, sendMoney = nil,
+  tradePartner = nil, tradeSnap = nil, tradeDoneAt = nil,
+  craftAt = nil, openedAt = nil,
+  session = nil, charKey = nil, realm = nil, ticker = nil,
+}
+E.state = state
+ns.state = state
+
+-- A value the client may hand back as a secret: nil instead.
+local function plain(v)
+  local secret = E.api.issecretvalue
+  if v == nil or type(secret) ~= "function" then return v end
+  local ok, yes = pcall(secret, v)
+  if ok and not yes then return v end
+  return nil
+end
+E.plain = plain
+
+local function plainAll(ok, ...)
+  if not ok then return nil end
+  local n = select("#", ...)
+  local t = { ... }
+  for i = 1, n do t[i] = plain(t[i]) end
+  return unpack(t, 1, n)
+end
+
+-- Call one WoW API function; nil when it is missing or errors, secrets as nil.
+local function ask(fn, ...)
+  if type(fn) ~= "function" then return nil end
+  return plainAll(pcall(fn, ...))
+end
+E.ask = ask
+
+local function now() return tonumber(ask(E.api.GetTime)) or 0 end
+local function epoch() return tonumber(ask(E.api.time)) or 0 end
+E.now = now
+
+local function db() return E.api.CofferDB end
+E.db = db
+local function charData()
+  local d = db()
+  return d and state.charKey and d.chars[state.charKey]
+end
+
+E.charData = charData
+
+local function say(msg)
+  local f = E.api.DEFAULT_CHAT_FRAME
+  if f then f:AddMessage(msg) else print(msg) end
+end
+
+-- Print a probe line and keep it in CofferDB.probe (newest last, capped) for reading after logout.
+local function probe(text)
+  if not state.probe then return end
+  say(PREFIX .. " " .. text)
+  local d = db()
+  if d then
+    d.probe = d.probe or {}
+    d.probe[#d.probe + 1] = (ask(E.api.date, "%H:%M:%S ") or "") .. text
+    while #d.probe > PROBE_CAP do table.remove(d.probe, 1) end
+  end
+end
+
+E.probe = probe
+
+-- Current money context.
+local CONTEXT_ORDER = { "merchant", "mail", "auction", "trade", "trainer", "taxi", "loot" }
+-- WoW: Forever can shut the mailbox with no MAIL_CLOSED (walking from it straight to an
+-- auctioneer, say), so a mail visit also ends when the client says the mailbox is not open.
+local function endStaleMail()
+  if not state.context.mail then return end
+  local api = E.api
+  local manager, kinds = api.C_PlayerInteractionManager, api.Enum and api.Enum.PlayerInteractionType
+  if not (manager and kinds and kinds.MailInfo) then return end
+  if ask(manager.IsInteractingWithNpcOfType, kinds.MailInfo) == false then E.Dispatch("MAIL_CLOSED") end
+end
+
+local function contextKind()
+  endStaleMail()
+  local t = now()
+  if state.questAt and t - state.questAt <= QUEST_WINDOW then return "quest" end
+  for _, k in ipairs(CONTEXT_ORDER) do
+    if state.context[k] then return k end
+  end
+  if state.taxiAt and t - state.taxiAt <= TAXI_WINDOW then return "taxi" end
+  if state.tradeDoneAt and t - state.tradeDoneAt <= ns.Bags.TAKE_WINDOW then return "trade" end
+  if state.lootClosedAt and t - state.lootClosedAt <= LOOT_AFTER then return "loot" end
+  return "none"
+end
+ns.ContextKind = contextKind
+E.contextKind = contextKind
+
+-- A loot window entry still waiting for its bag update (stale ones are dropped).
+function E.lootWaiting()
+  local t, waiting = now(), false
+  for id, p in pairs(state.pendingLoot) do
+    if t - p.at <= ns.Bags.LOOT_WINDOW then waiting = true else state.pendingLoot[id] = nil end
+  end
+  return waiting
+end
+
+local function guidKind(guid)
+  if type(guid) ~= "string" then return nil end
+  return guid:match("^(%a+)%-")
+end
+
+-- itemID, classID, subClassID from a link or id.
+local function itemInfo(item)
+  if item == nil then return nil end
+  local api = E.api
+  local fn = (api.C_Item and api.C_Item.GetItemInfoInstant) or api.GetItemInfoInstant
+  local id, _, _, _, _, classID, subClassID = ask(fn, item)
+  return id, classID, subClassID
+end
+
+-- GetItemInfo's returns (C_Item first): name, link, quality, ..., sellPrice (11th).
+local function fullInfo(id)
+  local api = E.api
+  return ask((api.C_Item and api.C_Item.GetItemInfo) or api.GetItemInfo, id)
+end
+
+E.itemInfo, E.fullInfo = itemInfo, fullInfo
+
+function E.guess(id)
+  local _, class, sub = itemInfo(id)
+  local _, _, quality = fullInfo(id)
+  return ns.Origin.Guess(class, sub, quality, id)
+end
+
+local function spellName(spellID)
+  local api = E.api
+  if api.C_Spell and api.C_Spell.GetSpellName then return ask(api.C_Spell.GetSpellName, spellID) end
+  return (ask(api.GetSpellInfo, spellID))
+end
+
+-- The ticker: counts time, but only up to 5 minutes after the last activity.
+local function tick()
+  if state.session then
+    ns.Sessions.Tick(state.session, epoch(), ask(E.api.UnitIsAFK, "player") == true)
+    if ns.UI and ns.UI.frame and ns.UI.frame:IsShown() then ns.UI.Refresh() end
+  end
+end
+E.Tick = tick
+
+-- The player did something (money, loot, own cast): counts time and restarts the idle clock.
+local function activity()
+  if state.session then
+    ns.Sessions.Touch(state.session, epoch(), ask(E.api.UnitIsAFK, "player") == true)
+  end
+end
+E.Activity = activity
+
+local function isAlt(name)
+  local d = db()
+  return d ~= nil and ns.Alts.Is(d, name, state.realm)
+end
+
+E.isAlt = isAlt
+
+-- One loot window, handled once however many of LOOT_READY / LOOT_OPENED arrive. Each item slot
+-- becomes a pending loot entry for the bag diff; the first slot's origin credits looted coins.
+local function handleLoot()
+  if state.lootOpen then return end
+  local api = E.api
+  local n = tonumber(ask(api.GetNumLootItems)) or 0
+  state.lootOpen = n > 0 -- nothing to read yet on LOOT_READY: LOOT_OPENED tries again
+  state.context.loot = true
+  state.lootOrigin = nil
+  activity()
+  local fishing = ask(api.IsFishingLoot) == true
+  local spell, age
+  if state.lastSpell then spell, age = state.lastSpell.kind, now() - state.lastSpell.at end
+
+  for slot = 1, n do
+    local link = ask(api.GetLootSlotLink, slot)
+    local _, _, _, r4, r5 = ask(api.GetLootSlotInfo, slot)
+    -- Retail: icon, name, qty, currencyID, quality; older: icon, name, qty, quality, locked.
+    local quality = (type(r4) == "number" and r4) or (type(r5) == "number" and r5) or nil
+    local guid = ask(api.GetLootSourceInfo, slot)
+    local kind = guidKind(guid)
+    local itemID, class, sub = itemInfo(link)
+    local origin, est = ns.Origin.FromLoot({
+      guidKind = kind, spell = spell, spellAge = age, isFishing = fishing,
+      itemClass = class, itemSubClass = sub, quality = quality, itemID = itemID,
+    })
+    state.lootOrigin = state.lootOrigin or origin
+    if itemID then state.pendingLoot[itemID] = { o = origin, est = est, at = now() } end
+    probe(string.format("loot slot %d: guid=%s spell=%s age=%s fishing=%s -> %s%s  %s",
+      slot, tostring(kind or "unreadable"), tostring(spell or "none"),
+      age and string.format("%.1fs", age) or "n/a", tostring(fishing),
+      origin, est and " (est)" or "", link or "(coin)"))
+  end
+  if n == 0 then probe("loot window: no slots readable") end
+end
+
+-- Merchant sales the money covers: from the front until their prices reach delta (at least one),
+-- so a junk seller's burst of sales is credited per PLAYER_MONEY.
+local function takeSold(delta)
+  local out, sum = {}, 0
+  while #state.sold > 0 and (#out == 0 or sum < delta) do
+    local line = table.remove(state.sold, 1)
+    out[#out + 1] = line
+    sum = sum + (line[3] or 0)
+  end
+  return out
+end
+
+-- The queued mail takes this money pays for: the one mail that held exactly this much, else the
+-- neighbours that add up to it (Open All can be answered with one change for several mails). A take
+-- whose money could not be read is the last resort. Nil when no mail explains the money; the
+-- queue is then left alone, so a take whose money never came cannot claim another mail's.
+local function takeMails(delta)
+  local q = state.mailQueue
+  local function cut(first, last)
+    local out = {}
+    for _ = first, last do out[#out + 1] = table.remove(q, first) end
+    return out
+  end
+  for i, m in ipairs(q) do
+    if m.money == delta then return cut(i, i) end
+  end
+  for i = 1, #q do
+    local sum = 0
+    for j = i, #q do
+      sum = sum + q[j].money
+      if sum == delta then return cut(i, j) end
+      if sum > delta then break end
+    end
+  end
+  for i, m in ipairs(q) do
+    if m.money == 0 then return cut(i, i) end
+  end
+  return nil
+end
+
+-- A party member looting a corpse pays everyone their share with no loot window here. So, in a
+-- group, income that nothing open explains is looted coin. The guild bank is the one other source.
+local UNPAID = { none = true, mail = true, auction = true, trainer = true, taxi = true }
+local function isCoinShare(kind)
+  local api = E.api
+  if not UNPAID[kind] or ask(api.IsInGroup) ~= true then return false end
+  local manager, kinds = api.C_PlayerInteractionManager, api.Enum and api.Enum.PlayerInteractionType
+  return not (manager and kinds and kinds.GuildBanker
+    and ask(manager.IsInteractingWithNpcOfType, kinds.GuildBanker) == true)
+end
+
+local function buildCtx(delta)
+  local kind = contextKind()
+  local mails = kind == "mail" and delta > 0 and takeMails(delta) or nil
+  if delta > 0 and not mails and isCoinShare(kind) then
+    return { kind = "loot", now = epoch(), session = state.session.id, lootOrigin = "mob", share = true }
+  end
+  local ctx = {
+    kind = kind ~= "none" and kind or nil, now = epoch(), session = state.session.id,
+    repair = state.repair, ahAction = E.depositOwed() and "post" or nil, recipient = state.recipient, cod = state.cod,
+    sendMoney = state.sendMoney,
+    tradePartner = state.tradePartner, lootOrigin = state.lootOrigin,
+  }
+  if kind == "merchant" and delta > 0 then ctx.sold = takeSold(delta) end
+  if mails and #mails > 1 then
+    ctx.mails = mails
+  elseif mails then
+    local m = mails[1]
+    ctx.invoice, ctx.sender, ctx.ahRefund = m.invoice, m.sender, m.ahRefund
+  end
+  return ctx
+end
+
+-- AH deposits owed: by a created post, or by a pending one (the charge can come before the answer).
+local function unchargedPending()
+  for _, p in ipairs(state.pendingPosts) do
+    if not p.charged then return p end
+  end
+end
+function E.depositOwed() return state.posts > 0 or unchargedPending() ~= nil end
+function E.chargeDeposit()
+  if state.posts > 0 then state.posts = state.posts - 1 return true end
+  local p = unchargedPending()
+  if p then p.charged = true return true end
+  return false
+end
+
+-- PLAYER_MONEY: one Attribute per change; records sum to the change (Money guarantees it).
+local function onMoney()
+  local money = tonumber(ask(E.api.GetMoney))
+  local d, char = db(), charData()
+  if not (money and d and char and state.session) then return end
+  if char.lastMoney == nil then char.lastMoney = money return end
+  local delta = money - char.lastMoney
+  if delta ~= 0 then
+    local ctx = buildCtx(delta)
+    probe(string.format("money %+d copper, context=%s%s%s", delta, ctx.kind or "none",
+      ctx.share and " (group share)" or "", ctx.mails and (" (" .. #ctx.mails .. " mails)") or ""))
+    local records = ns.Money.Attribute(delta, ctx, char, isAlt)
+    ns.Sessions.Record(d, state.session, records)
+    if delta < 0 and ctx.kind == "auction" then
+      if not E.chargeDeposit() then state.lastSpend = { at = now(), delta = delta } end
+    end
+    if delta < 0 and ctx.kind == "merchant" then state.repair = false end
+    if delta < 0 and ctx.kind == "taxi" then state.taxiAt = nil end
+    -- One-shots belong to this money change only.
+    state.recipient, state.cod, state.sendMoney = nil, nil, nil
+    activity()
+  end
+  char.lastMoney = money
+end
+handlers.PLAYER_MONEY = onMoney
+
+-- The realm part of character keys. WoW: Forever's GetRealmName() answers "" (GoldCap notes it in
+-- Core/ForeverScan.lua), so fall back to the server number in the player's GUID
+-- ("Player-<server>-<id>"), then to "Forever". Every key on this client uses the same answer.
+local function nonEmpty(s)
+  if type(s) ~= "string" then return nil end
+  s = s:gsub("%s+", "")
+  return s ~= "" and s or nil
+end
+function E.RealmName()
+  local api = E.api
+  local realm = nonEmpty(ask(api.GetNormalizedRealmName)) or nonEmpty(ask(api.GetRealmName))
+  if realm then return realm end
+  local guid = ask(api.UnitGUID, "player")
+  local server = type(guid) == "string" and guid:match("^Player%-(%d+)%-")
+  return server or "Forever"
+end
+
+-- PLAYER_ENTERING_WORLD: who we are, the session, the login money check, the bag baseline.
+function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
+  local d = db()
+  if not d then return end
+  local api = E.api
+  state.realm = E.RealmName()
+  local key = ns.Alts.Learn(d, ask(api.UnitName, "player"), state.realm)
+  if not key then return end
+  state.charKey = key
+  d.chars[key] = d.chars[key] or {}
+  local char = d.chars[key]
+  local t = epoch()
+  state.session = ns.Sessions.Begin(d, key, t, isInitialLogin == true, isReloadingUi == true)
+  if isInitialLogin then
+    ns.Sessions.Compact(d, t)
+    ns.Bags.PruneTransit(d, t)
+  end
+
+  local money = tonumber(ask(api.GetMoney))
+  if money then
+    if char.lastMoney and char.lastMoney ~= money then
+      ns.Sessions.Record(d, state.session, { { t = t, d = money - char.lastMoney, cat = "other" } })
+    end
+    char.lastMoney = money
+  end
+
+  local bags = ns.Bags.Carried()
+  if bags then
+    ns.Bags.Reconcile(char, bags)
+    char.bagCounts = bags
+  end
+
+  if not state.ticker and api.C_Timer and type(api.C_Timer.NewTicker) == "function" then
+    state.ticker = api.C_Timer.NewTicker(TICK, tick)
+  end
+end
+
+function handlers.ADDON_LOADED(addon)
+  if addon ~= "Coffer" then return end
+  E.api.CofferDB = ns.InitDB(E.api.CofferDB or {})
+  if ns.UI and ns.UI.SetupMinimap then ns.UI.SetupMinimap() end
+end
+
+handlers.LOOT_READY = handleLoot
+handlers.LOOT_OPENED = handleLoot
+function handlers.LOOT_CLOSED()
+  state.lootOpen = false
+  state.context.loot = nil
+  state.lootClosedAt = now()
+end
+
+function handlers.UNIT_SPELLCAST_SUCCEEDED(unit, _, spellID)
+  if unit ~= "player" then return end
+  spellID = plain(spellID)
+  if type(spellID) ~= "number" then return end
+  local kind = ns.Origin.SpellKind(spellID, spellName(spellID))
+  if kind then
+    state.lastSpell = { kind = kind, at = now() }
+  else
+    local tsu = E.api.C_TradeSkillUI
+    local recipe = tsu and type(ask(tsu.GetRecipeInfo, spellID)) == "table"
+    if state.context.tradeskill or recipe then state.craftAt = now() end
+  end
+  activity()
+end
+
+-- Only the turn-in: QUEST_COMPLETE fires when the reward dialog opens.
+function handlers.QUEST_TURNED_IN() state.questAt = now() end
+
+-- Equipping moves an item between the bags and a slot; Bags.Carried counts both, so nothing is lost.
+function handlers.PLAYER_EQUIPMENT_CHANGED() handlers.BAG_UPDATE_DELAYED() end
+
+function handlers.BAG_UPDATE_DELAYED()
+  local char = charData()
+  if char and state.session then ns.Bags.Update(char) end
+end
+
+-- Windows. OPEN sets the flag; a handler of the same name may do more.
+local OPEN = {
+  MERCHANT_SHOW = { "merchant", true }, MERCHANT_CLOSED = { "merchant", false },
+  MAIL_SHOW = { "mail", true }, MAIL_CLOSED = { "mail", false },
+  AUCTION_HOUSE_SHOW = { "auction", true }, AUCTION_HOUSE_CLOSED = { "auction", false },
+  TRADE_SHOW = { "trade", true }, TRADE_CLOSED = { "trade", false },
+  TAXIMAP_OPENED = { "taxi", true }, TAXIMAP_CLOSED = { "taxi", false },
+  TRAINER_SHOW = { "trainer", true }, TRAINER_CLOSED = { "trainer", false },
+  BANKFRAME_OPENED = { "bank", true }, BANKFRAME_CLOSED = { "bank", false },
+  TRADE_SKILL_SHOW = { "tradeskill", true }, TRADE_SKILL_CLOSE = { "tradeskill", false },
+}
+
+local function clearMerchant() state.sold, state.buys, state.repair = {}, {}, false end
+handlers.MERCHANT_SHOW = clearMerchant
+handlers.MERCHANT_CLOSED = clearMerchant
+local function clearMail()
+  state.mailQueue, state.mailTake, state.recipient, state.cod, state.mailStage = {}, nil, nil, nil, nil
+  state.sendMoney, state.draftMoney = nil, nil
+end
+handlers.MAIL_SHOW = clearMail
+handlers.MAIL_CLOSED = clearMail
+function handlers.AUCTION_HOUSE_CLOSED() state.posts, state.pendingPosts, state.warnedPost = 0, {}, nil end
+
+-- Bank: refresh the stored bank counts (and the bag baseline) while it is open.
+local function bankChanged()
+  local char = charData()
+  if not (char and state.context.bank) then return end
+  local bank = ns.Bags.Count(ns.Bags.BankIDs(E.api))
+  if bank then char.bankCounts = bank end
+  local bags = ns.Bags.Carried()
+  if bags then char.bagCounts = bags end
+end
+handlers.BANKFRAME_OPENED = bankChanged
+handlers.PLAYERBANKSLOTS_CHANGED = bankChanged
+handlers.PLAYERREAGENTBANKSLOTS_CHANGED = bankChanged
+
+-- Windows that belong to an NPC or mailbox: the client shows one at a time, so opening one ends
+-- any other whose own close event never came.
+local NPC_CLOSE = {
+  merchant = "MERCHANT_CLOSED", mail = "MAIL_CLOSED", auction = "AUCTION_HOUSE_CLOSED",
+  taxi = "TAXIMAP_CLOSED", trainer = "TRAINER_CLOSED", bank = "BANKFRAME_CLOSED",
+}
+
+-- Dispatch: window flag first, then the handler. No pcall: errors must surface.
+function E.Dispatch(event, ...)
+  local o = OPEN[event]
+  if o and o[2] and NPC_CLOSE[o[1]] then
+    for kind, close in pairs(NPC_CLOSE) do
+      if kind ~= o[1] and state.context[kind] then E.Dispatch(close) end
+    end
+  end
+  if o then state.context[o[1]] = o[2] or nil end
+  local h = handlers[event]
+  if h then h(...) end
+end
+
+-- Slash commands: a small dispatch table so later tasks can add subcommands.
+local commands = {}
+ns.commands = commands
+
+function commands.probe(rest)
+  if rest == "dump" then
+    local d = db()
+    local lines = d and d.probe or {}
+    say(string.format("Coffer probe: %d line(s) saved in CofferDB.probe (read after logout).", #lines))
+    for i = math.max(1, #lines - 29), #lines do say(lines[i]) end
+    return
+  end
+  state.probe = not state.probe
+  say("Coffer probe: " .. (state.probe and "on" or "off"))
+end
+
+local HELP = {
+  "|cffffd100Coffer|r commands:",
+  "  /coffer - show or hide the window",
+  "  /coffer alt add <Name[-Realm]> - count gold moved to this character as a transfer",
+  "  /coffer alt remove <Name[-Realm]> - forget an alt",
+  "  /coffer alt list - list known alts",
+  "  /coffer reset ui - put the window back in the middle",
+  "  /coffer minimap - show or hide the minimap button",
+  "  /coffer probe [dump] - debug output for loot and money events",
+  "  /coffer help - this list",
+}
+
+function commands.minimap()
+  local shown = ns.UI and ns.UI.ToggleMinimapButton and ns.UI.ToggleMinimapButton()
+  if shown == nil then say("Coffer: the minimap button is not available.") return end
+  say("Coffer: minimap button " .. (shown and "shown" or "hidden") .. ".")
+end
+
+function commands.help()
+  for _, line in ipairs(HELP) do say(line) end
+end
+
+-- The window lives in UI.lua (loaded before this file); looked up at call time.
+commands[""] = function()
+  if ns.UI and ns.UI.Toggle then ns.UI.Toggle() end
+end
+
+function commands.alt(rest)
+  local d = db()
+  if not d then return end
+  local sub, arg = (rest or ""):match("^(%S*)%s*(.-)$")
+  sub = (sub or ""):lower()
+  if sub == "add" then
+    local key = ns.Alts.Add(d, arg, state.realm)
+    if key then say("Coffer: " .. key .. " added to your alts.")
+    else say("Coffer: usage /coffer alt add <Name[-Realm]>") end
+  elseif sub == "remove" then
+    if arg == "" then
+      say("Coffer: usage /coffer alt remove <Name[-Realm]>")
+    elseif ns.Alts.Remove(d, arg, state.realm) then
+      say("Coffer: " .. (ns.Alts.Key(arg, state.realm) or arg) .. " removed from your alts.")
+    else
+      say("Coffer: " .. arg .. " is not on your alt list.")
+    end
+  elseif sub == "list" then
+    local keys = {}
+    for key in pairs(d.alts) do keys[#keys + 1] = key end
+    table.sort(keys)
+    say(string.format("Coffer: %d alt(s): %s", #keys, #keys > 0 and table.concat(keys, ", ") or "none"))
+  else
+    commands.help()
+  end
+end
+
+function commands.reset(rest)
+  if (rest or ""):lower() ~= "ui" then return commands.help() end
+  local d = db()
+  if d then d.ui = nil end
+  if ns.UI and ns.UI.Reset then ns.UI.Reset() end
+  say("Coffer: window position reset.")
+end
+
+local function slash(msg)
+  local cmd, rest = (msg or ""):match("^%s*(%S*)%s*(.-)%s*$")
+  local fn = commands[(cmd or ""):lower()]
+  if fn then fn(rest) else commands.help() end
+end
+E.Slash = slash
+
+-- Registered at load: the client's SlashCmdList exists before addons load, no frame needed.
+local function registerSlash()
+  if type(_G.SlashCmdList) ~= "table" then return end
+  _G.SLASH_COFFER1 = "/coffer"
+  _G.SlashCmdList["COFFER"] = slash
+end
+registerSlash()
+
+-- Run one hook. Hooks run inside other code's calls (Scrap's sell loop, Open All, a bag click), so
+-- a Coffer error must not stop that caller: it goes to the game's error handler (fetched now, so
+-- Snag sees it) and the caller carries on. Event handlers stay unprotected.
+function E.RunHook(name, ...)
+  local fn = hooks[name]
+  if not fn then return end
+  local handler = E.api.geterrorhandler
+  handler = type(handler) == "function" and handler()
+  if type(handler) ~= "function" then return fn(...) end
+  local n = select("#", ...)
+  local args = { ... }
+  xpcall(function() fn(unpack(args, 1, n)) end, handler)
+end
+
+-- Wire up inside the game. Called by Hooks.lua, the last file, once every handler exists.
+function E.Wire()
+  local frame = _G.CreateFrame("Frame")
+  ns.frame = frame
+  local function try(event) return pcall(frame.RegisterEvent, frame, event) end
+  for event in pairs(handlers) do try(event) end
+  for event in pairs(OPEN) do try(event) end
+  frame:SetScript("OnEvent", function(_, event, ...) E.Dispatch(event, ...) end)
+
+  local function hook(tbl, name)
+    if type(tbl) == "table" and type(tbl[name]) == "function" then
+      _G.hooksecurefunc(tbl, name, function(...) E.RunHook(name, ...) end)
+    end
+  end
+  -- One UseContainerItem hook only, so a global wrapper over C_Container cannot count a sale twice.
+  if _G.C_Container and type(_G.C_Container.UseContainerItem) == "function" then
+    hook(_G.C_Container, "UseContainerItem")
+  else
+    hook(_G, "UseContainerItem")
+  end
+  for _, name in ipairs({ "BuyMerchantItem", "PickupMerchantItem", "RepairAllItems", "TakeInboxMoney",
+      "TakeInboxItem", "AutoLootMailItem", "SetSendMailMoney", "SendMail", "TakeTaxiNode" }) do
+    hook(_G, name)
+  end
+  hook(_G.C_MerchantFrame, "SellAllJunkItems")
+  for _, name in ipairs({ "PostItem", "PostCommodity", "ConfirmPostItem", "ConfirmPostCommodity" }) do
+    hook(_G.C_AuctionHouse, name)
+  end
+
+  registerSlash()
+end

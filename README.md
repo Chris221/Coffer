@@ -1,0 +1,61 @@
+# Coffer
+
+Where did my gold come from? **Coffer** shows what actually made your money: gold earned, grouped by what you were doing (herbing, mob drops, quests, selling to vendors or the auction house), and gold spent, grouped by category. Look at this session, today, this week or all time, for one character or all of them together.
+
+It works on **WoW Forever** for now.
+
+## The window
+
+Type `/coffer`, click the coin on the minimap, or click Coffer in the addon compartment to open it. Hover the minimap coin for this session's earnings at a glance. Pick Session, Today, Week or All time along the top, and this character or all characters from the button at the top right.
+
+- Four cards along the top show **Earned**, **Spent**, **Cash net** and gold **Per hour**, with active time, cash in and any transfers in a line underneath.
+- The **Earned** tab is a meter: one coloured bar per activity (herbing, mining, mob drops, quests, looted coin and so on) with its icon, its gold and its share of what you earned, longest bar first. Hover a bar to see where the gold came in (for example "AH 8g 10s, vendor 2g 15s") and how many of its items are still unsold or listed; click it to see its items. Money that no activity explains (gold mailed or traded to you by other players, auction deposits returned with a sale, outbid refunds) is its own **Other income** bar.
+- The **Spent** tab shows the same bars by category: repairs, vendor purchases, AH deposits and purchases, postage, flights, training and so on.
+- **History** shows up to 20 recent sessions. Today and Week narrow the list to runs that touched those dates. Click a run to see its full Earned and Spent breakdown. Expand an activity to see quantities sold, held and listed. You can give a run a name, press Enter to save it, and click History to return.
+
+**Today** follows your computer's local calendar. **Week** includes today and the six previous dates. A run that crosses midnight stays together in Session and History. Daily totals split active time and cash at midnight, and sales credit the day you picked up each item. New records keep their original local dates when you travel.
+
+Coffer archives closed sessions after 90 days as daily totals for each character. Older saves lack the original timezone and overnight breakdown, so Coffer uses the session start date in the timezone of the first load after updating. Days already archived with several characters combined appear only under All characters.
+
+Two numbers answer different questions:
+
+- **Cash in** is the gold that arrived, excluding transfers. **Cash net** is cash in minus spending.
+- **Earned** credits sales to the session where the items were picked up, whenever and on whichever character they sell. It keeps growing after the session ends: herbs you gather today and sell on the auction house tomorrow count toward today's herbing. Gold per hour uses this number (without Other income), because it answers "what was worth doing?".
+
+**(est.)** after an activity means Coffer had to guess where those items came from by the item's type (for example items already in your bags before Coffer was installed); **(some est.)** means part of it was guessed. **Already owned** is money from items Coffer could not place at all. **Gear resold** is gear you bought, wore and then sold: the full sale price, since the purchase is already under Spent. It does not count toward gold per hour, and neither does Other income.
+
+Gold you move between your own characters by mail or trade shows as a transfer under the cards. Postage counts toward Spent, even when you only send items. Items you mail to an alt keep the activity they came from. Coffer learns characters as you log in with them. Use `/coffer alt add` for alts on another realm or account. Without a realm (`/coffer alt add Name`), the alt is taken to be on your current realm.
+
+Time spent AFK, or more than 5 minutes after your last money change, loot or spellcast, is left out of a session's active time so gold per hour isn't dragged down by it.
+
+## Commands
+
+| Command | What it does |
+|---------|--------------|
+| `/coffer` | Show or hide the window |
+| `/coffer alt add <Name[-Realm]>` | Count gold moved to this character as a transfer (no realm: your current realm) |
+| `/coffer alt remove <Name[-Realm]>` | Forget an alt |
+| `/coffer alt list` | List the alts Coffer knows |
+| `/coffer reset ui` | Put the window back in the middle of the screen |
+| `/coffer minimap` | Show or hide the minimap button |
+| `/coffer help` | List the commands |
+| `/coffer probe` | Turn debug output for loot and money events on or off |
+| `/coffer probe dump` | Print the latest saved debug lines |
+
+The probe commands are only for working out why something was filed under the wrong activity.
+
+## Privacy
+
+Everything stays on your computer, in the `CofferDB` saved variable. Nothing is sent anywhere.
+
+## Errors
+
+With the optional [GoldCap](https://goldcap.gg) addon installed, Coffer asks it for auction prices and shows what loot you haven't sold yet is worth, for example "6 unsold ~1g 20s" on an activity and "Unsold ~3g" in the line under the cards. Estimates stay separate from Earned, Cash net and gold per hour. Without GoldCap, unsold loot shows just its count.
+
+If something goes wrong, the error goes to the game's normal error handler. With the optional [Snag](https://github.com/Chris221/Snag) addon installed, it's collected there so it can be reported.
+
+## Development
+
+Tests run on Lua 5.4 and 5.1 (the game's version, in CI): `lua tests/run.lua`. The addon lives in `Coffer/`; `npm run build` zips it into `build/`.
+
+License: GNU GPL v3.

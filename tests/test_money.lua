@@ -1,0 +1,183 @@
+local ns = load_addon({}, "Coffer/Core.lua")
+load_addon(ns, "Coffer/Tally.lua")
+load_addon(ns, "Coffer/Money.lua")
+local T, M = ns.Tally, ns.Money
+
+-- Attribute, then check the wallet invariant: record d sums to delta.
+local function attr(delta, ctx, char, alts)
+  local recs = M.Attribute(delta, ctx, char or {}, alts)
+  local sum = 0
+  for _, r in ipairs(recs) do
+    truthy(math.type == nil or math.type(r.d) == "integer", "d must be integer copper")
+    sum = sum + r.d
+  end
+  eq(sum, delta, "records sum to delta")
+  return recs
+end
+
+local function isAlt(name) return name == "Alty" end
+
+test("money: unexplained delta goes to other", function()
+  local r = attr(123, nil)
+  eq(#r, 1)
+  eq(r[1].cat, "other")
+  eq(r[1].d, 123)
+  r = attr(-45, { kind = "weird" })
+  eq(r[1].cat, "other")
+  eq(r[1].d, -45)
+  eq(attr(7, { now = 1000 })[1].t, 1000)
+end)
+
+test("money: vendor split by sell price, remainder on last", function()
+  local sold = { { 1, 1, 10 }, { 2, 1, 20 }, { 3, 1, 31 } }
+  local r = attr(61, { kind = "merchant", sold = sold })
+  eq(#r, 3)
+  eq({ r[1].d, r[2].d, r[3].d }, { 10, 20, 31 })
+  eq({ r[1].item, r[2].item, r[3].item }, { 1, 2, 3 })
+  for _, x in ipairs(r) do
+    eq(x.cat, "vendor"); eq(x.ch, "vendor"); eq(x.o, "unknown")
+  end
+  r = attr(60, { kind = "merchant", sold = sold })
+  eq({ r[1].d, r[2].d, r[3].d }, { 9, 19, 32 })
+end)
+
+test("money: vendor sale credits origin session via tally", function()
+  local c = {}
+  T.Add(c, 5, { o = "herbing", n = 3, s = 7, c = "A" })
+  T.Add(c, 5, { o = "mob", n = 1, s = 8, c = "A" })
+  local r = attr(40, { kind = "merchant", session = 99, sold = { { 5, 4, 40 } } }, c)
+  eq(#r, 2)
+  eq(r[1], { t = r[1].t, d = 30, cat = "vendor", ch = "vendor", item = 5, n = 3, o = "herbing", s = 7, c = "A" })
+  eq(r[2], { t = r[2].t, d = 10, cat = "vendor", ch = "vendor", item = 5, n = 1, o = "mob", s = 8, c = "A" })
+  eq(c.tally.bags[5], nil, "sold items leave the tally")
+end)
+
+test("money: resold bought item records profit", function()
+  local c = {}
+  T.Add(c, 6, { o = "ah", n = 1, s = 3, c = "A", cost = 50 })
+  local r = attr(80, { kind = "merchant", sold = { { 6, 1, 80 } } }, c)
+  eq(#r, 1)
+  eq(r[1].o, "bought")
+  eq(r[1].profit, 30)
+  eq(r[1].d, 80)
+  T.Add(c, 6, { o = "ah", n = 2, c = "A", cost = 50 })
+  r = attr(60, { kind = "merchant", sold = { { 6, 2, 60 } } }, c)
+  eq(r[1].profit, -40, "a loss is negative")
+end)
+
+test("money: ah sale credits listed origin", function()
+  local c = {}
+  T.Add(c, 7, { o = "mining", n = 3, s = 2, c = "A" })
+  T.Add(c, 7, { o = "mob", n = 1, s = 4, c = "A" })
+  T.List(c, 7, "Copper Ore", 4)
+  local inv = { name = "Copper Ore", count = 4, gross = 400, cut = 20, deposit = 15 }
+  local r = attr(395, { kind = "mail", invoice = inv, session = 50 }, c)
+  eq(#r, 3)
+  eq(r[1], { t = r[1].t, d = 285, cat = "ah", ch = "ah", item = 7, n = 3, o = "mining", s = 2, c = "A" })
+  eq(r[2], { t = r[2].t, d = 95, cat = "ah", ch = "ah", item = 7, n = 1, o = "mob", s = 4, c = "A" })
+  eq(r[3].cat, "ahdeposit")
+  eq(r[3].d, 15)
+  eq(c.tally.listed[7], nil)
+end)
+
+test("money: ah sale profit, no deposit, mismatch to other", function()
+  local c = {}
+  T.Add(c, 8, { o = "ah", n = 2, c = "A", cost = 100 })
+  T.List(c, 8, "Thing", 2)
+  local inv = { name = "Thing", count = 2, gross = 300, cut = 15, deposit = 0 }
+  local r = attr(290, { kind = "mail", invoice = inv }, c)
+  eq(#r, 2)
+  eq(r[1].cat, "ah"); eq(r[1].o, "bought"); eq(r[1].d, 285); eq(r[1].profit, 85)
+  eq(r[2].cat, "other"); eq(r[2].d, 5)
+end)
+
+test("money: ah sale of unknown listing", function()
+  local inv = { name = "Mystery", count = 2, gross = 100, cut = 5, deposit = 0 }
+  local r = attr(95, { kind = "mail", invoice = inv }, {})
+  eq(#r, 1)
+  eq(r[1].cat, "ah"); eq(r[1].o, "unknown"); eq(r[1].d, 95)
+end)
+
+test("money: mail from alt is transfer", function()
+  eq(attr(500, { kind = "mail", sender = "Alty" }, {}, isAlt)[1].cat, "transfer")
+  eq(attr(500, { kind = "mail", sender = "Stranger" }, {}, isAlt)[1].cat, "mail")
+  eq(attr(500, { kind = "mail", sender = "Alty" }, {})[1].cat, "mail", "nil alts: nobody is an alt")
+end)
+
+test("money: only gold attached to an alt mail is transferred", function()
+  local ctx = { kind = "mail", recipient = "Alty", sendMoney = 1000, now = 10 }
+  eq(attr(-1030, ctx, {}, isAlt), {
+    { t = 10, d = -1000, cat = "transfer" },
+    { t = 10, d = -30, cat = "postage" },
+  })
+  eq(attr(-1000, ctx, {}, isAlt), { { t = 10, d = -1000, cat = "transfer" } })
+  eq(attr(-500, ctx, {}, isAlt), { { t = 10, d = -500, cat = "transfer" } })
+end)
+
+test("money: trade to alt is transfer", function()
+  eq(attr(-500, { kind = "trade", tradePartner = "Alty" }, {}, isAlt)[1].cat, "transfer")
+  eq(attr(-500, { kind = "trade", tradePartner = "Bob" }, {}, isAlt)[1].cat, "trade")
+  eq(attr(500, { kind = "trade", tradePartner = "Alty" }, {}, isAlt)[1].cat, "transfer")
+  eq(attr(500, { kind = "trade", tradePartner = "Bob" }, {}, isAlt)[1].cat, "trade")
+end)
+
+test("money: repair while merchant open is repair", function()
+  eq(attr(-200, { kind = "merchant", repair = true })[1].cat, "repair")
+  eq(attr(-200, { kind = "merchant" })[1].cat, "vendorbuy")
+end)
+
+test("money: looted coin carries loot origin", function()
+  local r = attr(37, { kind = "loot", lootOrigin = "mob", session = 12 })
+  eq(r[1].cat, "loot"); eq(r[1].o, "mob"); eq(r[1].s, 12)
+  eq(attr(5, { kind = "loot" })[1].o, "unknown")
+  r = attr(900, { kind = "quest", session = 12 })
+  eq(r[1].cat, "quest"); eq(r[1].o, "quest"); eq(r[1].s, 12)
+end)
+
+test("money: negative deltas by context", function()
+  local function cat(delta, ctx) return attr(delta, ctx, {}, isAlt)[1].cat end
+  eq(cat(-30, { kind = "auction", ahAction = "post" }), "ahdeposit")
+  eq(cat(-30, { kind = "auction" }), "ahbuy")
+  eq(cat(-30, { kind = "mail", recipient = "Alty" }), "postage")
+  eq(cat(-30, { kind = "mail", recipient = "Bob", cod = true }), "cod")
+  eq(cat(-30, { kind = "mail", recipient = "Bob" }), "postage")
+  eq(cat(-30, { kind = "taxi" }), "flight")
+  eq(cat(-30, { kind = "trainer" }), "training")
+  eq(cat(-30, { kind = "loot" }), "other")
+  eq(cat(-30, { kind = "quest" }), "other")
+  eq(cat(30, { kind = "taxi" }), "other")
+  local r = attr(25, { kind = "merchant" })
+  eq(r[1].cat, "vendor"); eq(r[1].o, "unknown")
+end)
+
+test("money: estimated tally entries carry est onto records", function()
+  local c = {}
+  T.Add(c, 9, { o = "unknown", n = 2, est = true })
+  T.Add(c, 9, { o = "herbing", n = 1, s = 3 })
+  local r = attr(30, { kind = "merchant", sold = { { 9, 3, 30 } } }, c)
+  eq(#r, 2)
+  eq(r[1].est, true)
+  eq(r[2].est, nil)
+end)
+
+test("money: looted coin and quest money carry a channel", function()
+  eq(attr(37, { kind = "loot", lootOrigin = "mob" })[1].ch, "coin")
+  eq(attr(900, { kind = "quest" })[1].ch, "reward")
+end)
+
+test("money: auction house mail money without a sale is an AH refund", function()
+  local r = attr(500, { kind = "mail", sender = "Auction House", ahRefund = true }, {}, isAlt)
+  eq(#r, 1)
+  eq(r[1].cat, "ahbuy")
+  eq(r[1].o, nil)
+end)
+
+test("money: bought gear that was worn sells as gear at the full price", function()
+  local c = {}
+  T.Add(c, 13057, { o = "bought", n = 1, s = 1, c = "A", cost = 11061, worn = true })
+  local r = attr(5382, { kind = "merchant", sold = { { 13057, 1, 5382 } } }, c)
+  eq(#r, 1)
+  eq(r[1].o, "gear")
+  eq(r[1].d, 5382)
+  eq(r[1].profit, nil)
+end)

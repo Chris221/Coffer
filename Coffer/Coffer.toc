@@ -1,0 +1,29 @@
+## Interface: 16001
+## Title: Coffer
+## Notes: Where did my gold come from? Tracks gold earned and spent by activity across your characters.
+## Author: Chris221221
+## Version: 0.1.0
+## X-License: GNU GPL v3
+## X-Website: https://github.com/Chris221/Coffer
+## SavedVariables: CofferDB
+## OptionalDeps: Snag, GoldCap
+## X-Snag: 1
+## AddonCompartmentFunc: Coffer_OnCompartmentClick
+## IconTexture: Interface\Icons\INV_Misc_Coin_02
+
+Libs\LibStub\LibStub.lua
+Libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
+Libs\LibDataBroker-1.1\LibDataBroker-1.1.lua
+Libs\LibDBIcon-1.0\LibDBIcon-1.0.lua
+Core.lua
+Prices.lua
+Origin.lua
+Tally.lua
+Money.lua
+Sessions.lua
+Alts.lua
+Query.lua
+UI.lua
+Bags.lua
+Events.lua
+Hooks.lua

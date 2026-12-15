@@ -1,0 +1,145 @@
+-- Per-character item origin tally. Pure logic, no WoW API calls.
+local _, ns = ...
+local Tally = {}
+ns.Tally = Tally
+
+local function copy(e)
+  local c = {}
+  for k, v in pairs(e) do c[k] = v end
+  return c
+end
+
+local function state(char)
+  local t = char.tally
+  if not t then
+    t = { bags = {}, listed = {} }
+    char.tally = t
+  end
+  t.bags = t.bags or {}
+  t.listed = t.listed or {}
+  return t
+end
+
+-- Returns the entries list for place/itemID, or nil.
+local function listFor(char, place, itemID)
+  local t = state(char)
+  if place == "listed" then
+    local l = t.listed[itemID]
+    return l and l.entries
+  end
+  return t.bags[itemID]
+end
+
+local function clearIfEmpty(char, place, itemID)
+  local t = state(char)
+  if place == "listed" then
+    local l = t.listed[itemID]
+    if l and #l.entries == 0 then t.listed[itemID] = nil end
+  elseif t.bags[itemID] and #t.bags[itemID] == 0 then
+    t.bags[itemID] = nil
+  end
+end
+
+-- Remove up to n from the oldest entries; returns copied entries and the shortfall.
+local function pull(list, n)
+  local out = {}
+  while n > 0 and list and #list > 0 do
+    local e = list[1]
+    if e.n <= n then
+      out[#out + 1] = copy(e)
+      n = n - e.n
+      table.remove(list, 1)
+    else
+      local part = copy(e)
+      part.n = n
+      out[#out + 1] = part
+      e.n = e.n - n
+      n = 0
+    end
+  end
+  return out, n
+end
+
+local function unknown(n)
+  return { o = "unknown", n = n, est = true }
+end
+
+function Tally.Add(char, itemID, entry)
+  if not entry or (entry.n or 0) <= 0 then return end
+  local t = state(char)
+  local l = t.bags[itemID]
+  if not l then l = {}; t.bags[itemID] = l end
+  local last = l[#l]
+  if last and last.o == entry.o and last.s == entry.s and last.c == entry.c and last.day == entry.day
+      and last.cost == entry.cost and last.est == entry.est and last.worn == entry.worn then
+    last.n = last.n + entry.n
+  else
+    l[#l + 1] = copy(entry)
+  end
+end
+
+function Tally.Take(char, place, itemID, n)
+  local out, short = pull(listFor(char, place, itemID), n)
+  clearIfEmpty(char, place, itemID)
+  if short > 0 then out[#out + 1] = unknown(short) end
+  return out
+end
+
+function Tally.List(char, itemID, name, n)
+  local t = state(char)
+  local taken, short = pull(t.bags[itemID], n)
+  clearIfEmpty(char, "bags", itemID)
+  if short > 0 then taken[#taken + 1] = unknown(short) end
+  if #taken == 0 then return end
+  local l = t.listed[itemID]
+  if not l then l = { name = name, entries = {} }; t.listed[itemID] = l end
+  l.name = name or l.name
+  for _, e in ipairs(taken) do l.entries[#l.entries + 1] = e end
+end
+
+function Tally.Unlist(char, itemID, n)
+  local t = state(char)
+  local l = t.listed[itemID]
+  if not l then return end
+  local taken = pull(l.entries, n)
+  clearIfEmpty(char, "listed", itemID)
+  for _, e in ipairs(taken) do Tally.Add(char, itemID, e) end
+end
+
+function Tally.FindListed(char, name)
+  for id, l in pairs(state(char).listed) do
+    if l.name == name then return id end
+  end
+  return nil
+end
+
+function Tally.Give(fromChar, toChar, itemID, n)
+  for _, e in ipairs(Tally.Take(fromChar, "bags", itemID, n)) do
+    Tally.Add(toChar, itemID, e)
+  end
+end
+
+local function held(list)
+  local n = 0
+  for _, e in ipairs(list) do n = n + e.n end
+  return n
+end
+
+function Tally.Reconcile(char, counts, guess)
+  local t = state(char)
+  for id in pairs(t.bags) do
+    if not counts[id] or counts[id] <= 0 then t.bags[id] = nil end
+  end
+  for id, real in pairs(counts) do
+    if real > 0 then
+      local l = t.bags[id]
+      local have = l and held(l) or 0
+      if have > real then
+        pull(l, have - real)
+        clearIfEmpty(char, "bags", id)
+      elseif have < real then
+        Tally.Add(char, id, { o = guess(id), n = real - have, est = true })
+      end
+    end
+  end
+end
