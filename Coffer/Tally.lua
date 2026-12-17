@@ -85,7 +85,8 @@ function Tally.Take(char, place, itemID, n)
   return out
 end
 
-function Tally.List(char, itemID, name, n)
+-- price: the copper asked for one item, kept on each listed entry as p (nil when unknown).
+function Tally.List(char, itemID, name, n, price)
   local t = state(char)
   local taken, short = pull(t.bags[itemID], n)
   clearIfEmpty(char, "bags", itemID)
@@ -94,7 +95,10 @@ function Tally.List(char, itemID, name, n)
   local l = t.listed[itemID]
   if not l then l = { name = name, entries = {} }; t.listed[itemID] = l end
   l.name = name or l.name
-  for _, e in ipairs(taken) do l.entries[#l.entries + 1] = e end
+  for _, e in ipairs(taken) do
+    e.p = price
+    l.entries[#l.entries + 1] = e
+  end
 end
 
 function Tally.Unlist(char, itemID, n)
@@ -103,7 +107,25 @@ function Tally.Unlist(char, itemID, n)
   if not l then return end
   local taken = pull(l.entries, n)
   clearIfEmpty(char, "listed", itemID)
-  for _, e in ipairs(taken) do Tally.Add(char, itemID, e) end
+  for _, e in ipairs(taken) do
+    e.p = nil
+    Tally.Add(char, itemID, e)
+  end
+end
+
+-- The asking prices of an item still listed: lowest, highest (nil when none is known) and
+-- whether any listing holds more than one.
+function Tally.ListedPrice(char, itemID)
+  local l = state(char).listed[itemID]
+  local lo, hi, many
+  for _, e in ipairs(l and l.entries or {}) do
+    if e.p then
+      lo = (lo and lo < e.p) and lo or e.p
+      hi = (hi and hi > e.p) and hi or e.p
+      if e.n > 1 then many = true end
+    end
+  end
+  return lo, hi, many
 end
 
 function Tally.FindListed(char, name)
