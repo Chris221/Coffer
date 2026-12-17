@@ -4,7 +4,7 @@
 -- hook handlers directly through w.hooks (the game would call them via hooksecurefunc, i.e. right
 -- after the real function ran and before the server answered).
 
-local FILES = { "Core", "Origin", "Tally", "Money", "Sessions", "Alts", "Bags", "Events", "Hooks" }
+local FILES = { "Core", "Origin", "Tally", "Money", "Sessions", "Alts", "Query", "Bags", "Events", "Hooks" }
 
 local ITEMS = {
   [765] = { name = "Silverleaf", class = 7, sub = 9, quality = 1, sell = 5 },

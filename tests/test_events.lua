@@ -1014,3 +1014,62 @@ test("events: a loot window not ready on LOOT_READY is read on LOOT_OPENED", fun
   eq(w:session().activity.mob.coin[0], { 37, 0 })
   eq(w:char().tally.bags[765][1].o, "mob")
 end)
+
+local SOLD = "A buyer has been found for your auction of %s."
+
+test("events: sale line gets the price it was listed at", function()
+  local w = new_world({ money = 1000 })
+  w:login()
+  w.api.ERR_AUCTION_SOLD_S = SOLD
+  w:add(765, 10)
+  w:add(13057, 1)
+  w:fire("AUCTION_HOUSE_SHOW")
+  w.hooks.PostCommodity({ id = 765 }, 1, 10, 4200)
+  w:fire("AUCTION_HOUSE_AUCTION_CREATED", 1)
+  w.hooks.PostItem({ id = 13057 }, 1, 1, 50000, 123456)
+  w:fire("AUCTION_HOUSE_AUCTION_CREATED", 2)
+  w:fire("AUCTION_HOUSE_CLOSED")
+  local E = w.ns.Events
+  eq(E.SaleNote(SOLD:format("Silverleaf")), SOLD:format("Silverleaf") .. " (listed at 42s each)")
+  eq(E.SaleNote(SOLD:format("Bloodpike")), SOLD:format("Bloodpike") .. " (listed at 12g 34s 56c)")
+  local ok, msg, extra = E.SystemFilter(nil, "CHAT_MSG_SYSTEM", SOLD:format("Bloodpike"), "x")
+  eq({ ok, msg, extra }, { false, SOLD:format("Bloodpike") .. " (listed at 12g 34s 56c)", "x" })
+  -- Not a sale line, or an item that is not listed: left alone.
+  eq(E.SaleNote("You pet Orange Tabby."), nil)
+  eq(E.SaleNote(SOLD:format("Linen Cloth")), nil)
+  eq(select("#", E.SystemFilter(nil, "CHAT_MSG_SYSTEM", "You pet Orange Tabby.")), 1)
+end)
+
+test("events: sale line shows a range for listings at different prices", function()
+  local w = new_world({ money = 1000 })
+  w:login()
+  w.api.ERR_AUCTION_SOLD_S = SOLD
+  w:add(765, 20)
+  w:fire("AUCTION_HOUSE_SHOW")
+  w.hooks.PostCommodity({ id = 765 }, 1, 10, 4200)
+  w:fire("AUCTION_HOUSE_AUCTION_CREATED", 1)
+  -- Post, warning, Confirm: one post, at the price the Confirm gives.
+  w.hooks.PostItem({ id = 765 }, 1, 1, nil, 3800)
+  w:fire("AUCTION_HOUSE_POST_WARNING")
+  w.hooks.ConfirmPostItem({ id = 765 }, 1, 1, nil, 3800)
+  w:fire("AUCTION_HOUSE_AUCTION_CREATED", 1)
+  eq(w.ns.Events.SaleNote(SOLD:format("Silverleaf")), SOLD:format("Silverleaf") .. " (listed at 38s to 42s each)")
+end)
+
+test("events: a returned listing drops its price", function()
+  local w = new_world({ money = 1000 })
+  w:login()
+  postHerbs(w, 5)
+  local l = w:char().tally.listed[765]
+  l.entries[1].p = 900
+  w.ns.Tally.Unlist(w:char(), 765, 5)
+  for _, e in ipairs(w:char().tally.bags[765]) do eq(e.p, nil) end
+end)
+
+test("events: listings posted without a price add nothing to the sale line", function()
+  local w = new_world({ money = 1000 })
+  w:login()
+  w.api.ERR_AUCTION_SOLD_S = SOLD
+  postHerbs(w, 10)
+  eq(w.ns.Events.SaleNote(SOLD:format("Silverleaf")), nil)
+end)

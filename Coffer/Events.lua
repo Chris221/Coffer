@@ -601,6 +601,16 @@ function E.RunHook(name, ...)
   xpcall(function() fn(unpack(args, 1, n)) end, handler)
 end
 
+-- Chat filter on system lines: adds the listed price to an auction-sold line (E.SaleNote). Runs
+-- once per chat frame; an error goes to the error handler and the line shows unchanged.
+function E.SystemFilter(_, _, msg, ...)
+  local handler = E.api.geterrorhandler
+  handler = type(handler) == "function" and handler() or function() end
+  local ok, note = xpcall(function() return E.SaleNote and E.SaleNote(msg) end, handler)
+  if ok and note then return false, note, ... end
+  return false
+end
+
 -- Wire up inside the game. Called by Hooks.lua, the last file, once every handler exists.
 function E.Wire()
   local frame = _G.CreateFrame("Frame")
@@ -628,6 +638,9 @@ function E.Wire()
   hook(_G.C_MerchantFrame, "SellAllJunkItems")
   for _, name in ipairs({ "PostItem", "PostCommodity", "ConfirmPostItem", "ConfirmPostCommodity" }) do
     hook(_G.C_AuctionHouse, name)
+  end
+  if type(_G.ChatFrame_AddMessageEventFilter) == "function" then
+    _G.ChatFrame_AddMessageEventFilter("CHAT_MSG_SYSTEM", E.SystemFilter)
   end
 
   registerSlash()
