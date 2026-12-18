@@ -32,6 +32,15 @@ function Origin.SpellKind(spellID, spellName)
   return nil
 end
 
+-- Adds the client's localized name of every known gathering spell, so a cast with an unknown ID
+-- but a translated name is still recognised. nameOf(id) -> string|nil. Idempotent.
+function Origin.LearnNames(nameOf)
+  for id, kind in pairs(SPELL_IDS) do
+    local name = nameOf(id)
+    if type(name) == "string" and name ~= "" then SPELL_NAMES[name] = kind end
+  end
+end
+
 -- Item-type guess, for loot whose source could not be read.
 function Origin.Guess(itemClass, itemSubClass, quality, itemID)
   if itemID and Origin.RAW_FISH[itemID] then return "fishing" end

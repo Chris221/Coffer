@@ -415,10 +415,16 @@ function handlers.LOOT_CLOSED()
   state.lootClosedAt = now()
 end
 
+local namesLearned = false -- the localized gathering names are read once, on the first cast
+
 function handlers.UNIT_SPELLCAST_SUCCEEDED(unit, _, spellID)
   if unit ~= "player" then return end
   spellID = plain(spellID)
   if type(spellID) ~= "number" then return end
+  if not namesLearned then
+    namesLearned = true
+    ns.Origin.LearnNames(spellName)
+  end
   local name = spellName(spellID)
   state.lastCast = { id = spellID, name = name, at = now() }
   local kind = ns.Origin.SpellKind(spellID, name)

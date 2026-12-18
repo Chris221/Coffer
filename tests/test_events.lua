@@ -1085,3 +1085,18 @@ test("events: probe names every cast and the loot line shows the last one", func
   truthy(p[#p - 1]:find("cast 366252 Herbalism", 1, true), "cast line")
   truthy(p[#p]:find("cast=366252 Herbalism", 1, true), "loot line names the last cast")
 end)
+
+test("events: a gathering spell Coffer has no ID for is known by its translated name", function()
+  local w = new_world()
+  w.api.C_Spell = { GetSpellName = function(id)
+    if id == 2575 or id == 999002 then return "Bergbau" end
+  end }
+  w:login()
+  w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 999002)
+  w:wait(0.3)
+  loot(w, { { id = 765, n = 3, guid = "GameObject-0-1-2-3-4-5" } })
+  w:wait(0.2)
+  w:add(765, 3)
+  w:fire("LOOT_CLOSED")
+  eq(w:char().tally.bags[765][1].o, "mining")
+end)
