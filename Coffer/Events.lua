@@ -40,8 +40,9 @@ local state = {
   sold = {},          -- merchant sales waiting for their money: { itemID, n, price } (FIFO)
   buys = {},          -- itemID -> { cost } bought at the open merchant
   repair = false, lastSpend = nil,
-  posts = 0,          -- AH posts created whose deposit has not been charged yet
-  pendingPosts = {},  -- posts sent, not yet answered: { id, name, n, charged } (FIFO)
+  posts = 0,          -- deposits owed by created AH posts, not charged yet
+  postIDs = {},       -- the item of each of those deposits, in step with posts (FIFO)
+  pendingPosts = {},  -- posts sent, not yet answered: { id, name, n, price, owed, charged } (FIFO)
   warnedPost = nil,
   legacyPost = nil,   -- the legacy AH post under way: { id, name, stackSize, total, price, listed, charged, created }
   sellItem = nil,     -- legacy AH: the item last put in the sell slot { id, name }
@@ -377,9 +378,10 @@ local function buildCtx(delta)
 end
 
 -- AH deposits owed: by a created post, or by a pending one (the charge can come before the answer).
+-- A post owes one deposit per auction it puts up (p.owed); p.charged counts those charged so far.
 local function unchargedPending()
   for _, p in ipairs(state.pendingPosts) do
-    if not p.charged then return p end
+    if (p.charged or 0) < (p.owed or 1) then return p end
   end
 end
 -- Legacy AH (Classic Era, TBC Anniversary): list the post's stacks up to n as they are seen.
@@ -396,10 +398,21 @@ local function legacyOwed()
   return lp ~= nil and lp.charged < lp.total and now() - lp.at <= LEGACY_POST_WINDOW
 end
 function E.depositOwed() return state.posts > 0 or unchargedPending() ~= nil or legacyOwed() end
-function E.chargeDeposit()
-  if state.posts > 0 then state.posts = state.posts - 1 return true end
+-- The item the next deposit is charged for, without charging it (nil when unknown or none owed).
+function E.nextDepositItem()
+  if state.posts > 0 then return state.postIDs[1] or nil end
   local p = unchargedPending()
-  if p then p.charged = true return true end
+  if p then return p.id end
+  if legacyOwed() then return state.legacyPost.id end
+end
+function E.chargeDeposit()
+  if state.posts > 0 then
+    state.posts = state.posts - 1
+    table.remove(state.postIDs, 1)
+    return true
+  end
+  local p = unchargedPending()
+  if p then p.charged = (p.charged or 0) + 1 return true end
   if legacyOwed() then
     local lp = state.legacyPost
     lp.charged, lp.at = lp.charged + 1, now()
@@ -423,7 +436,12 @@ local function onMoney()
     local records = ns.Money.Attribute(delta, ctx, char, isAlt)
     ns.Sessions.Record(d, state.session, records)
     if delta < 0 and ctx.kind == "auction" then
-      if not E.chargeDeposit() then state.lastSpend = { at = now(), delta = delta } end
+      local item = E.nextDepositItem()
+      if E.chargeDeposit() then
+        probe(string.format("deposit charged for item %s", tostring(item)))
+      else
+        state.lastSpend = { at = now(), delta = delta }
+      end
     end
     if delta < 0 and ctx.kind == "merchant" then state.repair = false end
     if delta < 0 and ctx.kind == "taxi" then state.taxiAt = nil end
@@ -592,7 +610,7 @@ function handlers.MAIL_SHOW()
 end
 handlers.MAIL_CLOSED = clearMail
 function handlers.AUCTION_HOUSE_CLOSED()
-  state.posts, state.pendingPosts, state.warnedPost = 0, {}, nil
+  state.posts, state.postIDs, state.pendingPosts, state.warnedPost = 0, {}, {}, nil
   state.legacyPost, state.sellItem = nil, nil
   state.tokenBuy = nil -- the token buy dialog closes with the auction house
 end
