@@ -473,6 +473,49 @@ function Bags.BankClosed()
   E.state.bankMoves = nil
 end
 
+-- AH purchases waiting for their items: char.lots[itemID] = { { n, total, t } }, oldest first. n is
+-- nil when the purchase did not say how many (a bid on an item): the items that arrive are the lot.
+Bags.LOT_AGE = 7 * 86400 -- s: a purchase whose items never came is dropped after this
+
+function Bags.AddLot(char, itemID, n, total, t)
+  if not (char and itemID and total and total > 0) then return end
+  char.lots = char.lots or {}
+  local l = char.lots[itemID]
+  if not l then l = {}; char.lots[itemID] = l end
+  l[#l + 1] = { n = n, total = total, t = t }
+end
+
+-- n items of itemID arrived: the cost per unit from the oldest lots and how many units the lots
+-- covered; nil with no lot.
+function Bags.TakeLot(char, itemID, n)
+  local l = char and char.lots and char.lots[itemID]
+  if not l or #l == 0 or not n or n <= 0 then return nil end
+  local copper, units = 0, 0
+  while units < n and #l > 0 do
+    local lot, want = l[1], n - units
+    if not lot.n or lot.n <= want then
+      copper = copper + lot.total
+      units = lot.n and units + lot.n or n
+      table.remove(l, 1)
+    else
+      local part = math.floor(lot.total * want / lot.n)
+      copper, units = copper + part, n
+      lot.total, lot.n = lot.total - part, lot.n - want
+    end
+  end
+  if #l == 0 then char.lots[itemID] = nil end
+  return math.floor(copper / units), units
+end
+
+function Bags.PruneLots(char, now)
+  for id, l in pairs(char and char.lots or {}) do
+    for i = #l, 1, -1 do
+      if (l[i].t or 0) < now - Bags.LOT_AGE then table.remove(l, i) end
+    end
+    if #l == 0 then char.lots[id] = nil end
+  end
+end
+
 -- Put a returned auction back: listed entries first, then a guess for the rest.
 local function unlist(char, itemID, n)
   local l = char.tally and char.tally.listed and char.tally.listed[itemID]
@@ -501,6 +544,13 @@ function Bags.Pickup(char, itemID, n)
     ns.Tally.Add(char, itemID, e)
   end
   local function guess(count) add(E.guess(itemID), count, { est = true }) end
+  -- Bought items whose purchase was seen (a lot): returns how many are left.
+  local function fromLot(count)
+    local cost, covered = Bags.TakeLot(char, itemID, count)
+    if not covered then return count end
+    add("bought", covered, { cost = cost })
+    return count - covered
+  end
 
   -- 1. A loot window that held this item.
   local p = st.pendingLoot[itemID]
@@ -517,6 +567,10 @@ function Bags.Pickup(char, itemID, n)
     local b = st.buys[itemID]
     if b then return add("bought", n, { cost = b.cost }) end
   elseif kind == "auction" then
+    local rest = fromLot(n)
+    if rest < n then st.lastSpend = nil end
+    if rest <= 0 then return end
+    n = rest
     local s = st.lastSpend
     if s and t - s.at <= Bags.SPEND_WINDOW then
       st.lastSpend = nil
@@ -533,10 +587,12 @@ function Bags.Pickup(char, itemID, n)
   elseif kind == "mail" then
     local m = st.mailTake
     if not (m and t - m.at <= Bags.TAKE_WINDOW) then return end -- attach/detach, not a pickup
-    if m.ahReturn then return guess(unlist(char, itemID, n)) end
     if m.buyCost then return add("bought", n, { cost = m.buyCost }) end
-    local rest = n
-    if m.alt then rest = Bags.FromTransit(db, char, st.charKey, itemID, n) end
+    -- An "Auction won" mail with no invoice reads as a return by its sender: what was not listed
+    -- may be a purchase.
+    if m.ahReturn then return guess(fromLot(unlist(char, itemID, n))) end
+    local rest
+    if m.alt then rest = Bags.FromTransit(db, char, st.charKey, itemID, n) else rest = fromLot(n) end
     return add("mail", rest)
   end
   -- 4. Nothing known: guess from the item type.

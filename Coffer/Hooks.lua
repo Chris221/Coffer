@@ -124,6 +124,38 @@ function hooks.WithdrawMoney(bankType) if isWarband(bankType) then bankMoney("wa
 function hooks.DepositGuildBankMoney() bankMoney("guild", -1) end
 function hooks.WithdrawGuildBankMoney() bankMoney("guild", 1) end
 
+-- AH purchases: what is being bought, for the money it takes (Events.lua: buildCtx) and the cost
+-- of the items when they arrive (lots, Bags.lua). total: the copper it costs, when known.
+local function buying(id, n, total)
+  id = tonumber(plain(id))
+  if not id then return end
+  total = tonumber(plain(total))
+  state.ahBuy = { id = id, n = tonumber(plain(n)), total = total and total > 0 and total or nil, at = now() }
+  probe(string.format("AH buy: item %d x%s for %s", id, tostring(state.ahBuy.n), tostring(state.ahBuy.total)))
+end
+-- Modern AH commodities: Start asks the price (COMMODITY_PRICE_UPDATED), Confirm buys at it.
+function hooks.StartCommoditiesPurchase(itemID, quantity) buying(itemID, quantity, nil) end
+function handlers.COMMODITY_PRICE_UPDATED(_, totalPrice)
+  local b, total = state.ahBuy, tonumber(plain(totalPrice))
+  if b and total and total > 0 then b.total = total end
+end
+function hooks.ConfirmCommoditiesPurchase(itemID, quantity)
+  local b = state.ahBuy
+  buying(itemID, quantity, b and b.id == tonumber(plain(itemID)) and b.total or nil)
+end
+-- Modern AH items: a bid or buyout on one auction; how many units it holds is not given.
+function hooks.PlaceBid(auctionID, bidAmount)
+  local ah = E.api.C_AuctionHouse
+  local info = ah and ask(ah.GetAuctionInfoByID, auctionID)
+  local key = type(info) == "table" and info.itemKey
+  buying(type(key) == "table" and plain(key.itemID) or nil, nil, bidAmount)
+end
+-- Legacy AH (Era, TBC Anniversary): GetAuctionItemInfo gives the count 3rd and the item ID 17th.
+function hooks.PlaceAuctionBid(listType, index, bid)
+  local info = { ask(E.api.GetAuctionItemInfo, listType, index) }
+  buying(info[17], info[3], bid)
+end
+
 -- A crafting order placed as the customer: the fee is taken right after.
 function hooks.PlaceNewOrder()
   state.orderAt = now()

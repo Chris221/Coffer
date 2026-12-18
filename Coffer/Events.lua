@@ -22,6 +22,7 @@ local AUCTIONABLE_TOKEN_ITEM_ID = 122270  -- the tradable WoW Token (Blizzard_Au
 local LOOT_AFTER = 1       -- s: autoloot coins can land just after LOOT_CLOSED
 local BANK_MONEY_WINDOW = 3  -- s: a warband/guild bank gold call -> the money change
 local LEGACY_POST_WINDOW = 5  -- s: a legacy AH post owes a deposit this long after its call or latest evidence
+E.BUY_WINDOW = 10          -- s: an AH purchase call -> the money it takes
 local TICK = 30
 
 local state = {
@@ -40,6 +41,7 @@ local state = {
   sold = {},          -- merchant sales waiting for their money: { itemID, n, price } (FIFO)
   buys = {},          -- itemID -> { cost } bought at the open merchant
   repair = false, lastSpend = nil,
+  ahBuy = nil,        -- the AH purchase under way: { id, n, total, at } (Hooks.lua: buying)
   posts = 0,          -- deposits owed by created AH posts, not charged yet
   postIDs = {},       -- the item of each of those deposits, in step with posts (FIFO)
   pendingPosts = {},  -- posts sent, not yet answered: { id, name, n, price, owed, charged } (FIFO)
@@ -362,12 +364,13 @@ local function buildCtx(delta)
   end
   local ctx = {
     kind = kind ~= "none" and kind or nil, now = epoch(), session = state.session.id,
-    repair = state.repair, ahAction = E.depositOwed() and "post" or nil, recipient = state.recipient, cod = state.cod,
+    repair = state.repair, recipient = state.recipient, cod = state.cod,
     sendMoney = state.sendMoney,
     tradePartner = state.tradePartner, lootOrigin = state.lootOrigin,
     bankCh = kind == "bankmoney" and state.bankMoney.ch or nil,
   }
   if kind == "merchant" and delta > 0 then ctx.sold = takeSold(delta) end
+  if kind == "auction" and delta < 0 then E.ahLoss(ctx, delta) end
   if mails and #mails > 1 then
     ctx.mails = mails
   elseif mails then
@@ -375,6 +378,20 @@ local function buildCtx(delta)
     ctx.invoice, ctx.sender, ctx.ahRefund, ctx.token, ctx.craft = m.invoice, m.sender, m.ahRefund, m.token, m.craft
   end
   return ctx
+end
+
+-- A loss with the AH open: a purchase under way whose total is exactly the loss, else a deposit
+-- when one is owed, else the purchase under way, else a purchase of nothing known.
+function E.ahLoss(ctx, delta)
+  local b = state.ahBuy
+  if b and now() - b.at > E.BUY_WINDOW then b = nil end
+  if b and b.total == -delta then
+    ctx.ahAction, ctx.buy = "buy", { id = b.id, n = b.n }
+  elseif E.depositOwed() then
+    ctx.ahAction, ctx.depositItem = "post", E.nextDepositItem()
+  elseif b then
+    ctx.ahAction, ctx.buy = "buy", { id = b.id, n = b.n }
+  end
 end
 
 -- AH deposits owed: by a created post, or by a pending one (the charge can come before the answer).
@@ -436,10 +453,13 @@ local function onMoney()
     local records = ns.Money.Attribute(delta, ctx, char, isAlt)
     ns.Sessions.Record(d, state.session, records)
     if delta < 0 and ctx.kind == "auction" then
-      local item = E.nextDepositItem()
-      if E.chargeDeposit() then
-        probe(string.format("deposit charged for item %s", tostring(item)))
+      if ctx.ahAction == "post" and E.chargeDeposit() then
+        probe(string.format("deposit charged for item %s", tostring(ctx.depositItem)))
       else
+        if ctx.ahAction == "buy" then
+          state.ahBuy = nil
+          ns.Bags.AddLot(char, ctx.buy.id, ctx.buy.n, -delta, epoch())
+        end
         state.lastSpend = { at = now(), delta = delta }
       end
     end
@@ -510,6 +530,7 @@ function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
   if isInitialLogin then
     ns.Sessions.Compact(d, t)
     ns.Bags.PruneTransit(d, t)
+    ns.Bags.PruneLots(char, t)
   end
 
   local money = tonumber(ask(api.GetMoney))
@@ -786,7 +807,9 @@ E.HOOK_TARGETS = {
   { owner = "C_MerchantFrame", name = "SellAllJunkItems" },
   { owner = "C_AuctionHouse", name = "PostItem" }, { owner = "C_AuctionHouse", name = "PostCommodity" },
   { owner = "C_AuctionHouse", name = "ConfirmPostItem" }, { owner = "C_AuctionHouse", name = "ConfirmPostCommodity" },
-  { name = "PostAuction" },
+  { owner = "C_AuctionHouse", name = "StartCommoditiesPurchase" },
+  { owner = "C_AuctionHouse", name = "ConfirmCommoditiesPurchase" }, { owner = "C_AuctionHouse", name = "PlaceBid" },
+  { name = "PostAuction" }, { name = "PlaceAuctionBid" },
   { owner = "C_Bank", name = "DepositMoney" }, { owner = "C_Bank", name = "WithdrawMoney" },
   { name = "DepositGuildBankMoney" }, { name = "WithdrawGuildBankMoney" },
   { owner = "C_CraftingOrders", name = "PlaceNewOrder" },

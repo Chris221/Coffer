@@ -97,6 +97,19 @@ local function negativeCat(ctx, alts)
   return "other"
 end
 
+-- One record for a loss: its category, and what was bought when that is known.
+local function negative(t, delta, ctx, alts)
+  local r = { t = t, d = delta, cat = negativeCat(ctx, alts) }
+  if ctx.kind == "auction" then
+    if r.cat == "ahdeposit" and ctx.depositItem then
+      r.item, r.n = ctx.depositItem, 1
+    elseif r.cat == "ahbuy" and ctx.buy then
+      r.item, r.n = ctx.buy.id, ctx.buy.n
+    end
+  end
+  return r
+end
+
 -- Money from one mail that is not an auction sale.
 local function mailRecord(t, copper, mail, alts)
   if mail.token then return { t = t, d = copper, cat = "token" } end
@@ -154,7 +167,7 @@ function Money.Attribute(delta, ctx, char, alts)
     local fee = -delta - attached
     if fee > 0 then out[#out + 1] = { t = t, d = -fee, cat = "postage" } end
   elseif delta < 0 then
-    out[1] = { t = t, d = delta, cat = negativeCat(ctx, alts) }
+    out[1] = negative(t, delta, ctx, alts)
   else
     local r = positive(out, t, delta, ctx, char or {}, alts)
     if r then out[#out + 1] = r end
