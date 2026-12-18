@@ -25,6 +25,8 @@ document covers only the multi-client part.
   training, quests, alt transfers, group coin shares.
 - Each client's own money flows land in the right place (table below) instead of "Other".
 - Gathering is recognised on every client and in every game language.
+- Items keep their origin and session through the warband bank, as they already do through bags,
+  the character bank and mail to alts (Chris's decision).
 - Releases tag all four clients on CurseForge, Wago and WoWInterface, and the daily Interface
   bump covers all four.
 
@@ -36,11 +38,20 @@ document covers only the multi-client part.
   that stays as it is.
 - Item upgrades, void storage, guild charters/tabards and similar one-off costs: they stay in
   "Other" spending.
+- Item origins through the guild bank (Chris's decision). Other players take from it, so items
+  deposited there leave Coffer's tracking; a guild-bank item later sold is an item-type estimate,
+  as today.
 
 ## Anti-goals (would make this a failure even if it works)
 
-- Any change to how Forever is tracked, other than the warband-bank fix below. Forever is the
-  client Chris plays daily; the existing 183 tests must keep passing unchanged in meaning.
+- Any change to how Forever is tracked outside the money-flow table below. Forever is the client
+  Chris plays daily. (My call, for Chris to check:) where Forever has one of the table's flows
+  (warband bank, guild bank, crafting orders, barber, and transmog or the Black Market if
+  present), it gets the same treatment as every other client, because the point is accuracy
+  everywhere. That changes some Forever figures on purpose: a guild-bank withdrawal, today Other
+  income and part of Cash in, becomes a transfer. Tests that pinned the old behavior (e.g. the
+  coin-share test with the guild banker open, test_events.lua) change to the new rule; every
+  other existing test keeps its meaning.
 - Shipping a client that hasn't been checked in game. Chris tests each client before release;
   Classic Era needs reinstalling first.
 - A Lua error on any client. Coffer must look things up before using them (feature detection),
@@ -74,7 +85,11 @@ document covers only the multi-client part.
 
 Gathering spells: Origin.lua knows only the classic-rank spell IDs (2366, 2575, 8613, 7620 …)
 plus English spell names as a fallback. Retail and Mists use other gathering spell IDs, and the
-English names fail on every non-English client, so gathered items would show as "(est.)".
+English names fail on every non-English client. An unrecognised gathering spell falls back to
+the loot source: herbs and ore from a node file under "Chests & containers" (GameObject GUID),
+skins under "Mob drops" (Creature GUID). The probe can't help find the missing IDs yet: it
+prints only the kind of a spell Coffer already recognised (`state.lastSpell.kind`), and
+`UNIT_SPELLCAST_SUCCEEDED` never writes a probe line.
 
 ## Approaches considered
 
@@ -113,8 +128,11 @@ Everything in the table's first rows is feature detection around code that exist
   numStacks. Era bids and buyouts (`PlaceAuctionBid`) are AH purchases, as now. Sale invoices,
   "A buyer has been found" lines, expired/cancelled mails and outbid refunds come by mail exactly
   as on Forever, so that code is shared.
-- **Gathering everywhere.** Add each client's gathering spell IDs to Origin.lua's table, collected
-  in game with `/coffer probe` (it prints the spell ID of each loot's spell). Replace the English
+- **Gathering everywhere.** First, make the probe able to collect them: with the probe on,
+  every player `UNIT_SPELLCAST_SUCCEEDED` writes a probe line with the spell ID and name, and
+  the loot line shows the most recent spell's ID and name even when Coffer doesn't recognise
+  it. Then add each client's gathering spell IDs to Origin.lua's table from Chris's probe
+  lines. Replace the English
   name table with names looked up at load time from the known IDs (`C_Spell.GetSpellName`, or
   `GetSpellInfo` where that is what the client has), so the name fallback works in every
   language. The GameObject-GUID check that already helps stays.
@@ -136,6 +154,24 @@ Everything in the table's first rows is feature detection around code that exist
 | Reforging | Mists | money spent while `FORGE_MASTER_OPENED` | **Spent: Reforging** |
 | Black Market AH | Retail, Mists, Forever if present | money spent while the Black Market window is open; outbid refunds by mail | **Spent: AH purchases** / refunds back as AH refunds, as for the normal AH |
 
+### Items through the warband bank (Retail, Forever)
+
+Today `Bags.BankIDs` (Bags.lua) counts the bags and the character bank tabs but not the warband
+bank tabs (`Enum.BagIndex.AccountBankTab_*`). An item a gatherer deposits there is dropped from
+their tally at the next reconcile, and the character who later takes it out and sells it gets an
+item-type guess with no session: "(est.)", credited to the selling session.
+
+Instead, the warband bank becomes an account-level holding place, like the transit Coffer already
+uses for items mailed to an alt: an item moved from a character's bags or bank into a warband tab
+keeps its origin and session in an account-wide pool; when any of Chris's characters moves it
+from the warband bank into their bags, it takes its origin and session from that pool. A sale
+then credits the original gathering session, on whichever character sells it. The pool is
+reconciled against the warband tabs' contents the way the bags are reconciled today, so items
+that leave the warband bank some other way (another account's character, a sale from the bank
+UI) are dropped from it rather than kept forever. Tests cover deposit, then withdraw on another
+character, then a sale that credits the gatherer's session; and a reconcile that drops items no
+longer there.
+
 New spent categories get a label and an icon in UI.lua like the existing ones. New transfer
 kinds show in the transfers line under the cards with their label.
 
@@ -151,9 +187,17 @@ kinds show in the transfers line under the cards with their label.
   a secret value on Retail is ignored, not stored; loading on every profile raises no error.
 - CI stays one Lua 5.4 job and one Lua 5.1 job running the whole suite.
 
-### In-game check before release (Chris, per client, with `/coffer probe` on)
+### In-game rounds (Chris, per client, with `/coffer probe` on)
 
-Loot a mob; gather herbs, ore, skins and fish (send me the probe lines so the spell IDs go in);
+(My call, for Chris to check.) Two rounds on each client. **Round 1, early**, as soon as the
+first build loads on every client (probe changes, TOC, feature detection): log in, gather a few
+herbs, ore, skins and fish, and send the probe lines. That collects the gathering spell IDs and
+smoke-tests loading on each client. Classic Era has to be reinstalled before round 1. **Round 2,
+before release**, with everything built: the full check below.
+
+#### Round 2 checklist
+
+Loot a mob; gather herbs, ore, skins and fish (each lands under its gathering activity);
 sell, buy and repair at a vendor; send and collect mail, including Open All with auction sales;
 post, cancel and buy on the auction house; take a flight; train a skill; trade with an alt; each
 client's own flows where the client has them; open the window and minimap tooltip; no Lua
@@ -165,6 +209,4 @@ errors (Snag). Classic Era must be reinstalled in Battle.net first.
   the guild bank, token purchase and Black Market functions in each client's UI source.
 - How the crafting-order commission reaches the crafter (direct payment or mail); recognise it
   wherever it arrives.
-- Whether Forever has guild banks, transmog or the Black Market in game: feature detection makes
-  this not matter.
 - Category keys, labels and icons for the new categories, following UI.lua's existing ones.
