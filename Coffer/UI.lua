@@ -20,6 +20,8 @@ Labels.spent = {
   postage = "Postage", cod = "COD paid", training = "Training", flight = "Flights", trade = "Trades",
   mail = "Mail", other = "Other",
 }
+Labels.transfers = { warband = "Warband bank", guild = "Guild bank" }
+
 -- Channels under an earned row. The other-income row's channels are spending categories seen
 -- with positive money: deposits back with an AH sale, outbid refunds.
 Labels.channels = {
@@ -214,6 +216,13 @@ function UI.Footer(view)
   local transfers
   if tin ~= 0 or tout ~= 0 then
     transfers = "Transfers: in " .. Money(tin) .. " / out " .. Money(tout)
+    for _, ch in ipairs({ "warband", "guild" }) do
+      local x = view.transfersBy and view.transfersBy[ch]
+      if x then
+        transfers = transfers .. " · " .. Labels.transfers[ch] .. " in " .. Money(x[1])
+          .. " / out " .. Money(x[2])
+      end
+    end
   end
   return line, transfers
 end

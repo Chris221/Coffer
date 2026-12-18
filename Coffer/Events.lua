@@ -16,6 +16,7 @@ local PROBE_CAP = 300
 local QUEST_WINDOW = 3     -- s: QUEST_TURNED_IN -> money / items
 local TAXI_WINDOW = 3      -- s: TakeTaxiNode -> the flight's money (the map closes before it lands)
 local LOOT_AFTER = 1       -- s: autoloot coins can land just after LOOT_CLOSED
+local BANK_MONEY_WINDOW = 3  -- s: a warband/guild bank gold call -> the money change
 local LEGACY_POST_WINDOW = 5  -- s: a legacy AH post owes a deposit this long after its call or latest evidence
 local TICK = 30
 
@@ -26,6 +27,7 @@ local state = {
   lastCast = nil,     -- { id, name, at }: the player's last spell cast, recognised or not (probe)
   context = {},       -- open windows: merchant, mail, auction, trade, taxi, trainer, loot, bank, tradeskill
   questAt = nil,
+  bankMoney = nil,    -- warband/guild bank gold moved: { at, ch = "warband" | "guild" }
   taxiAt = nil,       -- TakeTaxiNode called (the flight is paid after TAXIMAP_CLOSED)
   pendingLoot = {},   -- itemID -> { o, est, at } from the last loot windows
   lootOrigin = nil, lootClosedAt = nil,
@@ -120,6 +122,7 @@ end
 local function contextKind()
   endStaleMail()
   local t = now()
+  if state.bankMoney and t - state.bankMoney.at <= BANK_MONEY_WINDOW then return "bankmoney" end
   if state.questAt and t - state.questAt <= QUEST_WINDOW then return "quest" end
   for _, k in ipairs(CONTEXT_ORDER) do
     if state.context[k] then return k end
@@ -299,6 +302,7 @@ local function buildCtx(delta)
     repair = state.repair, ahAction = E.depositOwed() and "post" or nil, recipient = state.recipient, cod = state.cod,
     sendMoney = state.sendMoney,
     tradePartner = state.tradePartner, lootOrigin = state.lootOrigin,
+    bankCh = kind == "bankmoney" and state.bankMoney.ch or nil,
   }
   if kind == "merchant" and delta > 0 then ctx.sold = takeSold(delta) end
   if mails and #mails > 1 then
@@ -361,6 +365,7 @@ local function onMoney()
     end
     if delta < 0 and ctx.kind == "merchant" then state.repair = false end
     if delta < 0 and ctx.kind == "taxi" then state.taxiAt = nil end
+    state.bankMoney = nil
     -- One-shots belong to this money change only.
     state.recipient, state.cod, state.sendMoney = nil, nil, nil
     activity()

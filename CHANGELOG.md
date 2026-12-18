@@ -2,6 +2,7 @@
 
 ## Changes
 ### Unreleased
+- Gold moved to or from the warband bank or guild bank is a transfer, not spending or income
 - Classic Era and TBC Anniversary: auction listings, deposits and sales are tracked like on the other clients
 - Works on Retail, Mists of Pandaria Classic, Classic Era (with Hardcore and Season of Discovery) and Burning Crusade Anniversary, as well as WoW Forever
 - New icon, a gold chest on an emerald disc, now on the minimap button too

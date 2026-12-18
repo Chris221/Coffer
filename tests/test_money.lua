@@ -181,3 +181,10 @@ test("money: bought gear that was worn sells as gear at the full price", functio
   eq(r[1].d, 5382)
   eq(r[1].profit, nil)
 end)
+
+test("money: bank gold is one transfer record on the bank's channel, either sign", function()
+  local r = attr(-500, { kind = "bankmoney", bankCh = "warband" })
+  eq(#r, 1); eq(r[1].cat, "transfer"); eq(r[1].ch, "warband"); eq(r[1].d, -500)
+  r = attr(700, { kind = "bankmoney", bankCh = "guild" })
+  eq(#r, 1); eq(r[1].cat, "transfer"); eq(r[1].ch, "guild"); eq(r[1].d, 700)
+end)
