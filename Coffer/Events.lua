@@ -16,6 +16,7 @@ local PROBE_CAP = 300
 local QUEST_WINDOW = 3     -- s: QUEST_TURNED_IN -> money / items
 local TAXI_WINDOW = 3      -- s: TakeTaxiNode -> the flight's money (the map closes before it lands)
 local LOOT_AFTER = 1       -- s: autoloot coins can land just after LOOT_CLOSED
+local LEGACY_POST_WINDOW = 5  -- s: a legacy AH post owes a deposit this long after its call or latest evidence
 local TICK = 30
 
 local state = {
@@ -326,7 +327,7 @@ function E.legacyList(lp, n)
 end
 local function legacyOwed()
   local lp = state.legacyPost
-  return lp ~= nil and lp.charged < lp.total
+  return lp ~= nil and lp.charged < lp.total and now() - lp.at <= LEGACY_POST_WINDOW
 end
 function E.depositOwed() return state.posts > 0 or unchargedPending() ~= nil or legacyOwed() end
 function E.chargeDeposit()
@@ -335,7 +336,7 @@ function E.chargeDeposit()
   if p then p.charged = true return true end
   if legacyOwed() then
     local lp = state.legacyPost
-    lp.charged = lp.charged + 1
+    lp.charged, lp.at = lp.charged + 1, now()
     E.legacyList(lp, lp.charged)
     return true
   end

@@ -230,10 +230,14 @@ end
 -- stackSize, numStacks[, confirmed]) and no AUCTION_HOUSE_AUCTION_CREATED. The call can be refused
 -- for a confirmation popup (the UI re-sends it with confirmed = true, or sends nothing when the
 -- player cancels), so a call only makes a pending post: state.legacyPost. A stack is listed on
--- evidence that it went up: its deposit charge (E.chargeLegacy, Events.lua) or
+-- evidence that it went up: its deposit charge (the legacy branch of E.chargeDeposit, Events.lua) or
 -- AUCTION_MULTISELL_UPDATE(created, total). One rule: stacks listed = the most charges or
 -- creations seen so far, each stack listed when first seen. A post with no evidence is dropped
--- by the next PostAuction or when the window closes, with nothing listed.
+-- by the next PostAuction, AUCTION_HOUSE_POST_ERROR or when the window closes, with nothing listed.
+-- A post owes a deposit only within LEGACY_POST_WINDOW of its call or latest evidence (post.at), so
+-- a purchase after a cancelled confirmation is never taken for a deposit. A confirm re-send simply
+-- replaces the pending post with the same values; a deposit charge still lagging from an earlier
+-- post can count against the post that replaced it.
 -- The hook runs after PostAuction, when the sell slot may be empty: NEW_AUCTION_UPDATE keeps the
 -- item that was in it (GetAuctionSellItemInfo: name 1st, itemID 10th).
 function handlers.NEW_AUCTION_UPDATE()
@@ -245,8 +249,6 @@ end
 
 function hooks.PostAuction(startPrice, buyoutPrice, _, stackSize, numStacks)
   stackSize, numStacks = tonumber(plain(stackSize)), tonumber(plain(numStacks)) or 1
-  local lp = state.legacyPost
-  if lp and lp.listed == 0 then state.legacyPost = nil end  -- a confirm re-send is the same post
   if not stackSize or stackSize < 1 or numStacks < 1 then return end
   local item = state.sellItem
   if not item then
@@ -259,7 +261,7 @@ function hooks.PostAuction(startPrice, buyoutPrice, _, stackSize, numStacks)
   local per = (buyout and buyout > 0) and buyout or start
   per = per and per > 0 and math.floor(per / stackSize) or nil
   state.legacyPost = { id = item and item.id, name = item and (item.name or fullInfo(item.id)),
-    stackSize = stackSize, total = numStacks, price = per, listed = 0, charged = 0, created = 0 }
+    stackSize = stackSize, total = numStacks, price = per, listed = 0, charged = 0, created = 0, at = now() }
 end
 
 function handlers.AUCTION_MULTISELL_UPDATE(created, total)
@@ -267,24 +269,33 @@ function handlers.AUCTION_MULTISELL_UPDATE(created, total)
   created = tonumber(created)
   if not (lp and created) then return end
   lp.created = created
+  lp.at = now()
   E.legacyList(lp, created)
 end
 
--- Stacks that never went up (listed ahead of the evidence) come back; no more deposits are owed.
+-- Stacks that never went up come back. The post keeps owing the deposits of the stacks that did
+-- (total = went), as one can be charged just after the failure.
 function handlers.AUCTION_MULTISELL_FAILURE()
   local lp = state.legacyPost
-  state.legacyPost = nil
   if not lp then return end
+  local went = math.max(lp.created, lp.charged)
   local char = charData()
-  local missing = lp.listed - lp.created
-  if lp.id and char and missing > 0 then ns.Tally.Unlist(char, lp.id, missing * lp.stackSize) end
+  if lp.id and char and lp.listed > went then
+    ns.Tally.Unlist(char, lp.id, (lp.listed - went) * lp.stackSize)
+    lp.listed = went
+  end
+  lp.total, lp.at = went, now()
 end
 
 local function refused()
   table.remove(state.pendingPosts, 1)
 end
 handlers.AUCTION_HOUSE_SHOW_ERROR = refused
-handlers.AUCTION_HOUSE_POST_ERROR = refused
+function handlers.AUCTION_HOUSE_POST_ERROR()
+  refused()
+  local lp = state.legacyPost
+  if lp and lp.listed == 0 then state.legacyPost = nil end
+end
 
 -- The client stopped the post to ask for confirmation: it has not gone up. Only a post stopped
 -- this way is sent again by its Confirm, so a Post + Confirm pair is one post.
