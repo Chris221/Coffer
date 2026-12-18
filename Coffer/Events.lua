@@ -465,10 +465,12 @@ function E.RealmName()
   return server or "Forever"
 end
 
--- The clock for the report context: time of day from the game, else the OS.
-local function clock(t)
-  return ask(E.api.date, "%H:%M:%S", t) or os.date("%H:%M:%S", t)
+-- Report times: formatted by the game's date function, else the OS.
+local function fmt(f, t)
+  return ask(E.api.date, f, t) or os.date(f, t)
 end
+local function clock(t) return fmt("%m-%d %H:%M:%S", t) end
+local function stamp(t) return fmt("%Y-%m-%d %H:%M", t) end
 
 -- The text Snag attaches to a Coffer report.
 function E.ContextText()
@@ -479,6 +481,8 @@ function E.ContextText()
     interface = tonumber((select(4, ask(api.GetBuildInfo)))),
     probe = state.probe,
     clock = clock,
+    now = tonumber(ask(api.time)),
+    stamp = stamp,
   })
 end
 

@@ -43,7 +43,11 @@ local function tail(list, text, out)
 end
 
 local function gold(e, at)
+  local item = tonumber(e.item)
   return at .. " gold " .. tostring(tonumber(e.d) or 0) .. " " .. tostring(e.cat or "?")
+    .. (item and item ~= 0 and (" item " .. item) or "")
+    .. (e.o and (" " .. tostring(e.o)) or "")
+    .. (e.est and " (guess)" or "")
 end
 
 local function pickup(e, at)
@@ -54,8 +58,10 @@ end
 function Report.Context(db, opts)
   opts = opts or {}
   db = db or {}
-  local lines = { string.format("Coffer %s on %s (%s), probe %s", tostring(opts.version or "?"),
-    Report.Client(opts.interface), tostring(opts.interface or "?"), opts.probe and "on" or "off") }
+  local summary = string.format("Coffer %s on %s (%s), probe %s", tostring(opts.version or "?"),
+    Report.Client(opts.interface), tostring(opts.interface or "?"), opts.probe and "on" or "off")
+  if opts.now and opts.stamp then summary = summary .. ", at " .. tostring(opts.stamp(opts.now)) end
+  local lines = { summary }
   local all = {}
   tail(db.events, gold, all)
   tail(db.recentPickups, pickup, all)
@@ -65,7 +71,7 @@ function Report.Context(db, opts)
     if a.t ~= b.t then return a.t < b.t end
     return a.seq < b.seq
   end)
-  local clock = opts.clock or function(t) return os.date("%H:%M:%S", t) end
+  local clock = opts.clock or function(t) return os.date("%m-%d %H:%M:%S", t) end
   for _, r in ipairs(all) do lines[#lines + 1] = r.text(r.e, clock(r.t)) end
   return table.concat(lines, "\n")
 end
