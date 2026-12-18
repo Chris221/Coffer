@@ -855,7 +855,7 @@ function UI.ButtonLines(view)
   return out
 end
 
-local BUTTON_ICON = "Interface\\Icons\\INV_Misc_Coin_02"
+local BUTTON_ICON = "Interface\\AddOns\\Coffer\\Media\\icon"
 
 -- The minimap button, through LibDataBroker + LibDBIcon (embedded), so it sits with the other
 -- addon buttons and in any broker display (Titan Panel). Its position and hidden flag live in

@@ -1,6 +1,9 @@
 # Coffer
 
 ## Changes
+### Unreleased
+- New icon, a gold chest rising out of an emerald disc, now on the minimap button too
+
 ### Changes in 1.0.0
 - First release, for WoW Forever (Interface 16001)
 - Shows what earned your gold, grouped by activity (herbing, mining, mob drops, quests, looted coin, flipping, and Other income for gold from other players and refunds), with the channel it came in by (AH, vendor) and the items behind it
