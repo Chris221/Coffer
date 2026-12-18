@@ -23,6 +23,7 @@ local LOOT_AFTER = 1       -- s: autoloot coins can land just after LOOT_CLOSED
 local BANK_MONEY_WINDOW = 3  -- s: a warband/guild bank gold call -> the money change
 local LEGACY_POST_WINDOW = 5  -- s: a legacy AH post owes a deposit this long after its call or latest evidence
 E.BUY_WINDOW = 10          -- s: an AH purchase call -> the money it takes
+E.CANCEL_WINDOW = 10       -- s: an auction cancelled -> its item back in the bags
 local TICK = 30
 
 local state = {
@@ -42,6 +43,7 @@ local state = {
   buys = {},          -- itemID -> { cost } bought at the open merchant
   repair = false, lastSpend = nil,
   ahBuy = nil,        -- the AH purchase under way: { id, n, total, at } (Hooks.lua: buying)
+  cancels = {},       -- itemID -> { n, at }: auctions cancelled, their items not back yet
   posts = 0,          -- deposits owed by created AH posts, not charged yet
   postIDs = {},       -- the item of each of those deposits, in step with posts (FIFO)
   pendingPosts = {},  -- posts sent, not yet answered: { id, name, n, price, owed, charged } (FIFO)
@@ -632,6 +634,7 @@ end
 handlers.MAIL_CLOSED = clearMail
 function handlers.AUCTION_HOUSE_CLOSED()
   state.posts, state.postIDs, state.pendingPosts, state.warnedPost = 0, {}, {}, nil
+  state.cancels, state.ahBuy = {}, nil
   state.legacyPost, state.sellItem = nil, nil
   state.tokenBuy = nil -- the token buy dialog closes with the auction house
 end
@@ -809,6 +812,7 @@ E.HOOK_TARGETS = {
   { owner = "C_AuctionHouse", name = "ConfirmPostItem" }, { owner = "C_AuctionHouse", name = "ConfirmPostCommodity" },
   { owner = "C_AuctionHouse", name = "StartCommoditiesPurchase" },
   { owner = "C_AuctionHouse", name = "ConfirmCommoditiesPurchase" }, { owner = "C_AuctionHouse", name = "PlaceBid" },
+  { owner = "C_AuctionHouse", name = "CancelAuction" },
   { name = "PostAuction" }, { name = "PlaceAuctionBid" },
   { owner = "C_Bank", name = "DepositMoney" }, { owner = "C_Bank", name = "WithdrawMoney" },
   { name = "DepositGuildBankMoney" }, { name = "WithdrawGuildBankMoney" },

@@ -567,6 +567,20 @@ function Bags.Pickup(char, itemID, n)
     local b = st.buys[itemID]
     if b then return add("bought", n, { cost = b.cost }) end
   elseif kind == "auction" then
+    -- A cancelled auction coming back (Forever may return it straight to the bags).
+    local c = st.cancels and st.cancels[itemID]
+    if c and t - c.at <= ns.Events.CANCEL_WINDOW then
+      local back = math.min(n, c.n)
+      c.n = c.n - back
+      if c.n <= 0 then st.cancels[itemID] = nil end
+      local left = unlist(char, itemID, back)
+      if st.probe then
+        E.probe(string.format("cancelled auction back: item %d x%d, %d from listed", itemID, back, back - left))
+      end
+      guess(left)
+      n = n - back
+      if n <= 0 then return end
+    end
     local rest = fromLot(n)
     if rest < n then st.lastSpend = nil end
     if rest <= 0 then return end
