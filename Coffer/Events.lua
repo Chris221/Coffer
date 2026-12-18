@@ -34,6 +34,8 @@ local state = {
   posts = 0,          -- AH posts created whose deposit has not been charged yet
   pendingPosts = {},  -- posts sent, not yet answered: { id, name, n, charged } (FIFO)
   warnedPost = nil,
+  legacyPost = nil,   -- a multi-stack legacy AH post under way: { id, stackSize, total, created }
+  legacyAsked = nil,  -- the last legacy post's arguments, to tell a confirmed re-send from a new post
   mailStage = nil,    -- mail to an alt waiting for MAIL_SEND_SUCCESS: { key, items = { {id, n} } }
   mailQueue = {},     -- inbox money takes waiting for their money: { money, invoice = ... } or { money, sender = ... }
   mailTake = nil,     -- last inbox item take: { at, ahReturn, buyCost, alt }
@@ -471,7 +473,10 @@ local function clearMail()
 end
 handlers.MAIL_SHOW = clearMail
 handlers.MAIL_CLOSED = clearMail
-function handlers.AUCTION_HOUSE_CLOSED() state.posts, state.pendingPosts, state.warnedPost = 0, {}, nil end
+function handlers.AUCTION_HOUSE_CLOSED()
+  state.posts, state.pendingPosts, state.warnedPost = 0, {}, nil
+  state.legacyPost, state.legacyAsked = nil, nil
+end
 
 -- Bank: refresh the stored bank counts (and the bag baseline) while it is open.
 local function bankChanged()
