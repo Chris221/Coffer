@@ -188,3 +188,11 @@ test("money: bank gold is one transfer record on the bank's channel, either sign
   r = attr(700, { kind = "bankmoney", bankCh = "guild" })
   eq(#r, 1); eq(r[1].cat, "transfer"); eq(r[1].ch, "guild"); eq(r[1].d, 700)
 end)
+
+test("money: negative deltas at transmog, barber, reforge and Black Market", function()
+  local function cat(delta, ctx) return attr(delta, ctx, {}, isAlt)[1].cat end
+  eq(cat(-50, { kind = "transmog" }), "transmog")
+  eq(cat(-50, { kind = "barber" }), "barber")
+  eq(cat(-50, { kind = "reforge" }), "reforge")
+  eq(cat(-50, { kind = "blackmarket" }), "ahbuy")
+end)
