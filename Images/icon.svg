@@ -1,19 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Coffer icon (also the minimap button). Export: magick -background none Images/icon.svg -resize 1024x1024 -depth 8 Images/icon.png; magick Images/icon.png -resize 64x64 -define tga:compression=none Coffer/Media/icon.tga -->
   <defs>
     <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd970"/><stop offset="1" stop-color="#e3a024"/></linearGradient>
-    <radialGradient id="disc" cx="50%" cy="70%" r="60%"><stop offset="0" stop-color="#21796b"/><stop offset="1" stop-color="#0b332d"/></radialGradient>
+    <radialGradient id="disc" cx="50%" cy="40%" r="60%"><stop offset="0" stop-color="#21796b"/><stop offset="1" stop-color="#0b332d"/></radialGradient>
   </defs>
-  <!-- Coffer icon (also the minimap button). Export: magick -background none Images/icon.svg -resize 1024x1024 Images/icon.png; magick Images/icon.png -resize 64x64 -define tga:compression=none Coffer/Media/icon.tga -->
-  <!-- emerald disc, set low so the chest's lid rises out of it -->
-  <circle cx="512" cy="600" r="410" fill="url(#disc)"/>
-  <circle cx="512" cy="600" r="374" fill="none" stroke="#c99a3c" stroke-width="9" opacity="0.45"/>
-  <g transform="translate(512 110) scale(1.2) translate(-512 -250)">
-    <!-- dark outline that separates the chest from the disc where they overlap -->
+  <!-- emerald disc with a thin bronze ring; the gold chest sits centred inside it -->
+  <circle cx="512" cy="512" r="500" fill="url(#disc)"/>
+  <circle cx="512" cy="512" r="460" fill="none" stroke="#c99a3c" stroke-width="10" opacity="0.45"/>
+  <g transform="translate(512 222) scale(1.15) translate(-512 -250)">
     <g fill="#0b332d" stroke="#0b332d" stroke-width="40" stroke-linejoin="round">
       <path d="M270 470 L270 420 Q270 250 512 250 Q754 250 754 420 L754 470 Z"/>
       <rect x="258" y="494" width="508" height="262" rx="26"/>
     </g>
-    <!-- the chest: domed lid, body, two straps, lock plate -->
     <path d="M270 470 L270 420 Q270 250 512 250 Q754 250 754 420 L754 470 Z" fill="url(#gold)"/>
     <rect x="258" y="494" width="508" height="262" rx="26" fill="url(#gold)"/>
     <path d="M392 262 Q378 340 378 470 M632 262 Q646 340 646 470" stroke="#0d3c36" stroke-width="26" fill="none"/>
