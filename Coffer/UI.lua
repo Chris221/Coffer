@@ -18,7 +18,7 @@ Labels.origins = {
 Labels.spent = {
   vendorbuy = "Vendor purchases", repair = "Repairs", ahdeposit = "AH deposits", ahbuy = "AH purchases",
   postage = "Postage", cod = "COD paid", training = "Training", flight = "Flights", trade = "Trades",
-  mail = "Mail", other = "Other",
+  mail = "Mail", other = "Other", transmog = "Transmog", barber = "Barber", reforge = "Reforging",
 }
 Labels.transfers = { warband = "Warband bank", guild = "Guild bank" }
 
@@ -44,7 +44,8 @@ Labels.icons = {
   ["spent:postage"] = I .. "INV_Letter_15", ["spent:cod"] = I .. "INV_Letter_08",
   ["spent:training"] = I .. "INV_Misc_Book_09", ["spent:flight"] = I .. "Ability_Mount_Gryphon_01",
   ["spent:trade"] = I .. "INV_Misc_Bag_07", ["spent:mail"] = I .. "INV_Letter_15",
-  ["spent:other"] = FALLBACK_ICON,
+  ["spent:transmog"] = I .. "INV_Chest_Cloth_17", ["spent:barber"] = I .. "INV_Misc_Comb_02",
+  ["spent:reforge"] = I .. "INV_Misc_Gem_01", ["spent:other"] = FALLBACK_ICON,
 }
 -- Bar colour per activity ({r, g, b}); spending bars share one muted red.
 Labels.colors = {

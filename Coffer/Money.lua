@@ -88,6 +88,10 @@ local function negativeCat(ctx, alts)
   if k == "trade" then return isAlt(alts, ctx.tradePartner) and "transfer" or "trade" end
   if k == "taxi" then return "flight" end
   if k == "trainer" then return "training" end
+  if k == "transmog" then return "transmog" end
+  if k == "barber" then return "barber" end
+  if k == "reforge" then return "reforge" end
+  if k == "blackmarket" then return "ahbuy" end
   return "other"
 end
 

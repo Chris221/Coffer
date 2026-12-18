@@ -108,7 +108,7 @@ end
 E.probe = probe
 
 -- Current money context.
-local CONTEXT_ORDER = { "merchant", "mail", "auction", "trade", "trainer", "taxi", "loot" }
+local CONTEXT_ORDER = { "merchant", "mail", "auction", "trade", "trainer", "taxi", "loot", "transmog", "barber", "reforge", "blackmarket" }
 -- WoW: Forever can shut the mailbox with no MAIL_CLOSED (walking from it straight to an
 -- auctioneer, say), so a mail visit also ends when the client says the mailbox is not open.
 local function endStaleMail()
@@ -487,6 +487,10 @@ local OPEN = {
   TRAINER_SHOW = { "trainer", true }, TRAINER_CLOSED = { "trainer", false },
   BANKFRAME_OPENED = { "bank", true }, BANKFRAME_CLOSED = { "bank", false },
   TRADE_SKILL_SHOW = { "tradeskill", true }, TRADE_SKILL_CLOSE = { "tradeskill", false },
+  TRANSMOGRIFY_OPEN = { "transmog", true }, TRANSMOGRIFY_CLOSE = { "transmog", false },
+  BARBER_SHOP_OPEN = { "barber", true }, BARBER_SHOP_CLOSE = { "barber", false },
+  FORGE_MASTER_OPENED = { "reforge", true }, FORGE_MASTER_CLOSED = { "reforge", false },
+  BLACK_MARKET_OPEN = { "blackmarket", true }, BLACK_MARKET_CLOSE = { "blackmarket", false },
 }
 
 local function clearMerchant() state.sold, state.buys, state.repair = {}, {}, false end
@@ -521,6 +525,7 @@ handlers.PLAYERREAGENTBANKSLOTS_CHANGED = bankChanged
 local NPC_CLOSE = {
   merchant = "MERCHANT_CLOSED", mail = "MAIL_CLOSED", auction = "AUCTION_HOUSE_CLOSED",
   taxi = "TAXIMAP_CLOSED", trainer = "TRAINER_CLOSED", bank = "BANKFRAME_CLOSED",
+  transmog = "TRANSMOGRIFY_CLOSE", reforge = "FORGE_MASTER_CLOSED", blackmarket = "BLACK_MARKET_CLOSE",
 }
 
 -- Dispatch: window flag first, then the handler. No pcall: errors must surface.
