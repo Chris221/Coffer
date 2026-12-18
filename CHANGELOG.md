@@ -8,6 +8,7 @@
 - New icon, a gold chest on an emerald disc, now on the minimap button too
 - Gathering (herbing, mining, skinning, fishing, opening) is recognised in every game language, and on clients whose gathering spell IDs Coffer does not list
 - Transmog, barber, reforging and Black Market spending get their own lines under Spent
+- WoW Token purchases and sales, crafting-order fees and refunds, and crafting-order commissions (under Crafted)
 
 ### Changes in 1.0.0
 - First release, for WoW Forever (Interface 16001)

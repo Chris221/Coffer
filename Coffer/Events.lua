@@ -15,6 +15,9 @@ local PREFIX = "|cffffd100Coffer probe:|r"
 local PROBE_CAP = 300
 local QUEST_WINDOW = 3     -- s: QUEST_TURNED_IN -> money / items
 local TAXI_WINDOW = 3      -- s: TakeTaxiNode -> the flight's money (the map closes before it lands)
+local TOKEN_WINDOW = 5     -- s: a WoW Token purchase event -> the gold taken
+local ORDER_WINDOW = 5     -- s: PlaceNewOrder -> the crafting order's fee
+local AUCTIONABLE_TOKEN_ITEM_ID = 122270  -- the tradable WoW Token (Blizzard_AuctionHouseUtil.lua)
 local LOOT_AFTER = 1       -- s: autoloot coins can land just after LOOT_CLOSED
 local BANK_MONEY_WINDOW = 3  -- s: a warband/guild bank gold call -> the money change
 local LEGACY_POST_WINDOW = 5  -- s: a legacy AH post owes a deposit this long after its call or latest evidence
@@ -28,6 +31,8 @@ local state = {
   context = {},       -- open windows: merchant, mail, auction, trade, taxi, trainer, loot, bank, tradeskill
   questAt = nil,
   bankMoney = nil,    -- warband/guild bank gold moved: { at, ch = "warband" | "guild" }
+  tokenAt = nil,      -- a WoW Token purchase was confirmed or answered
+  orderAt = nil,      -- a crafting order was placed (C_CraftingOrders.PlaceNewOrder)
   taxiAt = nil,       -- TakeTaxiNode called (the flight is paid after TAXIMAP_CLOSED)
   pendingLoot = {},   -- itemID -> { o, est, at } from the last loot windows
   lootOrigin = nil, lootClosedAt = nil,
@@ -164,7 +169,15 @@ local function fullInfo(id)
   return ask((api.C_Item and api.C_Item.GetItemInfo) or api.GetItemInfo, id)
 end
 
+E.TOKEN_ITEM_ID = AUCTIONABLE_TOKEN_ITEM_ID
 E.itemInfo, E.fullInfo = itemInfo, fullInfo
+
+-- Spending inside a short window opened by the client (a token purchase, a placed crafting order),
+-- whichever window is open at the money change. Nil outside them.
+local function spendWindow(t)
+  if state.tokenAt and t - state.tokenAt <= TOKEN_WINDOW then return "token" end
+  if state.orderAt and t - state.orderAt <= ORDER_WINDOW then return "craftorder" end
+end
 
 function E.guess(id)
   local _, class, sub = itemInfo(id)
@@ -292,7 +305,7 @@ local function isCoinShare(kind)
 end
 
 local function buildCtx(delta)
-  local kind = contextKind()
+  local kind = delta < 0 and spendWindow(now()) or contextKind()
   local mails = kind == "mail" and delta > 0 and takeMails(delta) or nil
   if delta > 0 and not mails and isCoinShare(kind) then
     return { kind = "loot", now = epoch(), session = state.session.id, lootOrigin = "mob", share = true }
@@ -309,7 +322,7 @@ local function buildCtx(delta)
     ctx.mails = mails
   elseif mails then
     local m = mails[1]
-    ctx.invoice, ctx.sender, ctx.ahRefund = m.invoice, m.sender, m.ahRefund
+    ctx.invoice, ctx.sender, ctx.ahRefund, ctx.token, ctx.craft = m.invoice, m.sender, m.ahRefund, m.token, m.craft
   end
   return ctx
 end
@@ -365,6 +378,8 @@ local function onMoney()
     end
     if delta < 0 and ctx.kind == "merchant" then state.repair = false end
     if delta < 0 and ctx.kind == "taxi" then state.taxiAt = nil end
+    if delta < 0 and ctx.kind == "token" then state.tokenAt = nil end
+    if delta < 0 and ctx.kind == "craftorder" then state.orderAt = nil end
     state.bankMoney = nil
     -- One-shots belong to this money change only.
     state.recipient, state.cod, state.sendMoney = nil, nil, nil
@@ -373,6 +388,11 @@ local function onMoney()
   char.lastMoney = money
 end
 handlers.PLAYER_MONEY = onMoney
+
+-- WoW Token bought with gold: the confirm popup and the server's answer each open the window.
+local function tokenBuy() state.tokenAt = now() end
+handlers.TOKEN_BUY_CONFIRM_REQUIRED = tokenBuy
+handlers.TOKEN_BUY_RESULT = tokenBuy
 
 -- The realm part of character keys. WoW: Forever's GetRealmName() answers "" (GoldCap notes it in
 -- Core/ForeverScan.lua), so fall back to the server number in the player's GUID

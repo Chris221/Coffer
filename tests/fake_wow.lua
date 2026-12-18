@@ -13,6 +13,7 @@ local ITEMS = {
   [4470] = { name = "Simple Wood", class = 7, sub = 11, quality = 1, sell = 5 },
   [2318] = { name = "Light Leather", class = 7, sub = 6, quality = 1, sell = 15 },
   [4865] = { name = "Ruined Pelt", class = 15, sub = 0, quality = 0, sell = 3 },
+  [122270] = { name = "WoW Token", class = 15, sub = 0, quality = 8, sell = 0 },
   [13057] = { name = "Bloodpike", class = 2, sub = 6, quality = 3, sell = 5382 },
 }
 
