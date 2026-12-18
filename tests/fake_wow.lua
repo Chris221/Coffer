@@ -60,10 +60,11 @@ function client_api(name)
     TakeTaxiNode = noop,
   }
   local function modernAH()
-    a.C_AuctionHouse = fns({ "PostItem", "PostCommodity", "ConfirmPostItem", "ConfirmPostCommodity" })
+    a.C_AuctionHouse = fns({ "PostItem", "PostCommodity", "ConfirmPostItem", "ConfirmPostCommodity",
+      "StartCommoditiesPurchase", "ConfirmCommoditiesPurchase", "PlaceBid", "CancelAuction" })
   end
   local function guildBank() a.DepositGuildBankMoney = noop; a.WithdrawGuildBankMoney = noop end
-  local function legacyAH() a.PostAuction = noop; a.GetAuctionSellItemInfo = noop end
+  local function legacyAH() a.PostAuction = noop; a.GetAuctionSellItemInfo = noop; a.PlaceAuctionBid = noop end
   local function classicBags(bankBags)
     a.Enum = { BagIndex = bagIndex(false) }
     a.NUM_BAG_SLOTS, a.NUM_BANKBAGSLOTS, a.BANK_CONTAINER = 4, bankBags, -1
@@ -217,6 +218,25 @@ function new_world(opts)
       elseif type(v) == "table" and type(api[k]) == "table" then
         for k2, v2 in pairs(v) do if api[k][k2] == nil then api[k][k2] = v2 end end
       end
+    end
+  end
+
+  -- The auction house's own lists: w.auctions (auctionID -> { id }) for a modern bid, w.browse
+  -- (index -> { id, count }) for a legacy one, w.owned ({ OwnedAuctionInfo }) for the player's own.
+  w.auctions, w.browse, w.owned = {}, {}, {}
+  if api.C_AuctionHouse then
+    api.C_AuctionHouse.GetAuctionInfoByID = function(id)
+      local a = w.auctions[id]
+      if a then return { itemKey = { itemID = a.id } } end
+    end
+    api.C_AuctionHouse.GetNumOwnedAuctions = function() return #w.owned end
+    api.C_AuctionHouse.GetOwnedAuctionInfo = function(i) return w.owned[i] end
+  end
+  if api.PostAuction then
+    api.GetAuctionItemInfo = function(list, i)
+      local b = list == "list" and w.browse[i]
+      if not b then return nil end
+      return ITEMS[b.id].name, 0, b.count, 1, true, 1, "", 0, 0, 0, 0, false, nil, "Seller", nil, 0, b.id, true
     end
   end
 
