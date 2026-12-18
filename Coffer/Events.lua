@@ -611,9 +611,27 @@ function E.SystemFilter(_, _, msg, ...)
   return false
 end
 
--- Wire up inside the game. Called by Hooks.lua, the last file, once every handler exists.
+-- Every function Wire hooks, in the game's own tables. owner = the table's name in the client
+-- (omitted for a global function); a client without the owner or the function is skipped. The hook
+-- handler is hooks[name]; a target with no handler yet is harmless (E.RunHook returns).
+E.HOOK_TARGETS = {
+  { name = "BuyMerchantItem" }, { name = "PickupMerchantItem" }, { name = "RepairAllItems" },
+  { name = "TakeInboxMoney" }, { name = "TakeInboxItem" }, { name = "AutoLootMailItem" },
+  { name = "SetSendMailMoney" }, { name = "SendMail" }, { name = "TakeTaxiNode" },
+  { owner = "C_MerchantFrame", name = "SellAllJunkItems" },
+  { owner = "C_AuctionHouse", name = "PostItem" }, { owner = "C_AuctionHouse", name = "PostCommodity" },
+  { owner = "C_AuctionHouse", name = "ConfirmPostItem" }, { owner = "C_AuctionHouse", name = "ConfirmPostCommodity" },
+  { name = "PostAuction" },
+  { owner = "C_Bank", name = "DepositMoney" }, { owner = "C_Bank", name = "WithdrawMoney" },
+  { name = "DepositGuildBankMoney" }, { name = "WithdrawGuildBankMoney" },
+  { owner = "C_CraftingOrders", name = "PlaceNewOrder" }, { owner = "C_CraftingOrders", name = "FulfillOrder" },
+}
+
+-- Wire up inside the game. Called by Hooks.lua, the last file, once every handler exists. Reads the
+-- game through E.api so a test can wire against any client's set of functions.
 function E.Wire()
-  local frame = _G.CreateFrame("Frame")
+  local api = E.api
+  local frame = api.CreateFrame("Frame")
   ns.frame = frame
   local function try(event) return pcall(frame.RegisterEvent, frame, event) end
   for event in pairs(handlers) do try(event) end
@@ -622,25 +640,20 @@ function E.Wire()
 
   local function hook(tbl, name)
     if type(tbl) == "table" and type(tbl[name]) == "function" then
-      _G.hooksecurefunc(tbl, name, function(...) E.RunHook(name, ...) end)
+      api.hooksecurefunc(tbl, name, function(...) E.RunHook(name, ...) end)
     end
   end
   -- One UseContainerItem hook only, so a global wrapper over C_Container cannot count a sale twice.
-  if _G.C_Container and type(_G.C_Container.UseContainerItem) == "function" then
-    hook(_G.C_Container, "UseContainerItem")
+  if api.C_Container and type(api.C_Container.UseContainerItem) == "function" then
+    hook(api.C_Container, "UseContainerItem")
   else
-    hook(_G, "UseContainerItem")
+    hook(api, "UseContainerItem")
   end
-  for _, name in ipairs({ "BuyMerchantItem", "PickupMerchantItem", "RepairAllItems", "TakeInboxMoney",
-      "TakeInboxItem", "AutoLootMailItem", "SetSendMailMoney", "SendMail", "TakeTaxiNode" }) do
-    hook(_G, name)
+  for _, t in ipairs(E.HOOK_TARGETS) do
+    hook(t.owner and api[t.owner] or api, t.name)
   end
-  hook(_G.C_MerchantFrame, "SellAllJunkItems")
-  for _, name in ipairs({ "PostItem", "PostCommodity", "ConfirmPostItem", "ConfirmPostCommodity" }) do
-    hook(_G.C_AuctionHouse, name)
-  end
-  if type(_G.ChatFrame_AddMessageEventFilter) == "function" then
-    _G.ChatFrame_AddMessageEventFilter("CHAT_MSG_SYSTEM", E.SystemFilter)
+  if type(api.ChatFrame_AddMessageEventFilter) == "function" then
+    api.ChatFrame_AddMessageEventFilter("CHAT_MSG_SYSTEM", E.SystemFilter)
   end
 
   registerSlash()

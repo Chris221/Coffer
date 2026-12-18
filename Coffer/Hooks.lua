@@ -303,4 +303,4 @@ function handlers.MAIL_FAILED()
   state.mailStage, state.recipient, state.sendMoney = nil, nil, nil
 end
 
-if _G.CreateFrame then E.Wire() end
+if E.api.CreateFrame then E.Wire() end
