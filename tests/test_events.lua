@@ -1515,3 +1515,107 @@ test("events: crafting orders: refund reasons 1, 3, 4 are refunds; reason 0 and 
     eq(w:events(c[2])[1].o, nil)
   end
 end)
+
+-- Warband bank (Retail and Forever): items keep their origin through the account-wide pool.
+local function herbs(w, n)
+  w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 2366)
+  loot(w, { { id = 765, n = n, guid = "GameObject-0-1-2-3-4-5" } })
+  w:add(765, n)
+  w:fire("LOOT_CLOSED")
+end
+local function poolHeld(w, id)
+  local n = 0
+  for _, e in ipairs(w:db().warband and w:db().warband[id] or {}) do n = n + e.n end
+  return n
+end
+
+test("warband items: herbs deposited by one character keep their origin for another", function()
+  local w = new_world({ client = "retail", money = 0 })
+  w:login()
+  herbs(w, 5)
+  local sid = w:session().id
+  w:wait(10)
+  w:fire("BANKFRAME_OPENED")
+  w:deposit(765, 5)
+  w:fire("BANKFRAME_CLOSED")
+  eq(w:char().tally.bags[765], nil, "the herbs left Mainy's tally")
+  eq(w:db().warband[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } })
+
+  local b = new_world({ client = "retail", db = w:db(), name = "Banky", warband = w.warband, money = 0 })
+  b:login()
+  truthy(b:session().id ~= sid, "Banky has a session of its own")
+  b:fire("BANKFRAME_OPENED")
+  b:withdraw(765, 5)
+  b:fire("BANKFRAME_CLOSED")
+  eq(b:char().tally.bags[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } })
+  eq(b:db().warband[765], nil, "the pool gave them up")
+  b:fire("MERCHANT_SHOW")
+  b:sell(765)
+  b:fire("MERCHANT_CLOSED")
+  local sale = b:events("vendor")
+  eq(#sale, 1)
+  eq(sale[1].o, "herbing")
+  eq(sale[1].s, sid)
+  eq(sale[1].est, nil)
+  eq(sale[1].d, 25)
+end)
+
+test("warband items: a reconcile drops pool items no longer there", function()
+  local w = new_world({ client = "retail", money = 0 })
+  w:login()
+  herbs(w, 5)
+  local sid = w:session().id
+  w:fire("BANKFRAME_OPENED")
+  w:deposit(765, 5)
+  w:fire("BANKFRAME_CLOSED")
+  eq(poolHeld(w, 765), 5)
+  -- Changed where Coffer could not see it: 3 herbs gone, 3 Linen Cloth that never went through it.
+  eq(w.warband[1].id, 765)
+  w.warband[1].n = 2
+  w.warband[2] = { id = 2589, n = 3 }
+  w:wait(60)
+  w:fire("BANKFRAME_OPENED")
+  eq(w:db().warband[765], { { o = "herbing", n = 2, s = sid, c = "Mainy-Realm" } })
+  eq(w:db().warband[2589][1].n, 3)
+  eq(w:db().warband[2589][1].est, true, "what the pool never saw is a guess")
+  eq(w:db().warbandCounts, { [765] = 2, [2589] = 3 })
+  w:fire("BANKFRAME_CLOSED")
+end)
+
+test("warband items: an unreadable warband bank leaves the pool alone", function()
+  local w = new_world({ client = "retail", money = 0 })
+  w:login()
+  herbs(w, 5)
+  w:fire("BANKFRAME_OPENED")
+  w:deposit(765, 5)
+  w:fire("BANKFRAME_CLOSED")
+  eq(poolHeld(w, 765), 5)
+  local pool = deepcopy(w:db().warband)
+  local slots = w.api.C_Container.GetContainerNumSlots
+  w.api.C_Container.GetContainerNumSlots = function(bag)
+    if bag == 12 then return nil end
+    return slots(bag)
+  end
+  w:wait(60)
+  w:fire("BANKFRAME_OPENED")
+  w:withdraw(765, 5)
+  w:fire("BANKFRAME_CLOSED")
+  eq(w:db().warband, pool, "pool unchanged")
+  eq(w:db().warbandCounts, { [765] = 5 }, "last seen warband kept")
+  eq(w:char().bagCounts[765], 5, "the bags are still followed")
+end)
+
+test("warband items: a client without a warband bank keeps the bank as before", function()
+  local w = new_world({ client = "mists", money = 0 })
+  w:login()
+  herbs(w, 5)
+  local sid = w:session().id
+  w:fire("BANKFRAME_OPENED")
+  w:remove(765, 2) -- into the character bank
+  w:fire("BANKFRAME_CLOSED")
+  eq(w:db().warband, nil, "no pool")
+  eq(w:db().warbandCounts, nil)
+  eq(w:char().bankCounts, {})
+  eq(w:char().bagCounts, { [765] = 3 })
+  eq(w:char().tally.bags[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } })
+end)
