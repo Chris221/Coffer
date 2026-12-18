@@ -465,6 +465,45 @@ function E.RealmName()
   return server or "Forever"
 end
 
+-- The clock for the report context: time of day from the game, else the OS.
+local function clock(t)
+  return ask(E.api.date, "%H:%M:%S", t) or os.date("%H:%M:%S", t)
+end
+
+-- The text Snag attaches to a Coffer report.
+function E.ContextText()
+  local api = E.api
+  local meta = (api.C_AddOns and api.C_AddOns.GetAddOnMetadata) or api.GetAddOnMetadata
+  return ns.Report.Context(db(), {
+    version = ask(meta, "Coffer", "Version"),
+    interface = tonumber((select(4, ask(api.GetBuildInfo)))),
+    probe = state.probe,
+    clock = clock,
+  })
+end
+
+-- Snag's API when this build of Snag has one we can use, else nil.
+local function snag()
+  local s = E.api.SnagAPI
+  if type(s) == "table" and s.API and type(s.ReportProblem) == "function" then return s end
+end
+
+-- Hand Snag the context; again at each load and report, as Snag may load after Coffer.
+local function registerContext()
+  local s = snag()
+  if s and type(s.SetContext) == "function" then pcall(s.SetContext, "Coffer", E.ContextText) end
+end
+
+-- Open Snag's report box for Coffer; one install line when Snag is missing, old or errors.
+function E.ReportProblem()
+  local s = snag()
+  if s then
+    registerContext()
+    if pcall(s.ReportProblem, "Coffer") then return end
+  end
+  say("Coffer: to report a problem, install or update Snag. It makes a report to paste at bugs.chrissiena.com.")
+end
+
 -- Windows a loading screen always ends; a lost close event must not file later spending there.
 local ENDED_BY_LOADING = { "transmog", "barber", "reforge", "blackmarket" }
 
@@ -473,6 +512,7 @@ function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
   -- The bags may still be loading: the settling window (Bags.Settle) ends SETTLE seconds from now,
   -- with a read forced just after. Before any return, so the window always ends.
   local api = E.api
+  registerContext()
   state.settleUntil = now() + ns.Bags.SETTLE
   if api.C_Timer and type(api.C_Timer.After) == "function" then
     api.C_Timer.After(ns.Bags.SETTLE + 0.1, function() handlers.BAG_UPDATE_DELAYED() end)
@@ -517,6 +557,7 @@ end
 function handlers.ADDON_LOADED(addon)
   if addon ~= "Coffer" then return end
   E.api.CofferDB = ns.InitDB(E.api.CofferDB or {})
+  registerContext()
   if ns.UI and ns.UI.SetupMinimap then ns.UI.SetupMinimap() end
 end
 
@@ -664,9 +705,14 @@ local HELP = {
   "  /coffer alt list - list known alts",
   "  /coffer reset ui - put the window back in the middle",
   "  /coffer minimap - show or hide the minimap button",
+  "  /coffer bug - report something Coffer got wrong (needs Snag)",
   "  /coffer probe [dump] - debug output for loot and money events",
   "  /coffer help - this list",
 }
+
+function commands.bug()
+  E.ReportProblem()
+end
 
 function commands.minimap()
   local shown = ns.UI and ns.UI.ToggleMinimapButton and ns.UI.ToggleMinimapButton()
