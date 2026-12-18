@@ -1700,6 +1700,103 @@ local function poolHeld(w, id)
   return n
 end
 
+test("events: pickups are remembered for reports", function()
+  local w = new_world({ client = "retail", money = 0 })
+  w:login()
+  herbs(w, 5)
+  local r = w:db().recentPickups
+  local last = r[#r]
+  eq(last.item, 765)
+  eq(last.n, 5)
+  eq(last.o, "herbing")
+  truthy(last.t, "has a time")
+end)
+
+test("bug: the context lists gold and pickups in time order, with wall-clock times", function()
+  local w = new_world({ client = "retail", money = 1000 })
+  w:login()
+  w:wait(10)
+  w:pay(500)
+  w:wait(10)
+  herbs(w, 5)
+  w:wait(10)
+  w:pay(700)
+  local out = w.ns.Events.ContextText()
+  local l = {}
+  for line in (out .. "\n"):gmatch("(.-)\n") do l[#l + 1] = line end
+  eq(#l, 4, out)
+  truthy(l[1]:find(", at %d%d%d%d%-%d%d%-%d%d %d%d:%d%d$"), "summary has the date: " .. l[1])
+  truthy(l[2]:find("^%d%d%-%d%d %d%d:%d%d:%d%d gold 500 "), l[2])
+  truthy(l[3]:find("^%d%d%-%d%d %d%d:%d%d:%d%d item 765 x5 herbing"), l[3])
+  truthy(l[4]:find("^%d%d%-%d%d %d%d:%d%d:%d%d gold 700 "), l[4])
+end)
+
+test("bug: a guessed pickup is marked in the context", function()
+  local w = new_world({ client = "retail", money = 0 })
+  w:login()
+  w:add(765, 2)
+  local out = w.ns.Events.ContextText()
+  truthy(out:find("item 765 x2 %S+ %(guess%)"), out)
+end)
+
+local INSTALL = "Coffer: to report a problem, install or update Snag. It makes a report to paste at bugs.chrissiena.com."
+
+local function snagWorld(snag)
+  local w = new_world({ client = "retail", money = 0 })
+  local said = {}
+  w.api.DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) said[#said + 1] = m end }
+  w.api.SnagAPI = snag
+  return w, said
+end
+
+test("bug: /coffer bug opens Snag's report box for Coffer", function()
+  local opened = {}
+  local w = snagWorld({ API = 1, SetContext = function() end,
+    ReportProblem = function(f) opened[#opened + 1] = f end })
+  w:login()
+  w.ns.Events.Slash("bug")
+  eq(#opened, 1)
+  eq(opened[1], "Coffer")
+end)
+
+test("bug: Coffer gives Snag its context at load", function()
+  local folder, fn
+  local w = snagWorld({ API = 1, ReportProblem = function() end,
+    SetContext = function(f, c) folder, fn = f, c end })
+  w:login()
+  eq(folder, "Coffer")
+  eq(type(fn), "function")
+  herbs(w, 5)
+  local text = fn()
+  eq(type(text), "string")
+  eq(text:sub(1, 7), "Coffer ")
+  truthy(text:find("item 765 x5 herbing", 1, true), "has the pickup")
+end)
+
+test("bug: a Snag that loads later still gets the context at the first report", function()
+  local w = snagWorld(nil)
+  w:login()
+  local fn
+  w.api.SnagAPI = { API = 1, ReportProblem = function() end, SetContext = function(_, c) fn = c end }
+  w.ns.Events.Slash("bug")
+  eq(type(fn), "function")
+end)
+
+test("bug: without a usable SnagAPI, one install line", function()
+  local cases = {
+    { "nil", nil },
+    { "no API", {} },
+    { "raises", { API = 1, ReportProblem = function() error("x") end } },
+  }
+  for _, c in ipairs(cases) do
+    local w, said = snagWorld(c[2])
+    w:login()
+    w.ns.Events.Slash("bug")
+    eq(#said, 1, c[1])
+    eq(said[1], INSTALL, c[1])
+  end
+end)
+
 test("warband items: herbs deposited by one character keep their origin for another", function()
   local w = new_world({ client = "retail", money = 0 })
   w:login()

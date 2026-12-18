@@ -723,7 +723,13 @@ local function build()
   line:SetPoint("TOPRIGHT", -12, -152)
   line:SetHeight(1)
   line:SetColorTexture(1, 0.82, 0, 0.25)
-  f.list = makeList(body, "CofferListScroll", 12, -158, W - 48, H - 158 - 14)
+  f.list = makeList(body, "CofferListScroll", 12, -158, W - 48, H - 158 - 14 - 18)
+  local report = _G.CreateFrame("Button", nil, body, "UIPanelButtonTemplate")
+  report:SetSize(110, 18)
+  report:SetPoint("BOTTOMRIGHT", -14, 12)
+  report:SetText("Report a problem")
+  report:SetScript("OnClick", function() ns.Events.ReportProblem() end)
+  f.report = report
 
   -- Refresh while shown, throttled.
   local pending = false
