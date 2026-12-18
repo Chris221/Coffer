@@ -67,7 +67,7 @@ end
 function hooks.SellAllJunkItems()
   local c = E.api.C_Container
   if not (c and state.context.merchant) then return end
-  for _, bag in ipairs(ns.Bags.BAGS) do
+  for _, bag in ipairs(ns.Bags.BagIDs(E.api)) do
     for slot = 1, tonumber(ask(c.GetContainerNumSlots, bag)) or 0 do
       local info = ask(c.GetContainerItemInfo, bag, slot)
       if type(info) == "table" and plain(info.quality) == 0 then
@@ -281,24 +281,22 @@ end
 -- replaces the pending post with the same values; a deposit charge still lagging from an earlier
 -- post can count against the post that replaced it.
 -- The hook runs after PostAuction, when the sell slot may be empty: NEW_AUCTION_UPDATE keeps the
--- item that was in it (GetAuctionSellItemInfo: name 1st, itemID 10th).
-function handlers.NEW_AUCTION_UPDATE()
+-- item that was in it (GetAuctionSellItemInfo: name 1st, itemID 10th). The slot as it is now wins;
+-- the kept item is only for an empty slot.
+local function sellSlot()
   local info = { ask(E.api.GetAuctionSellItemInfo) }
   if type(info[10]) == "number" then
-    state.sellItem = { id = info[10], name = type(info[1]) == "string" and info[1] or nil }
+    return { id = info[10], name = type(info[1]) == "string" and info[1] or nil }
   end
+end
+function handlers.NEW_AUCTION_UPDATE()
+  state.sellItem = sellSlot() or state.sellItem
 end
 
 function hooks.PostAuction(startPrice, buyoutPrice, _, stackSize, numStacks)
   stackSize, numStacks = tonumber(plain(stackSize)), tonumber(plain(numStacks)) or 1
   if not stackSize or stackSize < 1 or numStacks < 1 then return end
-  local item = state.sellItem
-  if not item then
-    local info = { ask(E.api.GetAuctionSellItemInfo) }
-    if type(info[10]) == "number" then
-      item = { id = info[10], name = type(info[1]) == "string" and info[1] or nil }
-    end
-  end
+  local item = sellSlot() or state.sellItem
   local buyout, start = tonumber(plain(buyoutPrice)), tonumber(plain(startPrice))
   local per = (buyout and buyout > 0) and buyout or start
   per = per and per > 0 and math.floor(per / stackSize) or nil
