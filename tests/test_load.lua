@@ -29,7 +29,20 @@ end)
 
 test("load: toc lists every client", function()
   local _, meta = tocFiles()
-  eq(meta["Interface"], "11509, 16001, 20506, 50504, 120107, 120200")
+  -- One number per client (the daily bump may add a PTR number for Retail).
+  local counts = { era = 0, forever = 0, tbc = 0, mists = 0, retail = 0 }
+  for n in meta["Interface"]:gmatch("[^,]+") do
+    truthy(n:match("^%s*%d+%s*$"), "Interface entry is not a number: " .. n)
+    n = tonumber(n)
+    if n >= 11500 and n <= 11599 then counts.era = counts.era + 1
+    elseif n >= 16000 and n <= 16999 then counts.forever = counts.forever + 1
+    elseif n >= 20500 and n <= 20599 then counts.tbc = counts.tbc + 1
+    elseif n >= 50500 and n <= 50599 then counts.mists = counts.mists + 1
+    elseif n >= 120000 then counts.retail = counts.retail + 1
+    else truthy(false, "Interface number fits no client: " .. n) end
+  end
+  eq(counts.era, 1); eq(counts.forever, 1); eq(counts.tbc, 1); eq(counts.mists, 1)
+  truthy(counts.retail >= 1, "no Retail interface")
   eq(meta["OptionalDeps"], "Snag, GoldCap, Auctionator, TradeSkillMaster, Auc-Advanced")
   eq(meta["X-Snag"], "1")
   eq(meta["SavedVariables"], "CofferDB")

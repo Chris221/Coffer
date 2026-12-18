@@ -3,7 +3,6 @@
 ## Changes
 ### Unreleased
 - Works on Retail, Mists of Pandaria Classic, Classic Era (with Hardcore and Season of Discovery) and Burning Crusade Anniversary, as well as WoW Forever
-- Groundwork for running on more game versions (nothing changes in game yet)
 - New icon, a gold chest on an emerald disc, now on the minimap button too
 
 ### Changes in 1.0.0
