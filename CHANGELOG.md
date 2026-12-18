@@ -2,7 +2,7 @@
 
 ## Changes
 ### Unreleased
-- New icon, a gold chest rising out of an emerald disc, now on the minimap button too
+- New icon, a gold chest on an emerald disc, now on the minimap button too
 
 ### Changes in 1.0.0
 - First release, for WoW Forever (Interface 16001)
