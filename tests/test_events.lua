@@ -1073,3 +1073,15 @@ test("events: listings posted without a price add nothing to the sale line", fun
   postHerbs(w, 10)
   eq(w.ns.Events.SaleNote(SOLD:format("Silverleaf")), nil)
 end)
+
+test("events: probe names every cast and the loot line shows the last one", function()
+  local w = new_world({ money = 0 })
+  w.api.C_Spell = { GetSpellName = function(id) return id == 366252 and "Herbalism" or nil end }
+  w:login(); w.ns.state.probe = true
+  w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", nil, 366252)
+  w.loot = { { id = 765, n = 1, guid = "GameObject-0-1" } }
+  w:fire("LOOT_READY", false)
+  local p = w:db().probe
+  truthy(p[#p - 1]:find("cast 366252 Herbalism", 1, true), "cast line")
+  truthy(p[#p]:find("cast=366252 Herbalism", 1, true), "loot line names the last cast")
+end)

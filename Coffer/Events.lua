@@ -22,6 +22,7 @@ local state = {
   probe = false,
   lootOpen = false,   -- a loot window is open and already handled (LOOT_READY and LOOT_OPENED both fire)
   lastSpell = nil,    -- { kind, at }
+  lastCast = nil,     -- { id, name, at }: the player's last spell cast, recognised or not (probe)
   context = {},       -- open windows: merchant, mail, auction, trade, taxi, trainer, loot, bank, tradeskill
   questAt = nil,
   taxiAt = nil,       -- TakeTaxiNode called (the flight is paid after TAXIMAP_CLOSED)
@@ -208,6 +209,8 @@ local function handleLoot()
   local fishing = ask(api.IsFishingLoot) == true
   local spell, age
   if state.lastSpell then spell, age = state.lastSpell.kind, now() - state.lastSpell.at end
+  local cast = state.lastCast and string.format("cast=%d %s", state.lastCast.id, state.lastCast.name or "?")
+    or "cast=none"
 
   for slot = 1, n do
     local link = ask(api.GetLootSlotLink, slot)
@@ -223,10 +226,10 @@ local function handleLoot()
     })
     state.lootOrigin = state.lootOrigin or origin
     if itemID then state.pendingLoot[itemID] = { o = origin, est = est, at = now() } end
-    probe(string.format("loot slot %d: guid=%s spell=%s age=%s fishing=%s -> %s%s  %s",
+    probe(string.format("loot slot %d: guid=%s spell=%s age=%s fishing=%s -> %s%s  %s %s",
       slot, tostring(kind or "unreadable"), tostring(spell or "none"),
       age and string.format("%.1fs", age) or "n/a", tostring(fishing),
-      origin, est and " (est)" or "", link or "(coin)"))
+      origin, est and " (est)" or "", link or "(coin)", cast))
   end
   if n == 0 then probe("loot window: no slots readable") end
 end
@@ -416,7 +419,10 @@ function handlers.UNIT_SPELLCAST_SUCCEEDED(unit, _, spellID)
   if unit ~= "player" then return end
   spellID = plain(spellID)
   if type(spellID) ~= "number" then return end
-  local kind = ns.Origin.SpellKind(spellID, spellName(spellID))
+  local name = spellName(spellID)
+  state.lastCast = { id = spellID, name = name, at = now() }
+  local kind = ns.Origin.SpellKind(spellID, name)
+  probe(string.format("cast %d %s -> %s", spellID, name or "?", kind or "-"))
   if kind then
     state.lastSpell = { kind = kind, at = now() }
   else
