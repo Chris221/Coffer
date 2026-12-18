@@ -1,4 +1,4 @@
-# Coffer
+# [Coffer](https://www.curseforge.com/wow/addons/coffer-gold-tracker)
 
 <img src="https://raw.githubusercontent.com/Chris221/Coffer/main/Images/icon.png" alt="Coffer icon" width="160">
 
