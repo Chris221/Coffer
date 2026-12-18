@@ -1350,10 +1350,10 @@ test("events: spending at transmog, barber, reforge and Black Market windows", f
 end)
 
 -- WoW Token and crafting orders.
-local function craftMail(w, reason, money)
-  w.api.C_Mail = { GetCraftingOrderMailInfo = function(i)
-    if i == 1 then return { reason = reason, commissionPaid = money } end
-  end }
+local function craftMail(w, reason, money, at)
+  w.craftReasons = w.craftReasons or {}
+  w.craftReasons[at or 1] = { reason = reason, commissionPaid = money }
+  w.api.C_Mail = { GetCraftingOrderMailInfo = function(i) return w.craftReasons[i] end }
 end
 local function takeMail(w, mail, delta)
   w.inbox[1] = mail
@@ -1403,6 +1403,7 @@ test("events: crafting orders: the fee for a placed order is spent on crafting o
   w:wait(6)
   w:pay(-50)
   eq(#w:events("craftorder"), 1, "after the window it is other")
+  eq(w:events("other")[1].d, -50)
 end)
 
 test("events: crafting orders: a fulfilled order's commission by mail is crafted income", function()
@@ -1436,4 +1437,81 @@ test("events: crafting orders: Mists has none of these and a money change is oth
   w:pay(-12000)
   eq(#w:events("other"), 1)
   eq(#w:events("craftorder"), 0)
+end)
+
+test("events: token: an open merchant decides over a token window", function()
+  local w = new_world({ client = "retail", money = 5000 })
+  w:login()
+  w:fire("MERCHANT_SHOW")
+  w:fire("TOKEN_BUY_CONFIRM_REQUIRED")
+  w:pay(-40)
+  eq(#w:events("token"), 0)
+  eq(#w:events("vendorbuy"), 1)
+end)
+
+test("events: crafting orders: an AH deposit inside the order window is a deposit and is charged", function()
+  local w = new_world({ client = "retail", money = 5000 })
+  w:login()
+  w:fire("AUCTION_HOUSE_SHOW")
+  w.hooks.PlaceNewOrder()
+  w.hooks.PostItem({ id = 765 }, 1, 5, 100, 200)
+  w:fire("AUCTION_HOUSE_AUCTION_CREATED", 1)
+  eq(w.ns.state.posts, 1)
+  w:pay(-30)
+  eq(#w:events("ahdeposit"), 1)
+  eq(#w:events("craftorder"), 0)
+  eq(w.ns.state.posts, 0, "the deposit was charged")
+end)
+
+test("events: token: a token bought at the AH with nothing owed is the token", function()
+  local w = new_world({ client = "retail", money = 5000000 })
+  w:login()
+  w:fire("AUCTION_HOUSE_SHOW")
+  w:fire("TOKEN_BUY_CONFIRM_REQUIRED")
+  w:pay(-2500000)
+  eq(#w:events("token"), 1)
+  eq(#w:events("ahbuy"), 0)
+end)
+
+test("events: token: the token's name is requested, so a fresh session still finds the sale", function()
+  local w = new_world({ client = "retail", money = 0 })
+  local loaded = false
+  w.api.C_Item.RequestLoadItemDataByID = function(id) if id == 122270 then loaded = true end end
+  local base = w.api.GetItemInfo
+  w.api.GetItemInfo = function(item) if item == 122270 and not loaded then return nil end return base(item) end
+  w.api.C_Item.GetItemInfo = nil
+  w:login()
+  takeMail(w, { sender = "Auction House", subject = "Auction successful: WoW Token", money = 2400000,
+    invoice = { type = "seller", name = "WoW Token", bid = 2500000, deposit = 0, cut = 100000, count = 1 } }, 2400000)
+  eq(#w:events("ah"), 0)
+  eq(#w:events("token"), 1)
+end)
+
+test("events: crafting orders: Open All pays a commission, a token sale and a player mail at once", function()
+  local w = new_world({ client = "retail", money = 0 })
+  craftMail(w, 5, 9000, 1)
+  w:login()
+  w.inbox[1] = { sender = "Crafting Orders", subject = "Order complete", money = 9000 }
+  w.inbox[2] = { sender = "Auction House", subject = "Auction successful: WoW Token", money = 2400000,
+    invoice = { type = "seller", name = "WoW Token", bid = 2500000, deposit = 0, cut = 100000, count = 1 } }
+  w.inbox[3] = { sender = "Stranger", subject = "Hi", money = 500 }
+  w:fire("MAIL_SHOW")
+  for i = 1, 3 do w.hooks.TakeInboxMoney(i) end
+  w:pay(9000 + 2400000 + 500)
+  eq(w:events("craftorder")[1].d, 9000)
+  eq(w:events("craftorder")[1].o, "crafted")
+  eq(w:events("token")[1].d, 2400000)
+  eq(w:events("mail")[1].d, 500)
+  eq(#w:events("other"), 0)
+end)
+
+test("events: crafting orders: refund reasons 1, 3, 4 are refunds; reason 0 and unknown ones are plain mail", function()
+  for _, c in ipairs({ { 1, "craftorder" }, { 3, "craftorder" }, { 4, "craftorder" }, { 0, "mail" }, { 99, "mail" } }) do
+    local w = new_world({ client = "retail", money = 0 })
+    craftMail(w, c[1], 0)
+    w:login()
+    takeMail(w, { sender = "Crafting Orders", subject = "x", money = 700 }, 700)
+    eq(#w:events(c[2]), 1, "reason " .. c[1])
+    eq(w:events(c[2])[1].o, nil)
+  end
 end)

@@ -181,8 +181,6 @@ local function readMail(index)
     cut = tonumber(cut) or 0, count = tonumber(count) or 1 }
 end
 
--- Money taken from a mail: queued for the PLAYER_MONEY it causes. Never gated on having seen
--- the invoice before: two identical sales are two sales.
 -- How a crafting-order mail's money is filed: "commission" (the crafter's pay), "refund" (an order
 -- that expired or was cancelled or rejected), nil for anything else.
 local function craftKind(reason)
@@ -198,10 +196,12 @@ end
 
 -- A seller invoice for the WoW Token: its gold is not an item sale.
 local function isTokenSale(m)
-  local name = m.itype == "seller" and type(m.name) == "string" and (fullInfo(E.TOKEN_ITEM_ID))
-  return name and name == m.name
+  if m.itype ~= "seller" or type(m.name) ~= "string" then return false end
+  return E.tokenName() == m.name
 end
 
+-- Money taken from a mail: queued for the PLAYER_MONEY it causes. Never gated on having seen
+-- the invoice before: two identical sales are two sales.
 function hooks.TakeInboxMoney(index)
   local m = readMail(index)
   if isTokenSale(m) then
