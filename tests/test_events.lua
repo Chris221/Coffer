@@ -2445,3 +2445,82 @@ test("probe: a bank read skipped inside the settling window leaves the next read
   truthy(probeHas(w, "bank: item 2589 own +0 warband +3: no move"), "compared with the last visit")
   w:fire("BANKFRAME_CLOSED")
 end)
+
+-- Fix round 3. Inside the settling window, a move whose gaining side shows first: the snapshot
+-- already holds that half, so the read completing the move must not look like a loss.
+test("warband items: inside the settling window a move shown in two reads keeps its origin", function()
+  for _, first in ipairs({ "bags", "warband" }) do
+    local w = new_world({ client = "retail", money = 0 })
+    w:login()
+    herbs(w, 5)
+    local sid = w:session().id
+    local herb = { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } }
+    w:wait(2)
+    w:fire("BANKFRAME_OPENED")
+    depositTwice(w, first)
+    eq(w:char().tally.bags[765], nil, "deposit, " .. first .. " first: left the tally")
+    eq(w:db().warband and w:db().warband[765], herb, "deposit, " .. first .. " first: in the pool")
+    w:wait(1)
+    if first == "bags" then
+      w:add(765, 5)
+      w.warband[1] = nil; w:fire("BAG_UPDATE_DELAYED")
+    else
+      w.warband[1] = nil; w:fire("BAG_UPDATE_DELAYED")
+      w:add(765, 5)
+    end
+    eq(w:char().tally.bags[765], herb, "withdrawal, " .. first .. " first: back in the tally")
+    eq(w:db().warband[765], nil, "withdrawal, " .. first .. " first: out of the pool")
+    w:fire("BANKFRAME_CLOSED")
+    settle(w)
+    eq(w:char().tally.bags[765], herb, first .. " first: after the window")
+    eq(w:db().warband[765], nil, first .. " first: after the window")
+  end
+end)
+
+test("warband items: in the settling window a warband-first deposit onto a pool stack keeps both origins", function()
+  local w = new_world({ client = "retail", money = 0 })
+  w:login()
+  herbs(w, 5)
+  local sidA = w:session().id
+  w:wait(2)
+  w:fire("BANKFRAME_OPENED")
+  w:deposit(765, 5)
+  w:fire("BANKFRAME_CLOSED")
+  local b = new_world({ client = "retail", db = w:db(), name = "Banky", warband = w.warband, money = 0 })
+  b:login()
+  herbs(b, 5)
+  local sidB = b:session().id
+  b:wait(2)
+  b:fire("BANKFRAME_OPENED")
+  b.warband[1].n = 10; b:fire("BAG_UPDATE_DELAYED") -- the warband side first
+  b:remove(765, 5)
+  b:fire("BANKFRAME_CLOSED")
+  settle(b)
+  eq(b:db().warband[765], {
+    { o = "herbing", n = 5, s = sidA, c = "Mainy-Realm" },
+    { o = "herbing", n = 5, s = sidB, c = "Banky-Realm" },
+  })
+  eq(b:char().tally.bags[765], nil)
+end)
+
+test("bank: inside the settling window, after a move shown in two reads, later moves still count", function()
+  local w = new_world({ client = "retail", money = 0 })
+  local tab = w.api.Enum.BagIndex.CharacterBankTab_1
+  w:container(tab, 24)
+  w:login()
+  herbs(w, 5)
+  w:add(2589, 3)
+  local sid = w:session().id
+  local cloth = deepcopy(w:char().tally.bags[2589])
+  w:wait(2)
+  w:fire("BANKFRAME_OPENED")
+  w.warband[1] = { id = 765, n = 5 }; w:fire("BAG_UPDATE_DELAYED") -- the warband side first
+  w:remove(765, 5)
+  w:move(2589, 3, 0, tab)          -- cloth into the character bank
+  w:wait(1)
+  w:fire("BANKFRAME_CLOSED")
+  settle(w)
+  eq(w:char().bankCounts, { [2589] = 3 })
+  eq(w:char().tally.bags[2589], cloth, "the cloth keeps its origin")
+  eq(w:db().warband[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } })
+end)

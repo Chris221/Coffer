@@ -381,8 +381,11 @@ end
 -- expires, the reconcile decides; Bags.BankClosed does the same for halves left at the close.
 -- Inside the settling window, a read with less of some item across the bags, the character bank
 -- and the warband bank (when readable) than before may be the bags still loading: it is skipped
--- whole (no snapshot, no move). A move between them keeps every total and runs as usual; one
--- whose two sides show in separate reads is matched by the read that completes it.
+-- whole (no snapshot, no move). Before leaves out the halves still waiting, which the snapshot
+-- already holds. So a move between them keeps every total and runs as usual, also when its two
+-- sides show in separate reads: a losing side shown first is skipped and the read that completes
+-- the move takes both sides; a gaining side shown first is taken and waits, and the read that
+-- completes the move pairs it.
 function Bags.AtBank(char)
   local E = ns.Events
   local st = E.state
@@ -393,8 +396,16 @@ function Bags.AtBank(char)
   local db = E.db()
   local warband, slots = Bags.Count(Bags.AccountIDs(E.api))
   if not (db and slots and slots > 0) then warband = nil end
+  local t = E.now()
+  local carry = st.bankMoves -- nil on the visit's first read
+  for id, p in pairs(carry or {}) do
+    if t - p.at > Bags.MOVE_WINDOW then carry[id] = nil end
+  end
   local all, before = Bags.Merge(bags, bank), Bags.Merge(char.bagCounts, char.bankCounts)
   if warband then all, before = Bags.Merge(all, warband), Bags.Merge(before, db.warbandCounts) end
+  for id, p in pairs(carry or {}) do -- a half waiting is in the snapshot already
+    before[id] = (before[id] or 0) - p.o - (warband and p.w or 0)
+  end
   local fewer = look(char, all, bagSlots, units, before, "bank")
   if fewer and fewer > 0 then return end
   Bags.MarkWorn(char, worn)
@@ -402,11 +413,6 @@ function Bags.AtBank(char)
   if say then
     say(warband and string.format("bank: warband %s slots, %s", tostring(slots),
       empty and "empty: pool not reconciled" or "with items") or "bank: warband not readable")
-  end
-  local t = E.now()
-  local carry = st.bankMoves -- nil on the visit's first read
-  for id, p in pairs(carry or {}) do
-    if t - p.at > Bags.MOVE_WINDOW then carry[id] = nil end
   end
   local seen = warband and db.warbandCounts
   if seen and bank and char.bagCounts and char.bankCounts then
