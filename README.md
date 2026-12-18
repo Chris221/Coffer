@@ -29,7 +29,7 @@ Two numbers answer different questions:
 
 **(est.)** after an activity means Coffer had to guess where those items came from by the item's type (for example items already in your bags before Coffer was installed); **(some est.)** means part of it was guessed. **Already owned** is money from items Coffer could not place at all. **Gear resold** is gear you bought, wore and then sold: the full sale price, since the purchase is already under Spent. It does not count toward gold per hour, and neither does Other income.
 
-Gold you move between your own characters by mail or trade shows as a transfer under the cards. Postage counts toward Spent, even when you only send items. Items you mail to an alt keep the activity they came from. Coffer learns characters as you log in with them. Use `/coffer alt add` for alts on another realm or account. Without a realm (`/coffer alt add Name`), the alt is taken to be on your current realm.
+Gold you move between your own characters by mail or trade shows as a transfer under the cards, and so does gold you put in or take out of the warband bank or a guild bank. Postage counts toward Spent, even when you only send items. Items you mail to an alt, or move through the warband bank to another of your characters, keep the activity they came from. Coffer learns characters as you log in with them. Use `/coffer alt add` for alts on another realm or account. Without a realm (`/coffer alt add Name`), the alt is taken to be on your current realm.
 
 Time spent AFK, or more than 5 minutes after your last money change, loot or spellcast, is left out of a session's active time so gold per hour isn't dragged down by it.
 

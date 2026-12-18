@@ -22,7 +22,6 @@ Labels.spent = {
   token = "WoW Token", craftorder = "Crafting orders",
 }
 Labels.transfers = { warband = "Warband bank", guild = "Guild bank" }
-
 -- Channels under an earned row. The other-income row's channels are spending categories seen
 -- with positive money: deposits back with an AH sale, outbid refunds.
 Labels.channels = {
