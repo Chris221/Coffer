@@ -23,6 +23,7 @@ Core.lua
 Prices.lua
 Origin.lua
 Tally.lua
+Craft.lua
 Money.lua
 Sessions.lua
 Alts.lua
