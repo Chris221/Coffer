@@ -13,6 +13,10 @@ local function loot(w, slots)
   w:fire("LOOT_OPENED", false)
 end
 
+-- Every PLAYER_ENTERING_WORLD, a login too, opens a settling window (Bags.Settle) in which the
+-- bags as last seen are never lowered; its timer reads the bags again once it is over.
+local function settle(w) w:wait(w.ns.Bags.SETTLE + 1) end
+
 test("events: vendor visit records sale and buy", function()
   local w = new_world({ money = 1000 })
   w:login()
@@ -256,7 +260,10 @@ test("events: expired auction mail puts items back from listed", function()
   loot(w, { { id = 765, n = 5, guid = "GameObject-0-1-2-3-4-5" } })
   w:add(765, 5)
   w:fire("LOOT_CLOSED")
-  w:wait(11) -- past the login's settling time: bags emptied right after a loading screen read as not loaded
+  -- Past the login's settling window. Inside it, items that leave the bags and come back are not
+  -- picked up again (bags still loading after a loading screen look the same), so this return
+  -- would go unseen; a post and its returned mail both inside it do not happen in play.
+  w:wait(11)
   w:fire("AUCTION_HOUSE_SHOW")
   w.hooks.PostItem({ id = 765 }, 1, 5)
   w:fire("AUCTION_HOUSE_AUCTION_CREATED", 1)
@@ -1698,7 +1705,7 @@ test("warband items: herbs deposited by one character keep their origin for anot
   w:login()
   herbs(w, 5)
   local sid = w:session().id
-  w:wait(10)
+  settle(w)
   w:fire("BANKFRAME_OPENED")
   w:deposit(765, 5)
   w:fire("BANKFRAME_CLOSED")
@@ -1729,6 +1736,7 @@ test("warband items: a reconcile drops pool items no longer there", function()
   w:login()
   herbs(w, 5)
   local sid = w:session().id
+  settle(w)
   w:fire("BANKFRAME_OPENED")
   w:deposit(765, 5)
   w:fire("BANKFRAME_CLOSED")
@@ -1750,6 +1758,7 @@ test("warband items: an unreadable warband bank leaves the pool alone", function
   local w = new_world({ client = "retail", money = 0 })
   w:login()
   herbs(w, 5)
+  settle(w)
   w:fire("BANKFRAME_OPENED")
   w:deposit(765, 5)
   w:fire("BANKFRAME_CLOSED")
@@ -1774,6 +1783,7 @@ test("warband items: a client without a warband bank keeps the bank as before", 
   w:login()
   herbs(w, 5)
   local sid = w:session().id
+  settle(w)
   w:fire("BANKFRAME_OPENED")
   w:remove(765, 2) -- into the character bank
   w:fire("BANKFRAME_CLOSED")
@@ -1791,7 +1801,7 @@ test("warband items: moved between a character bank tab and the warband bank the
   w:login()
   herbs(w, 5)
   local sid = w:session().id
-  w:wait(10)
+  settle(w)
   w:fire("BANKFRAME_OPENED")
   w:move(765, 5, 0, tab)           -- into the character bank: still this character's
   eq(w:char().bankCounts, { [765] = 5 })
@@ -1810,6 +1820,7 @@ test("warband items: a warband bank read empty keeps the pool", function()
   local w = new_world({ client = "retail", money = 0 })
   w:login()
   herbs(w, 5)
+  settle(w)
   w:fire("BANKFRAME_OPENED")
   w:deposit(765, 5)
   w:fire("BANKFRAME_CLOSED")
@@ -1837,7 +1848,7 @@ test("classic bank: items in the bank and its first bag stay in the tally", func
     w:login()
     herbs(w, 5)
     local sid = w:session().id
-    w:wait(10)
+    settle(w)
     w:fire("BANKFRAME_OPENED")
     w:move(765, 3, 0, -1)
     w:move(765, 2, 0, 5)
@@ -1880,6 +1891,7 @@ test("probe: the bank's moves, an empty warband read and what the reconcile drop
   local w = new_world({ client = "retail", money = 0 })
   w:login()
   herbs(w, 5)
+  settle(w)
   w.api.DEFAULT_CHAT_FRAME = { AddMessage = function() end }
   w.ns.state.probe = true
   w:fire("BANKFRAME_OPENED")
@@ -1910,7 +1922,7 @@ local function unload(w, mode)
 end
 
 test("bags: a read while the world loads is not a loss and picks nothing up again", function()
-  for _, c in ipairs({ "mists", "retail", "era" }) do
+  for _, c in ipairs({ "mists", "retail", "era", "tbc", "forever" }) do
     for _, mode in ipairs({ "slots", "items" }) do
       local label = c .. " " .. mode
       local w = new_world({ client = c, money = 0 })
@@ -1931,13 +1943,17 @@ test("bags: a read while the world loads is not a loss and picks nothing up agai
       reload()
       w:wait(1)
       w:fire("BAG_UPDATE_DELAYED")
-      eq(w:char().tally.bags[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } }, label)
+      local herb = { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } }
+      eq(w:char().tally.bags[765], herb, label)
       eq(w:char().bagCounts[765], 5, label)
+      settle(w)                    -- the window over: its timer reads the bags again
+      eq(w:char().tally.bags[765], herb, label .. ", after the window")
+      eq(w:char().bagCounts[765], 5, label .. ", after the window")
     end
   end
 end)
 
-test("bags: right after a loading screen a real loss or pickup still counts", function()
+test("bags: right after a loading screen a pickup counts at once and a real loss when the window ends", function()
   local w = new_world({ client = "mists", money = 0 })
   w:container(1, 16)
   w:login()
@@ -1948,10 +1964,13 @@ test("bags: right after a loading screen a real loss or pickup still counts", fu
   w:wait(60)
   w:fire("PLAYER_LEAVING_WORLD")
   w:fire("PLAYER_ENTERING_WORLD", false, false)
-  w:remove(765, 2)                 -- used straight away: the bags were loaded, so it is a loss
-  eq(w:char().bagCounts[765], 3)
-  eq(w:char().tally.bags[765], { { o = "herbing", n = 3, s = sid, c = "Mainy-Realm" } })
-  herbs(w, 1)
+  herbs(w, 1)                      -- looted straight away: more than ever seen, a pickup
+  eq(w:char().tally.bags[765], { { o = "herbing", n = 6, s = sid, c = "Mainy-Realm" } })
+  w:remove(765, 2)                 -- used straight away: held until the window ends
+  eq(w:char().bagCounts[765], 6, "held")
+  eq(w:char().tally.bags[765][1].n, 6, "held")
+  settle(w)                        -- the timer's read: a real loss
+  eq(w:char().bagCounts[765], 4)
   eq(w:char().tally.bags[765], { { o = "herbing", n = 4, s = sid, c = "Mainy-Realm" } })
 end)
 
@@ -1964,12 +1983,12 @@ test("bags: an unloaded read long after a loading screen is taken as it is", fun
   w:fire("PLAYER_LEAVING_WORLD")
   w:fire("PLAYER_ENTERING_WORLD", false, false)
   w:wait(60)
-  w.containers[1] = nil            -- the bag really gone (as if it were taken off)
+  w.containers[1] = nil            -- a read missing a bag long after the loading screen is believed
   w:fire("BAG_UPDATE_DELAYED")
   eq(w:char().bagCounts[765], nil, "no settling window any more")
 end)
 
-test("probe: a read while the bags load is ignored, and the carried item total", function()
+test("probe: a read while the bags load is held, and the carried item total", function()
   local w = new_world({ client = "mists", money = 0 })
   w:container(1, 16)
   w:login()
@@ -1981,7 +2000,7 @@ test("probe: a read while the bags load is ignored, and the carried item total",
   w:fire("PLAYER_ENTERING_WORLD", false, false)
   truthy(probeHas(w, "entering world: carried 0:32 1:16 2:0 3:0 4:0"), "slots")
   truthy(probeHas(w, "| items 0"), "item total")
-  truthy(probeHas(w, "bags: still loading (48 slots, 0 items), read ignored"), "ignored")
+  truthy(probeHas(w, "bags: settling, 48 slots, 0 items, 1 fewer than last seen: held"), "held")
   reload()
 end)
 
@@ -2003,7 +2022,7 @@ test("warband items: a move the client shows in two bank updates keeps its origi
     herbs(w, 5)
     local sid = w:session().id
     local herb = { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } }
-    w:wait(10)
+    settle(w)
     w:fire("BANKFRAME_OPENED")
     depositTwice(w, first)
     eq(w:char().tally.bags[765], nil, "deposit, " .. first .. " first: left the tally")
@@ -2026,15 +2045,19 @@ test("warband items: half a move that never completes is left to the reconcile",
   local w = new_world({ client = "retail", money = 0 })
   w:login()
   herbs(w, 5)
+  settle(w)
   w:fire("BANKFRAME_OPENED")
   w.warband[2] = { id = 2589, n = 1 } -- so the warband bank never reads empty below
   w.warband[1] = { id = 765, n = 3 }; w:fire("BAG_UPDATE_DELAYED") -- never left these bags
-  eq(poolHeld(w, 765), 3, "guessed")
-  eq(w:db().warband[765][1].est, true)
+  eq(poolHeld(w, 765), 0, "the other side may still come with their origin: nothing guessed yet")
   eq(w:char().tally.bags[765][1].n, 5, "the bags kept theirs")
   w:wait(5)
+  w:fire("BAG_UPDATE_DELAYED")
+  eq(poolHeld(w, 765), 3, "it never came: guessed")
+  eq(w:db().warband[765][1].est, true)
   w:remove(765, 3)                 -- used up long after: no move
   eq(w:db().warband[765][1].est, true, "still the guess")
+  eq(poolHeld(w, 765), 3)
   w.warband[1] = nil; w:fire("BAG_UPDATE_DELAYED") -- taken where Coffer could not see
   eq(poolHeld(w, 765), 3, "on its way out: kept for now")
   w:wait(5)
@@ -2047,6 +2070,7 @@ test("warband items: an empty read before the items load, then the loaded read, 
   local w = new_world({ client = "retail", money = 0 })
   w:login()
   herbs(w, 5)
+  settle(w)
   w:fire("BANKFRAME_OPENED")
   w:deposit(765, 5)
   local pool = deepcopy(w:db().warband)
@@ -2060,5 +2084,299 @@ test("warband items: an empty read before the items load, then the loaded read, 
   w.warband = {}; w:fire("BAG_UPDATE_DELAYED")
   w.warband = loaded; w:fire("BAG_UPDATE_DELAYED")
   eq(w:db().warband, pool, "an empty read inside the visit")
+  w:fire("BANKFRAME_CLOSED")
+end)
+
+-- Round 1 fixes, review: the settling window inside and after a loading screen.
+test("bags: inside the settling window an item that leaves and comes back is not picked up again", function()
+  local w = new_world({ client = "retail", money = 0 })
+  w:login()
+  herbs(w, 5)
+  w:add(2589, 3)                   -- the bags never read empty below
+  local sid = w:session().id
+  local herb = { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } }
+  w:wait(60)
+  w:fire("PLAYER_LEAVING_WORLD")
+  w:fire("PLAYER_ENTERING_WORLD", false, false)
+  w:wait(1)
+  w:remove(765, 5)
+  w:wait(1)
+  w:add(765, 5)
+  eq(w:char().tally.bags[765], herb, "inside the window")
+  settle(w)
+  eq(w:char().tally.bags[765], herb, "after the window")
+  eq(w:char().bagCounts[765], 5)
+end)
+
+-- The Mists case from round 1: the bank never seen, the read at entering world unloaded.
+test("bags: an unloaded read at entering world, then the loaded one, doubles nothing (bank never seen)", function()
+  local w = new_world({ client = "mists", money = 0 })
+  w:container(1, 16)
+  w:login()
+  herbs(w, 5)
+  local sid = w:session().id
+  local herb = { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } }
+  w:wait(60)
+  w:fire("PLAYER_LEAVING_WORLD")
+  local reload = unload(w, "items")
+  w:fire("PLAYER_ENTERING_WORLD", false, false)
+  w:wait(1)
+  reload()
+  w:fire("BAG_UPDATE_DELAYED")
+  eq(w:char().tally.bags[765], herb, "inside the window")
+  settle(w)
+  eq(w:char().tally.bags[765], herb, "after the window")
+  eq(w:char().bagCounts[765], 5)
+end)
+
+test("bags: the timer's read after the window takes bags that loaded with no bag update", function()
+  local w = new_world({ client = "mists", money = 0 })
+  w:container(1, 16)
+  w:login()
+  herbs(w, 5)
+  local sid = w:session().id
+  w:fire("BANKFRAME_OPENED")       -- the bank seen: a loss with nothing open drops from the tally
+  w:fire("BANKFRAME_CLOSED")
+  w:wait(60)
+  w:fire("PLAYER_LEAVING_WORLD")
+  local reload = unload(w, "items")
+  w:fire("PLAYER_ENTERING_WORLD", false, false)
+  w:wait(1)
+  reload()
+  w:remove(765, 2, false)          -- the bags load with two really gone, and no update says so
+  settle(w)
+  eq(w:char().bagCounts[765], 3, "read by the timer")
+  eq(w:char().tally.bags[765], { { o = "herbing", n = 3, s = sid, c = "Mainy-Realm" } })
+end)
+
+test("bags: a partial read in the window (every slot, some items missing) picks nothing up again", function()
+  local w = new_world({ client = "mists", money = 0 })
+  w:container(1, 16)
+  w:login()
+  herbs(w, 5)
+  w:add(2589, 3)
+  local sid = w:session().id
+  w:fire("BANKFRAME_OPENED")
+  w:fire("BANKFRAME_CLOSED")
+  w:wait(60)
+  w:fire("PLAYER_LEAVING_WORLD")
+  local slot = w:slotOf(765)
+  local saved = w.bag[slot]
+  w.bag[slot] = nil                -- the herbs not loaded yet, the cloth is
+  w:fire("PLAYER_ENTERING_WORLD", false, false)
+  w:wait(1)
+  w:fire("BAG_UPDATE_DELAYED")
+  w.bag[slot] = saved
+  w:wait(1)
+  w:fire("BAG_UPDATE_DELAYED")
+  local herb = { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } }
+  eq(w:char().tally.bags[765], herb, "inside the window")
+  settle(w)
+  eq(w:char().tally.bags[765], herb, "after the window")
+  eq(w:char().tally.bags[2589][1].n, 3)
+end)
+
+test("bags: the bank opened and closed in the window before the bags load picks nothing up again", function()
+  local w = new_world({ client = "mists", money = 0 })
+  w:container(1, 16)
+  w:login()
+  herbs(w, 5)
+  w:move(765, 5, 0, 1)
+  local sid = w:session().id
+  w:fire("BANKFRAME_OPENED")
+  w:fire("BANKFRAME_CLOSED")
+  w:wait(60)
+  w:fire("PLAYER_LEAVING_WORLD")
+  local one = w.containers[1]
+  w.containers[1] = nil            -- the bag holding the herbs is not there yet
+  w:fire("PLAYER_ENTERING_WORLD", false, false)
+  w:wait(2)
+  w:fire("BANKFRAME_OPENED")
+  w:fire("BANKFRAME_CLOSED")
+  w.containers[1] = one
+  w:wait(1)
+  w:fire("BAG_UPDATE_DELAYED")
+  local herb = { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } }
+  eq(w:char().tally.bags[765], herb, "inside the window")
+  settle(w)
+  eq(w:char().tally.bags[765], herb, "after the window")
+  eq(w:char().bagCounts[765], 5)
+end)
+
+test("bags: an entering world that stops early still ends the window", function()
+  local w = new_world({ client = "mists", money = 0 })
+  w:login()
+  herbs(w, 5)
+  w:wait(60)
+  w:fire("PLAYER_LEAVING_WORLD")
+  local name = w.name
+  w.name = nil                     -- UnitName("player") answers nothing: no character key
+  w:fire("PLAYER_ENTERING_WORLD", false, false)
+  w.name = name
+  w:wait(3600)
+  w:remove(765, 5)                 -- an hour later, really used up
+  eq(w:char().bagCounts[765], nil)
+end)
+
+test("probe: leaving the world, reads in the settling window and a read taken as real", function()
+  local w = new_world({ client = "mists", money = 0 })
+  w:container(1, 16)
+  w:login()
+  herbs(w, 5)
+  w:move(765, 5, 0, 1)
+  w:wait(60)
+  w.api.DEFAULT_CHAT_FRAME = { AddMessage = function() end }
+  w.ns.state.probe = true
+  w:fire("PLAYER_LEAVING_WORLD")
+  truthy(probeHas(w, "leaving world: bag reads held until 10 s after entering"), "leaving")
+  local one = w.containers[1]
+  w.containers[1] = nil
+  w:fire("PLAYER_ENTERING_WORLD", false, false)
+  truthy(probeHas(w, "bags: settling, 32 slots, 0 items, 1 fewer than last seen: held"), "held")
+  w.containers[1] = one
+  w:wait(1)
+  w:fire("BAG_UPDATE_DELAYED")
+  truthy(probeHas(w, "bags: settling, 48 slots, 5 items, 0 fewer than last seen: taken"), "taken")
+  settle(w)
+  eq(probeHas(w, "taken as real"), false, "nothing lost")
+  w.containers[1] = nil            -- a bag missing long after: believed
+  w:fire("BAG_UPDATE_DELAYED")
+  truthy(probeHas(w, "bags: 32 slots, 0 items (was 48 slots, 5 items): taken as real"), "taken as real")
+end)
+
+-- Review S1: depositing onto a stack the warband bank already holds (the client merges it).
+test("warband items: a second character's deposit shown warband side first keeps both origins", function()
+  local w = new_world({ client = "retail", money = 0 })
+  w:login()
+  herbs(w, 5)
+  local sidA = w:session().id
+  settle(w)
+  w:fire("BANKFRAME_OPENED")
+  w:deposit(765, 5)
+  w:fire("BANKFRAME_CLOSED")
+  local b = new_world({ client = "retail", db = w:db(), name = "Banky", warband = w.warband, money = 0 })
+  b:login()
+  herbs(b, 5)
+  local sidB = b:session().id
+  settle(b)
+  b:fire("BANKFRAME_OPENED")
+  b.warband[1].n = 10; b:fire("BAG_UPDATE_DELAYED") -- the warband side first
+  b:remove(765, 5)
+  b:fire("BANKFRAME_CLOSED")
+  eq(b:db().warband[765], {
+    { o = "herbing", n = 5, s = sidA, c = "Mainy-Realm" },
+    { o = "herbing", n = 5, s = sidB, c = "Banky-Realm" },
+  })
+end)
+
+-- Review S2 and S3: the visit's first read finds the warband bank not loaded, so the loaded read
+-- after it shows everything there as arriving.
+local function loadsLate(w)
+  local loaded = w.warband
+  w.warband = {}
+  w:fire("BANKFRAME_OPENED")       -- first read: not loaded
+  w:wait(1)
+  w.warband = loaded; w:fire("BAG_UPDATE_DELAYED")
+  w:wait(1)
+end
+
+test("warband items: a withdrawal just after the warband bank loads keeps its origin", function()
+  local w = new_world({ client = "retail", money = 0 })
+  w:login()
+  herbs(w, 5)
+  local sid = w:session().id
+  settle(w)
+  w:fire("BANKFRAME_OPENED")
+  w:deposit(765, 5)
+  w:fire("BANKFRAME_CLOSED")
+  w:wait(60)
+  loadsLate(w)
+  w:withdraw(765, 5)               -- both sides in one update
+  w:fire("BANKFRAME_CLOSED")
+  w:wait(10)
+  w:add(2589, 1)                   -- a quiet bag update: the tally is reconciled
+  eq(w:char().tally.bags[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } })
+  eq(w:db().warband[765], nil)
+end)
+
+test("warband items: a deposit shown bags side first just after the warband bank loads", function()
+  local w = new_world({ client = "retail", money = 0 })
+  w:login()
+  herbs(w, 5)
+  local sid = w:session().id
+  settle(w)
+  w:fire("BANKFRAME_OPENED")
+  w:deposit(765, 5)
+  w:fire("BANKFRAME_CLOSED")
+  w:wait(60)
+  herbs(w, 3)
+  w:wait(10)
+  loadsLate(w)
+  w:remove(765, 3)                 -- the bags side
+  w.warband[1].n = 8; w:fire("BAG_UPDATE_DELAYED") -- the warband side
+  w:fire("BANKFRAME_CLOSED")
+  eq(w:db().warband[765], { { o = "herbing", n = 8, s = sid, c = "Mainy-Realm" } })
+  eq(w:char().tally.bags[765], nil)
+end)
+
+-- Review S13b. As before half moves waited: the pool follows the warband bank as last read, and
+-- the bags side landing after the close is a guessed pickup.
+test("warband items: a withdrawal whose bags side lands after the bank closes leaves no copy in the pool", function()
+  local w = new_world({ client = "retail", money = 0 })
+  w:login()
+  herbs(w, 5)
+  local sid = w:session().id
+  settle(w)
+  w:fire("BANKFRAME_OPENED")
+  w.warband[2] = { id = 2589, n = 1 } -- so the warband bank never reads empty below
+  w:deposit(765, 5)
+  w:wait(5)
+  w.warband[1] = nil; w:fire("BAG_UPDATE_DELAYED") -- the warband side
+  eq(poolHeld(w, 765), 5, "on its way out: kept for now")
+  w:fire("BANKFRAME_CLOSED")
+  eq(poolHeld(w, 765), 0, "the bank closed: the pool follows the warband bank")
+  w:add(765, 5)                    -- the bags side, after the close
+  eq(w:char().tally.bags[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm", est = true } })
+end)
+
+test("warband items: a deposit inside the settling window moves at the first read after it", function()
+  local w = new_world({ client = "retail", money = 0 })
+  w:login()
+  herbs(w, 5)
+  local sid = w:session().id
+  settle(w)
+  w:fire("PLAYER_LEAVING_WORLD")
+  w:fire("PLAYER_ENTERING_WORLD", false, false)
+  w:wait(1)
+  w:fire("BANKFRAME_OPENED")
+  w:wait(1)
+  w:deposit(765, 5)                -- fewer in the bags inside the window: nothing done yet
+  eq(w:char().tally.bags[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } }, "not yet")
+  eq(poolHeld(w, 765), 0, "not yet")
+  settle(w)                        -- the timer's read, the bank still open
+  eq(w:char().tally.bags[765], nil)
+  eq(w:db().warband[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } })
+  w:fire("BANKFRAME_CLOSED")
+end)
+
+test("probe: a bank read skipped inside the settling window leaves the next read the visit's first", function()
+  local w = new_world({ client = "retail", money = 0 })
+  w:login()
+  herbs(w, 5)
+  settle(w)
+  w:fire("BANKFRAME_OPENED")       -- the warband bank seen empty
+  w:fire("BANKFRAME_CLOSED")
+  w.warband[1] = { id = 2589, n = 3 } -- put there where Coffer could not see
+  w:fire("PLAYER_LEAVING_WORLD")
+  local reload = unload(w, "items")
+  w:fire("PLAYER_ENTERING_WORLD", false, false)
+  w.api.DEFAULT_CHAT_FRAME = { AddMessage = function() end }
+  w.ns.state.probe = true
+  w:wait(1)
+  w:fire("BANKFRAME_OPENED")       -- the bags not loaded: skipped
+  reload()
+  w:wait(1)
+  w:fire("BAG_UPDATE_DELAYED")
+  truthy(probeHas(w, "bank: item 2589 own +0 warband +3: no move"), "compared with the last visit")
   w:fire("BANKFRAME_CLOSED")
 end)

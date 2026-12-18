@@ -51,7 +51,8 @@ local state = {
   recipient = nil, cod = nil, sendMoney = nil,
   tradePartner = nil, tradeSnap = nil, tradeDoneAt = nil,
   craftAt = nil, openedAt = nil,
-  settleUntil = nil,  -- a loading screen: bag reads missing items are ignored until then (Bags.Loading)
+  settleUntil = nil,  -- loading screen: bag reads never lower the bags as last seen till then (Bags.Settle)
+  bagsRead = nil,     -- the last carried read's { slots, units }, for the probe (Bags.Settle)
   bankMoves = nil,    -- the bank is open: half moves waiting for their other side (Bags.AtBank)
   session = nil, charKey = nil, realm = nil, ticker = nil,
 }
@@ -469,11 +470,17 @@ local ENDED_BY_LOADING = { "transmog", "barber", "reforge", "blackmarket" }
 
 -- PLAYER_ENTERING_WORLD: who we are, the session, the login money check, the bag baseline.
 function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
+  -- The bags may still be loading: the settling window (Bags.Settle) ends SETTLE seconds from now,
+  -- with a read forced just after. Before any return, so the window always ends.
+  local api = E.api
+  state.settleUntil = now() + ns.Bags.SETTLE
+  if api.C_Timer and type(api.C_Timer.After) == "function" then
+    api.C_Timer.After(ns.Bags.SETTLE + 0.1, function() handlers.BAG_UPDATE_DELAYED() end)
+  end
   for _, k in ipairs(ENDED_BY_LOADING) do state.context[k] = nil end
   E.requestToken()
   local d = db()
   if not d then return end
-  local api = E.api
   state.realm = E.RealmName()
   local key = ns.Alts.Learn(d, ask(api.UnitName, "player"), state.realm)
   if not key then return end
@@ -495,12 +502,11 @@ function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
     char.lastMoney = money
   end
 
-  ns.Bags.ProbeContainers("entering world")
-  state.settleUntil = now() + ns.Bags.SETTLE
   local bags, _, slots, units = ns.Bags.Carried()
-  if bags and not ns.Bags.Loading(char, bags, slots, units) then
-    ns.Bags.Reconcile(char, bags)
-    ns.Bags.SetBaseline(char, bags, slots)
+  ns.Bags.ProbeContainers("entering world", units)
+  if bags then
+    if not char.bagCounts then ns.Bags.Reconcile(char, bags) end -- a first read: nothing to hold
+    ns.Bags.Settle(char, bags, slots, units)
   end
 
   if not state.ticker and api.C_Timer and type(api.C_Timer.NewTicker) == "function" then
@@ -600,11 +606,14 @@ function handlers.BANKFRAME_OPENED()
   ns.Bags.ProbeContainers("bank opened")
   state.bankMoves = nil -- the first read compares with the last visit: no half moves from it
   bankChanged()
-  state.bankMoves = {}
 end
-function handlers.BANKFRAME_CLOSED() state.bankMoves = nil end
--- The world is about to be rebuilt; the bags may read empty until well after it is back.
-function handlers.PLAYER_LEAVING_WORLD() state.settleUntil = math.huge end
+function handlers.BANKFRAME_CLOSED() ns.Bags.BankClosed() end
+-- The world is about to be rebuilt; the bags may read with items missing until well after it is
+-- back. The settling window opens now and PLAYER_ENTERING_WORLD gives it its end.
+function handlers.PLAYER_LEAVING_WORLD()
+  state.settleUntil = math.huge
+  probe(string.format("leaving world: bag reads held until %d s after entering", ns.Bags.SETTLE))
+end
 handlers.PLAYERBANKSLOTS_CHANGED = bankChanged
 handlers.PLAYERREAGENTBANKSLOTS_CHANGED = bankChanged
 

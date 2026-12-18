@@ -10,6 +10,7 @@
 - Transmog, barber and reforging spending get their own lines under Spent; Black Market spending lands in AH purchases
 - WoW Token purchases (Spent) and sales (Other income); crafting-order fees (Spent), refunds (Other income) and commissions (Earned, under Crafted)
 - Items moved through the warband bank keep the activity and session they came from
+- Items you carry are no longer counted again as new loot when your bags are slow to load after a loading screen
 
 ### Changes in 1.0.0
 - First release, for WoW Forever (Interface 16001)
