@@ -169,14 +169,29 @@ local function fullInfo(id)
   return ask((api.C_Item and api.C_Item.GetItemInfo) or api.GetItemInfo, id)
 end
 
-E.TOKEN_ITEM_ID = AUCTIONABLE_TOKEN_ITEM_ID
 E.itemInfo, E.fullInfo = itemInfo, fullInfo
 
--- Spending inside a short window opened by the client (a token purchase, a placed crafting order),
--- whichever window is open at the money change. Nil outside them.
-local function spendWindow(t)
-  if state.tokenAt and t - state.tokenAt <= TOKEN_WINDOW then return "token" end
-  if state.orderAt and t - state.orderAt <= ORDER_WINDOW then return "craftorder" end
+-- The client's name for the WoW Token item, kept once known. GetItemInfo knows it only after the
+-- item's data is loaded, so ask for it up front (login, mailbox) and again when it is needed.
+function E.requestToken()
+  local ci = E.api.C_Item
+  if ci then ask(ci.RequestLoadItemDataByID, AUCTIONABLE_TOKEN_ITEM_ID) end
+end
+function E.tokenName()
+  if not state.tokenName then
+    local name = fullInfo(AUCTIONABLE_TOKEN_ITEM_ID)
+    if type(name) == "string" then state.tokenName = name end
+  end
+  return state.tokenName
+end
+
+-- Spending inside a short window opened by the client (a token purchase, a placed crafting order).
+-- An open window decides first: the order window only counts with nothing open, the token window
+-- with nothing open or at the auction house with no deposit owed (the token is bought there).
+local function spendWindow(kind, t)
+  local token = state.tokenAt and t - state.tokenAt <= TOKEN_WINDOW
+  if token and (kind == "none" or kind == "auction") and not E.depositOwed() then return "token" end
+  if kind == "none" and state.orderAt and t - state.orderAt <= ORDER_WINDOW then return "craftorder" end
 end
 
 function E.guess(id)
@@ -305,7 +320,8 @@ local function isCoinShare(kind)
 end
 
 local function buildCtx(delta)
-  local kind = delta < 0 and spendWindow(now()) or contextKind()
+  local kind = contextKind()
+  if delta < 0 then kind = spendWindow(kind, now()) or kind end
   local mails = kind == "mail" and delta > 0 and takeMails(delta) or nil
   if delta > 0 and not mails and isCoinShare(kind) then
     return { kind = "loot", now = epoch(), session = state.session.id, lootOrigin = "mob", share = true }
@@ -413,6 +429,7 @@ end
 
 -- PLAYER_ENTERING_WORLD: who we are, the session, the login money check, the bag baseline.
 function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
+  E.requestToken()
   local d = db()
   if not d then return end
   local api = E.api
@@ -520,7 +537,10 @@ local function clearMail()
   state.mailQueue, state.mailTake, state.recipient, state.cod, state.mailStage = {}, nil, nil, nil, nil
   state.sendMoney, state.draftMoney = nil, nil
 end
-handlers.MAIL_SHOW = clearMail
+function handlers.MAIL_SHOW()
+  clearMail()
+  E.requestToken()
+end
 handlers.MAIL_CLOSED = clearMail
 function handlers.AUCTION_HOUSE_CLOSED()
   state.posts, state.pendingPosts, state.warnedPost = 0, {}, nil
