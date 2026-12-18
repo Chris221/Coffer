@@ -67,3 +67,20 @@ test("origin: SpellKind by id and by exact name", function()
   eq(O.SpellKind(999999, "Mining Pick"), nil)
   eq(O.SpellKind(nil, nil), nil)
 end)
+
+test("origin: names learned from known spell IDs", function()
+  O.LearnNames(function(id) return id == 2366 and "Kräutersammeln" or nil end)
+  eq(O.SpellKind(999001, "Kräutersammeln"), "herb")
+  eq(O.SpellKind(999001, "Herb Gathering"), "herb")
+end)
+
+-- The mining and fishing IDs GatherMate2 reads names from (unverified in game). The name below is
+-- a placeholder for whatever the client answers.
+test("origin: the extra mining and fishing spell IDs GatherMate2 reads names from", function()
+  eq(O.SpellKind(195122), "mine")
+  eq(O.SpellKind(423341), "mine")
+  eq(O.SpellKind(471013), "mine")
+  eq(O.SpellKind(131476), "fish")
+  O.LearnNames(function(id) return id == 471013 and "Name of spell 471013" or nil end)
+  eq(O.SpellKind(999002, "Name of spell 471013"), "mine", "any cast with its name")
+end)

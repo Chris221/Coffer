@@ -152,7 +152,7 @@ Everything in the table's first rows is feature detection around code that exist
 |---|---|---|---|
 | Warband bank gold deposit / withdrawal | Retail, Forever | hooks on `C_Bank.DepositMoney` / `C_Bank.WithdrawMoney` (account bank type), with the account banker window open | **Transfer** (like alts): out on deposit, in on withdrawal; not Earned, not Spent, not in gold/hour. Today a deposit shows as spending; this fixes Forever too |
 | Guild bank gold deposit / withdrawal | Retail, Mists, TBC Anniversary, Forever if present | `GUILDBANKFRAME_OPENED/CLOSED` window plus hooks on the guild bank money functions | **Transfer**, labelled "Guild bank" |
-| WoW Token bought with gold | Retail, Mists (where present) | token purchase while the token UI is open (`TOKEN_BUY_RESULT` and the buy call) | **Spent: WoW Token** |
+| WoW Token bought with gold | Retail, Mists (where present) | TOKEN_BUY_CONFIRM_REQUIRED stores the guaranteed price; the first loss of exactly that price within 60 s (or before the AH closes) at the AH or with no window open (5 s rule when the price is unknown) | **Spent: WoW Token** |
 | WoW Token sold for gold | Retail, Mists | the gold arrives (`TOKEN_AUCTION_SOLD`, mail) | **Other income**, labelled "WoW Token" (not an activity; out of gold/hour) |
 | Crafting order placed (customer) | Retail, Forever | hook on `C_CraftingOrders.PlaceNewOrder`: commission plus fee | **Spent: Crafting orders** |
 | Crafting order commission (crafter) | Retail, Forever | the commission payment for a fulfilled order | **Earned: Crafted** (an activity, counts toward gold/hour) |
@@ -208,7 +208,26 @@ Loot a mob; gather herbs, ore, skins and fish (each lands under its gathering ac
 sell, buy and repair at a vendor; send and collect mail, including Open All with auction sales;
 post, cancel and buy on the auction house; take a flight; train a skill; trade with an alt; each
 client's own flows where the client has them; open the window and minimap tooltip; no Lua
-errors (Snag).
+errors (Snag). Added after the final review: buy a WoW Token taking more than 5 s to Accept;
+visit the barber, then take a flight; move items into a warband tab 6 or higher if one is bought;
+on Classic Era and TBC Anniversary, put an item in the first bank bag, leave, come back and sell
+it; post on Classic Era or TBC with Auctionator; get outbid at the Black Market (Retail); collect
+a crafting-order commission (Retail). With the probe on, the "bank opened" line on TBC and Mists
+should show slot counts on the containers matching the bank bags bought.
+
+Added after round 1 (no gathering happened outside Forever, and two bugs were found):
+- The round-1 characters are new and have no professions, so the gathering spells came from
+  GatherMate2's source instead (Retail's expansion mining spells were missing). Optional: if a
+  new character learns a gathering profession at a trainer, gather once with the probe on. On
+  Retail this matters most for Skinning, whose spell nothing has confirmed.
+- On Mists and Retail, turn the probe on, then take a portal or hearth (a loading screen), and
+  look at the bags afterwards. The probe saves a "leaving world" line, an "entering world ... |
+  items N" line, and a "bags: settling" line for each bag read in the 10 s after, with how many
+  items read fewer and whether the read was held or taken. That shows which way the bags read
+  while the world loads. A "taken as real" line later means a read lost bags or every item
+  outside that window.
+- On Retail, deposit a looted or bought stack in the warband bank, then take it out on another
+  character. It should keep its origin (not "unknown").
 
 ## Left to the builder
 

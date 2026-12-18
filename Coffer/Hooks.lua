@@ -67,7 +67,7 @@ end
 function hooks.SellAllJunkItems()
   local c = E.api.C_Container
   if not (c and state.context.merchant) then return end
-  for _, bag in ipairs(ns.Bags.BAGS) do
+  for _, bag in ipairs(ns.Bags.BagIDs(E.api)) do
     for slot = 1, tonumber(ask(c.GetContainerNumSlots, bag)) or 0 do
       local info = ask(c.GetContainerItemInfo, bag, slot)
       if type(info) == "table" and plain(info.quality) == 0 then
@@ -110,6 +110,23 @@ end
 -- Taking a flight: the map closes before the money moves, so open a short taxi window.
 function hooks.TakeTaxiNode()
   state.taxiAt = now()
+end
+
+-- Gold to or from the warband bank or guild bank: a transfer, if money of the expected sign moves
+-- right after (sign -1: a deposit takes gold, 1: a withdrawal brings it).
+local function bankMoney(ch, sign) state.bankMoney = { at = now(), ch = ch, sign = sign } end
+local function isWarband(bankType)
+  local kinds = E.api.Enum and E.api.Enum.BankType
+  return kinds ~= nil and kinds.Account ~= nil and bankType == kinds.Account
+end
+function hooks.DepositMoney(bankType) if isWarband(bankType) then bankMoney("warband", -1) end end
+function hooks.WithdrawMoney(bankType) if isWarband(bankType) then bankMoney("warband", 1) end end
+function hooks.DepositGuildBankMoney() bankMoney("guild", -1) end
+function hooks.WithdrawGuildBankMoney() bankMoney("guild", 1) end
+
+-- A crafting order placed as the customer: the fee is taken right after.
+function hooks.PlaceNewOrder()
+  state.orderAt = now()
 end
 
 -- A guild-paid repair moves no money of ours.
@@ -157,20 +174,45 @@ local function readMail(index)
   local api = E.api
   local _, _, sender, subject, money, cod = ask(api.GetInboxHeaderInfo, index)
   local itype, name, _, bid, _, deposit, cut, _, _, _, count = ask(api.GetInboxInvoiceInfo, index)
+  local mailApi = api.C_Mail
+  local order = mailApi and ask(mailApi.GetCraftingOrderMailInfo, index)
+  local reason = type(order) == "table" and tonumber(plain(order.reason)) or nil
   return { sender = sender, subject = subject, money = tonumber(money) or 0, cod = tonumber(cod) or 0,
-    itype = itype, name = name, bid = tonumber(bid) or 0, deposit = tonumber(deposit) or 0,
+    reason = reason, itype = itype, name = name, bid = tonumber(bid) or 0, deposit = tonumber(deposit) or 0,
     cut = tonumber(cut) or 0, count = tonumber(count) or 1 }
+end
+
+-- How a crafting-order mail's money is filed: "commission" (the crafter's pay), "refund" (an order
+-- that expired or was cancelled or rejected), nil for anything else.
+local function craftKind(reason)
+  if reason == nil then return nil end
+  local kinds = E.api.Enum and E.api.Enum.RcoCloseReason or {}
+  if reason == (kinds.CrafterFulfill or 5) then return "commission" end
+  if reason == (kinds.Expire or 1) or reason == (kinds.Cancel or 2) or reason == (kinds.Reject or 3)
+    or reason == (kinds.GmCancel or 4) then
+    return "refund"
+  end
+  return nil
+end
+
+-- A seller invoice for the WoW Token: its gold is not an item sale.
+local function isTokenSale(m)
+  if m.itype ~= "seller" or type(m.name) ~= "string" then return false end
+  return E.tokenName() == m.name
 end
 
 -- Money taken from a mail: queued for the PLAYER_MONEY it causes. Never gated on having seen
 -- the invoice before: two identical sales are two sales.
 function hooks.TakeInboxMoney(index)
   local m = readMail(index)
-  if m.itype == "seller" then
+  if isTokenSale(m) then
+    state.mailQueue[#state.mailQueue + 1] = { money = m.money, token = true }
+  elseif m.itype == "seller" then
     state.mailQueue[#state.mailQueue + 1] = { money = m.money, invoice = { name = m.name, count = m.count,
       gross = m.bid, cut = m.cut, deposit = m.deposit } }
   else
-    state.mailQueue[#state.mailQueue + 1] = { money = m.money, sender = m.sender, ahRefund = isAHRefund(m) or nil }
+    state.mailQueue[#state.mailQueue + 1] = { money = m.money, sender = m.sender, ahRefund = isAHRefund(m) or nil,
+      craft = craftKind(m.reason) }
   end
 end
 
@@ -226,11 +268,74 @@ function handlers.AUCTION_HOUSE_AUCTION_CREATED()
   if not p.charged then state.posts = state.posts + 1 end
 end
 
+-- Classic Era and TBC Anniversary have the old auction house: PostAuction(start, buyout, runTime,
+-- stackSize, numStacks[, confirmed]) and no AUCTION_HOUSE_AUCTION_CREATED. The call can be refused
+-- for a confirmation popup (the UI re-sends it with confirmed = true, or sends nothing when the
+-- player cancels), so a call only makes a pending post: state.legacyPost. A stack is listed on
+-- evidence that it went up: its deposit charge (the legacy branch of E.chargeDeposit, Events.lua) or
+-- AUCTION_MULTISELL_UPDATE(created, total). One rule: stacks listed = the most charges or
+-- creations seen so far, each stack listed when first seen. A post with no evidence is dropped
+-- by the next PostAuction, AUCTION_HOUSE_POST_ERROR or when the window closes, with nothing listed.
+-- A post owes a deposit only within LEGACY_POST_WINDOW of its call or latest evidence (post.at), so
+-- a purchase after a cancelled confirmation is never taken for a deposit. A confirm re-send simply
+-- replaces the pending post with the same values; a deposit charge still lagging from an earlier
+-- post can count against the post that replaced it.
+-- The hook runs after PostAuction, when the sell slot may be empty: NEW_AUCTION_UPDATE keeps the
+-- item that was in it (GetAuctionSellItemInfo: name 1st, itemID 10th). The slot as it is now wins;
+-- the kept item is only for an empty slot.
+local function sellSlot()
+  local info = { ask(E.api.GetAuctionSellItemInfo) }
+  if type(info[10]) == "number" then
+    return { id = info[10], name = type(info[1]) == "string" and info[1] or nil }
+  end
+end
+function handlers.NEW_AUCTION_UPDATE()
+  state.sellItem = sellSlot() or state.sellItem
+end
+
+function hooks.PostAuction(startPrice, buyoutPrice, _, stackSize, numStacks)
+  stackSize, numStacks = tonumber(plain(stackSize)), tonumber(plain(numStacks)) or 1
+  if not stackSize or stackSize < 1 or numStacks < 1 then return end
+  local item = sellSlot() or state.sellItem
+  local buyout, start = tonumber(plain(buyoutPrice)), tonumber(plain(startPrice))
+  local per = (buyout and buyout > 0) and buyout or start
+  per = per and per > 0 and math.floor(per / stackSize) or nil
+  state.legacyPost = { id = item and item.id, name = item and (item.name or fullInfo(item.id)),
+    stackSize = stackSize, total = numStacks, price = per, listed = 0, charged = 0, created = 0, at = now() }
+end
+
+function handlers.AUCTION_MULTISELL_UPDATE(created, total)
+  local lp = state.legacyPost
+  created = tonumber(created)
+  if not (lp and created) then return end
+  lp.created = created
+  lp.at = now()
+  E.legacyList(lp, created)
+end
+
+-- Stacks that never went up come back. The post keeps owing the deposits of the stacks that did
+-- (total = went), as one can be charged just after the failure.
+function handlers.AUCTION_MULTISELL_FAILURE()
+  local lp = state.legacyPost
+  if not lp then return end
+  local went = math.max(lp.created, lp.charged)
+  local char = charData()
+  if lp.id and char and lp.listed > went then
+    ns.Tally.Unlist(char, lp.id, (lp.listed - went) * lp.stackSize)
+    lp.listed = went
+  end
+  lp.total, lp.at = went, now()
+end
+
 local function refused()
   table.remove(state.pendingPosts, 1)
 end
 handlers.AUCTION_HOUSE_SHOW_ERROR = refused
-handlers.AUCTION_HOUSE_POST_ERROR = refused
+function handlers.AUCTION_HOUSE_POST_ERROR()
+  refused()
+  local lp = state.legacyPost
+  if lp and lp.listed == 0 then state.legacyPost = nil end
+end
 
 -- The client stopped the post to ask for confirmation: it has not gone up. Only a post stopped
 -- this way is sent again by its Confirm, so a Post + Confirm pair is one post.
@@ -303,4 +408,4 @@ function handlers.MAIL_FAILED()
   state.mailStage, state.recipient, state.sendMoney = nil, nil, nil
 end
 
-if _G.CreateFrame then E.Wire() end
+if E.api.CreateFrame then E.Wire() end

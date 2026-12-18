@@ -18,13 +18,16 @@ Labels.origins = {
 Labels.spent = {
   vendorbuy = "Vendor purchases", repair = "Repairs", ahdeposit = "AH deposits", ahbuy = "AH purchases",
   postage = "Postage", cod = "COD paid", training = "Training", flight = "Flights", trade = "Trades",
-  mail = "Mail", other = "Other",
+  mail = "Mail", other = "Other", transmog = "Transmog", barber = "Barber", reforge = "Reforging",
+  token = "WoW Token", craftorder = "Crafting orders",
 }
+Labels.transfers = { warband = "Warband bank", guild = "Guild bank" }
 -- Channels under an earned row. The other-income row's channels are spending categories seen
 -- with positive money: deposits back with an AH sale, outbid refunds.
 Labels.channels = {
   vendor = "vendor", ah = "AH", coin = "coin", reward = "reward", mail = "mail", trade = "trade",
   other = "other", ahdeposit = "deposits back", ahbuy = "AH refunds",
+  token = "WoW Token", commission = "crafting orders", craftorder = "crafting order refunds",
 }
 
 -- Bar icon per activity, and per spending category under "spent:<cat>".
@@ -42,6 +45,8 @@ Labels.icons = {
   ["spent:postage"] = I .. "INV_Letter_15", ["spent:cod"] = I .. "INV_Letter_08",
   ["spent:training"] = I .. "INV_Misc_Book_09", ["spent:flight"] = I .. "Ability_Mount_Gryphon_01",
   ["spent:trade"] = I .. "INV_Misc_Bag_07", ["spent:mail"] = I .. "INV_Letter_15",
+  ["spent:transmog"] = I .. "INV_Chest_Cloth_17", ["spent:barber"] = I .. "INV_Misc_Comb_02",
+  ["spent:reforge"] = I .. "INV_Misc_Gem_01", ["spent:token"] = I .. "WoW_Token01", ["spent:craftorder"] = I .. "INV_Misc_Note_01",
   ["spent:other"] = FALLBACK_ICON,
 }
 -- Bar colour per activity ({r, g, b}); spending bars share one muted red.
@@ -214,6 +219,13 @@ function UI.Footer(view)
   local transfers
   if tin ~= 0 or tout ~= 0 then
     transfers = "Transfers: in " .. Money(tin) .. " / out " .. Money(tout)
+    for _, ch in ipairs({ "warband", "guild" }) do
+      local x = view.transfersBy and view.transfersBy[ch]
+      if x then
+        transfers = transfers .. " · " .. Labels.transfers[ch] .. " in " .. Money(x[1])
+          .. " / out " .. Money(x[2])
+      end
+    end
   end
   return line, transfers
 end
