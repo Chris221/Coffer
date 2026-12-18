@@ -17,7 +17,8 @@
 - Copper is always an integer (`math.floor`); records from one money change sum to it (`Money.Attribute`).
 - New saved fields are optional; old data loads and shows unchanged. No migration.
 - Crafted entries never carry `cost` (that means "bought" to `Money.fromEntries` and `Bags.MarkWorn`).
-- Free origins (not `est`): `mob`, `herbing`, `mining`, `skinning`, `fishing`, `container`, `quest`. Everything else Coffer cannot cost is market price (`ns.Prices.Value`), marked estimated; no price: 0, marked unpriced.
+- Free: origins `mob`, `herbing`, `mining`, `skinning`, `fishing`, `container`, `quest` when not `est`, and any entry with `loot = true` (picked up from a loot window, even with a guessed origin). Everything else Coffer cannot cost is market price (`ns.Prices.Value`), marked estimated; no price: 0, marked unpriced.
+- The pull request targets `feat/multi-client`, not `main`.
 - Windows: craft `Bags.CAST_WINDOW` (1 s, existing), AH buy 10 s, cancelled return 10 s, lots kept 7 days, 12 sale prices per cell.
 - Other players' names live only in `ch` of spending cells; the bug report (feat/coffer-bug) prints only `d` and `cat`.
 - Run all tests with `lua tests/run.lua` from the worktree root; expected tail `N passed, 0 failed`.
@@ -378,6 +379,8 @@ test("craft: bought, crafted, free, market and unpriced materials", function()
   eq({ C.Value({ o = "bought", n = 3, cost = 30 }, 2592, price) }, { 90, "bought" })
   eq({ C.Value({ o = "crafted", n = 2, mc = 120 }, 2996, price) }, { 240, "crafted" })
   eq({ C.Value({ o = "mob", n = 5 }, 2592, price) }, { 0, "free" })
+  eq({ C.Value({ o = "herbing", n = 5, est = true, loot = true }, 2592, price) }, { 0, "free" })
+  eq({ C.Value({ o = "unknown", n = 2, loot = true }, 2592, price) }, { 0, "free" })
   eq({ C.Value({ o = "herbing", n = 5, est = true }, 2592, price) }, { 200, "market" })
   eq({ C.Value({ o = "unknown", n = 1, est = true }, 2592, price) }, { 40, "market" })
   eq({ C.Value({ o = "mail", n = 1 }, 2592, price) }, { 40, "market" })
@@ -411,7 +414,7 @@ Expected: FAIL (`Coffer/Craft.lua` missing).
 
 - [ ] **Step 3: Implement `Coffer/Craft.lua`**
 
-Pure, no WoW calls; `mc = math.floor(pool.cost / n)`. An `est` entry is never free, whatever its guessed origin.
+Pure, no WoW calls; `mc = math.floor(pool.cost / n)`. An `est` entry is free only with `loot = true`, whatever its guessed origin.
 
 - [ ] **Step 4: Run the tests**
 
@@ -476,10 +479,16 @@ test("events: a craft that never shows its materials keeps no cost", function()
   -- product added with mp, window passes, next craft cast: the first entry has mc nil and mp nil.
 end)
 
+test("events: items from a loot window are marked as drops", function()
+  -- a loot window with an unreadable source (guid nil) holding 2318: the tally entry has loot = true
+  -- (and est from the item-type guess); a bag increase with no context has no loot field.
+end)
+
 -- test_tally.lua
 test("tally: crafted entries merge only with the same material cost, never while pending", function()
   -- Add two crafted entries mc 100 and mc 100 -> one entry n 2; a third mc 90 -> new entry;
-  -- an entry with mp = true -> its own entry, and the next mc 100 entry does not merge into it.
+  -- an entry with mp = true -> its own entry, and the next mc 100 entry does not merge into it;
+  -- entries differing only in loot stay apart.
 end)
 ```
 
@@ -492,7 +501,7 @@ Expected: the new tests FAIL (`mc` nil).
 
 - [ ] **Step 3: Implement**
 
-`UNIT_SPELLCAST_SUCCEEDED`, where it sets `craftAt`: first finish a pending product from the last craft (its `mp` entries lose `mc` and `mp`), then `state.craft = Craft.New(now())`. `Bags.Update` (not at the bank; after `Bags.Settle` returned false): with `char.bagCounts` and `craftAt` within `CAST_WINDOW`, `Bags.CraftUse(char, Bags.Decreases(char.bagCounts, bags))` before the pickup loop. `CraftUse` takes each decrease with `Tally.Take(char, "bags", id, n)` into the pool, then, when `state.craftMade` is set and the pool has materials, fills the pending product: its `mp` entries in `char.tally.bags[id]` get `mc`/`mest`/`mun`, `db.crafts[id]` the breakdown. `Bags.Pickup` step 2: a pool with materials fills the product (extra merged into the added entry) and writes `db.crafts`; an empty pool adds the product with `mc = 0, mp = true` and sets `state.craftMade = { id, n }`. `Tally.Add` merges only when `mc`, `mest`, `mun` are equal and neither entry has `mp`. Probe line at fill: `craft: item %s x%d cost %d%s from %d materials`.
+`UNIT_SPELLCAST_SUCCEEDED`, where it sets `craftAt`: first finish a pending product from the last craft (its `mp` entries lose `mc` and `mp`), then `state.craft = Craft.New(now())`. `Bags.Update` (not at the bank; after `Bags.Settle` returned false): with `char.bagCounts` and `craftAt` within `CAST_WINDOW`, `Bags.CraftUse(char, Bags.Decreases(char.bagCounts, bags))` before the pickup loop. `CraftUse` takes each decrease with `Tally.Take(char, "bags", id, n)` into the pool, then, when `state.craftMade` is set and the pool has materials, fills the pending product: its `mp` entries in `char.tally.bags[id]` get `mc`/`mest`/`mun`, `db.crafts[id]` the breakdown. `Bags.Pickup` step 2: a pool with materials fills the product (extra merged into the added entry) and writes `db.crafts`; an empty pool adds the product with `mc = 0, mp = true` and sets `state.craftMade = { id, n }`. `Tally.Add` merges only when `mc`, `mest`, `mun`, `loot` are equal and neither entry has `mp`. `Bags.Pickup` step 1 (a loot window held the item) adds `loot = true`. Probe line at fill: `craft: item %s x%d cost %d%s from %d materials` (and `craft: item %s x%d, no materials seen` when a pending product loses its cost).
 
 - [ ] **Step 4: Run the tests**
 
@@ -512,6 +521,7 @@ git commit -m "Crafting: the materials a craft used are taken from the tally and
 
 **Files:**
 - Modify: `Coffer/Money.lua` (`fromEntries`)
+- Modify: `Coffer/Bags.lua` (`Bags.MarkWorn`)
 - Modify: `Coffer/Sessions.lua` (`add` returns the cell; `Record` adds `k` and `p`; `Compact` merges them)
 - Modify: `Coffer/Query.lua` (`earnedRows` items)
 - Test: `tests/test_money.lua`, `tests/test_sessions.lua`, `tests/test_query.lua`, `tests/test_events.lua`
@@ -537,6 +547,17 @@ end)
 
 test("money: a crafted sale with no material cost is credited whole", function()
   -- entry { o = "crafted", n = 1 } sold at the vendor for 50: profit nil, cost nil, d 50.
+end)
+
+test("money: worn crafted gear sold later is Gear resold at the full price", function()
+  -- entry { o = "crafted", n = 1, mc = 1736, worn = true } sold at the vendor for 300:
+  -- o "gear", d 300, profit nil, cost nil.
+end)
+
+-- test_events.lua
+test("events: crafted gear you wore is marked worn", function()
+  -- a crafted 4313 entry with mc 1736 in the bags; w:equip(4313, 8) then w:unequip(8):
+  -- the entry has worn = true. A crafted entry with no mc is not marked.
 end)
 
 -- test_sessions.lua
@@ -571,7 +592,7 @@ Expected: the new tests FAIL.
 
 - [ ] **Step 3: Implement**
 
-`fromEntries`: bought entries also get `r.cost = e.cost * e.n`; a crafted entry with `mc` and no `mp` gets `r.cost = e.mc * e.n`, `r.profit = share - r.cost`, `r.costEst = (e.mest or e.mun) or nil`; any entry's `p` is copied. `Sessions.Record`: after crediting, a record with `cost` adds to the cell's `k` (`n`, `c = cost`, `g = d`, `e` once any is estimated); an item sale with `n > 0` on channel `ah` or `vendor` adds `floor(d / n)` to `p` (only an existing key, or a new one while there are fewer than 12). `Compact`'s merge uses `MergeCell` for activity cells. `earnedRows` sums `k` into `costed`, `cost`, `costGross`, `costEst` and merges `p` into `prices`.
+`Bags.MarkWorn` marks entries with `cost` or `mc`; `fromEntries` gives any worn entry with `cost` or `mc` the `gear` origin at the full price (today's bought-gear rule). Bought entries also get `r.cost = e.cost * e.n`; a crafted entry with `mc` and no `mp` gets `r.cost = e.mc * e.n`, `r.profit = share - r.cost`, `r.costEst = (e.mest or e.mun) or nil`; any entry's `p` is copied. `Sessions.Record`: after crediting, a record with `cost` adds to the cell's `k` (`n`, `c = cost`, `g = d`, `e` once any is estimated); an item sale with `n > 0` on channel `ah` or `vendor` adds `floor(d / n)` to `p` (only an existing key, or a new one while there are fewer than 12). `Compact`'s merge uses `MergeCell` for activity cells. `earnedRows` sums `k` into `costed`, `cost`, `costGross`, `costEst` and merges `p` into `prices`.
 
 - [ ] **Step 4: Run the tests**
 
@@ -661,3 +682,4 @@ git commit -m "Window: sold, cost and profit per craft under each crafted or fli
 - [ ] **Step 1:** Changelog entries under the unreleased heading: crafting profit, Spent detail, AH purchases by item, deposits per auction, cancelled auctions keep their origin. README: one line each under what Coffer shows (crafting profit per craft; Spent broken down).
 - [ ] **Step 2:** Run `lua tests/run.lua` and `wsl -e lua5.1 tests/run.lua`; both end `0 failed`.
 - [ ] **Step 3:** Commit `Changelog and README: crafting profit and Spent detail`.
+- [ ] **Step 4:** Push the branch and open the pull request with base `feat/multi-client`; its body lists the in-game checks from the spec.
