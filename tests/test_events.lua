@@ -1101,33 +1101,43 @@ test("events: a gathering spell Coffer has no ID for is known by its translated 
   eq(w:char().tally.bags[765][1].o, "mining")
 end)
 
--- Classic Era / TBC Anniversary: the old auction house has no AUCTION_HOUSE_AUCTION_CREATED. A post
--- lists everything at once; each stack's deposit is charged as the stack is created, and
--- AUCTION_MULTISELL_UPDATE(created, total) / AUCTION_MULTISELL_FAILURE report the progress.
+-- Classic Era / TBC Anniversary: the old auction house has no AUCTION_HOUSE_AUCTION_CREATED. A
+-- PostAuction call is only pending: a stack is listed once it shows up, by its deposit charge or by
+-- AUCTION_MULTISELL_UPDATE(created, total). AUCTION_MULTISELL_FAILURE keeps only what went up.
 local function sellItem(w, n)
   w.api.GetAuctionSellItemInfo = function()
     return "Linen Cloth", nil, n, 1, true, 0, 0, n, 10, 2589
   end
 end
 
-test("legacy AH: a post lists the stacks and its deposit is AH deposits", function()
-  local w = new_world({ money = 1000, client = "era" })
-  w:login()
+local function herbedLinen(w)
   w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 2366)
   loot(w, { { id = 2589, n = 10, guid = "GameObject-0-1-2-3-4-5" } })
   w:add(2589, 10)
   w:fire("LOOT_CLOSED")
   w:wait(5)
+end
+
+test("legacy AH: a post lists the stacks and its deposit is AH deposits", function()
+  local w = new_world({ money = 1000, client = "era" })
+  w:login()
+  herbedLinen(w)
   sellItem(w, 5)
   w:fire("AUCTION_HOUSE_SHOW")
+  w:fire("NEW_AUCTION_UPDATE")
+  w.api.GetAuctionSellItemInfo = function() end   -- the slot is empty by the time the hook runs
   w.hooks.PostAuction(100, 200, 1, 5, 2)
-  eq(w:char().tally.listed[2589].entries[1].n, 10)
-  eq(w:char().tally.listed[2589].entries[1].p, 40)
+  eq(listedCount(w, 2589), 0, "nothing is listed before the auction shows up")
   w:remove(2589, 10, false)
   w:pay(-30)
+  eq(listedCount(w, 2589), 5, "a stack is listed on its deposit")
   eq(w:events("ahdeposit")[1].d, -30)
   w:pay(-30)
+  eq(listedCount(w, 2589), 10)
+  eq(w:char().tally.listed[2589].entries[1].p, 40)
   eq(#w:events("ahdeposit"), 2, "each stack is charged")
+  w:fire("AUCTION_MULTISELL_UPDATE", 2, 2)
+  eq(listedCount(w, 2589), 10, "an update for a stack already listed adds nothing")
   w:fire("AUCTION_HOUSE_CLOSED")
   w.inbox[1] = { sender = "Auction House", subject = "Auction successful: Linen Cloth", money = 100,
     invoice = { type = "seller", name = "Linen Cloth", bid = 100, deposit = 0, cut = 0, count = 5 } }
@@ -1147,12 +1157,55 @@ test("legacy AH: a failed multi-stack post lists only what went up", function()
   w:add(2589, 10)
   sellItem(w, 5)
   w:fire("AUCTION_HOUSE_SHOW")
+  w:fire("NEW_AUCTION_UPDATE")
   w.hooks.PostAuction(100, 200, 1, 5, 2)
+  w:pay(-30)
   w:fire("AUCTION_MULTISELL_UPDATE", 1, 2)
   w:fire("AUCTION_MULTISELL_FAILURE")
   eq(listedCount(w, 2589), 5)
   eq(w:char().tally.bags[2589][1].n, 5)
   w:pay(-30)
-  w:pay(-30)
   eq(#w:events("ahdeposit"), 1, "the stack that never went up owes no deposit")
+end)
+
+test("legacy AH: a multi-stack post lists a stack per update", function()
+  local w = new_world({ money = 1000, client = "era" })
+  w:login()
+  w:add(2589, 15)
+  sellItem(w, 5)
+  w:fire("AUCTION_HOUSE_SHOW")
+  w:fire("NEW_AUCTION_UPDATE")
+  w.hooks.PostAuction(100, 200, 1, 5, 3)
+  w:fire("AUCTION_MULTISELL_UPDATE", 1, 3)
+  eq(listedCount(w, 2589), 5)
+  w:fire("AUCTION_MULTISELL_UPDATE", 3, 3)
+  eq(listedCount(w, 2589), 15)
+end)
+
+test("legacy AH: a post that needs confirmation and is confirmed lists once", function()
+  local w = new_world({ money = 1000, client = "era" })
+  w:login()
+  w:add(2589, 5)
+  sellItem(w, 5)
+  w:fire("AUCTION_HOUSE_SHOW")
+  w:fire("NEW_AUCTION_UPDATE")
+  w.hooks.PostAuction(100, 200, 1, 5, 1, false)   -- refused: the client asks first
+  eq(listedCount(w, 2589), 0)
+  w.hooks.PostAuction(100, 200, 1, 5, 1, true)    -- the confirmation sends it again
+  w:pay(-30)
+  eq(listedCount(w, 2589), 5)
+  eq(w:events("ahdeposit")[1].d, -30)
+end)
+
+test("legacy AH: a post whose confirmation is cancelled lists nothing", function()
+  local w = new_world({ money = 1000, client = "era" })
+  w:login()
+  w:add(2589, 5)
+  sellItem(w, 5)
+  w:fire("AUCTION_HOUSE_SHOW")
+  w:fire("NEW_AUCTION_UPDATE")
+  w.hooks.PostAuction(100, 200, 1, 5, 1, false)
+  w:fire("AUCTION_HOUSE_CLOSED")
+  eq(listedCount(w, 2589), 0)
+  eq(w:char().tally.bags[2589][1].n, 5)
 end)
