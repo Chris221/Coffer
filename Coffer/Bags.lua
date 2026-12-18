@@ -6,28 +6,114 @@ local _, ns = ...
 local Bags = {}
 ns.Bags = Bags
 
-Bags.BAGS = { 0, 1, 2, 3, 4, 5 } -- backpack, four bags, reagent bag
 Bags.LOOT_WINDOW = 3   -- s: loot window entry -> bag increase
 Bags.CAST_WINDOW = 1   -- s: own tradeskill cast or container use -> bag increase
 Bags.SPEND_WINDOW = 2  -- s: AH spend -> bag increase
 Bags.TAKE_WINDOW = 3   -- s: inbox take / finished trade -> bag increase
 Bags.TRANSIT_AGE = 30 * 86400 -- s: items mailed to an alt and never picked up are dropped after this
+Bags.SETTLE = 10       -- s: after a loading screen, a read missing items may be bags not loaded yet
+Bags.MOVE_WINDOW = 3   -- s: one side of a bank move -> the other side showing it
 
--- Bank containers: the classic bank, its bag slots, the reagent bank and the character bank tabs,
--- whichever this client's Enum.BagIndex names; the pre-Enum numbers otherwise.
-function Bags.BankIDs(api)
+-- Containers. Retail and Forever name the character bank tabs (CharacterBankTab_*) and warband
+-- tabs (AccountBankTab_*) in Enum.BagIndex. The classic clients (Era, TBC Anniversary, Mists) have
+-- a generated Enum.BagIndex too, but its bank numbers (BankBag_1 = 6, ReagentBag = 5) are not the
+-- ones their own bank frame uses (BankFrame.lua: NUM_BAG_SLOTS + 1 .. NUM_BAG_SLOTS +
+-- NUM_BANKBAGSLOTS, after BANK_CONTAINER), so there the client's globals decide.
+local function bagIndex(api)
   local e = api.Enum and api.Enum.BagIndex
-  if type(e) ~= "table" then return { -1, 6, 7, 8, 9, 10, 11, 12, -3 } end
+  return type(e) == "table" and e or nil
+end
+local function modern(api)
+  local e = bagIndex(api)
+  return e ~= nil and e.CharacterBankTab_1 ~= nil
+end
+
+local function idList()
   local ids, seen = {}, {}
-  local function add(v) if type(v) == "number" and not seen[v] then seen[v] = true; ids[#ids + 1] = v end end
-  add(e.Bank)
-  for i = 1, 7 do add(e["BankBag_" .. i]) end
-  add(e.Reagentbank)
-  for i = 1, 6 do add(e["CharacterBankTab_" .. i]) end
+  return ids, function(v)
+    if type(v) == "number" and not seen[v] then seen[v] = true; ids[#ids + 1] = v end
+  end
+end
+
+-- Every <prefix>N the Enum names: 1 to 9, and on while there are more.
+local function tabs(e, prefix, add)
+  local i = 1
+  while i <= 9 or e[prefix .. i] ~= nil do
+    add(e[prefix .. i])
+    i = i + 1
+  end
+end
+
+-- Classic: the carried bags' count and the bank's bag slots, from the client's globals.
+local function classicSlots(api)
+  local carried = tonumber(api.NUM_BAG_SLOTS) or 4
+  return carried, carried + 1, carried + (tonumber(api.NUM_BANKBAGSLOTS) or 7)
+end
+
+-- The bags the character carries: backpack, four bags, reagent bag (Retail, Forever); backpack and
+-- NUM_BAG_SLOTS bags, plus a reagent bag the Enum names outside the bank's bags (classic).
+function Bags.BagIDs(api)
+  if modern(api) then return { 0, 1, 2, 3, 4, 5 } end
+  local ids, add = idList()
+  local carried, first, last = classicSlots(api)
+  for i = 0, carried do add(i) end
+  local e = bagIndex(api)
+  local reagent = e and e.ReagentBag
+  if type(reagent) == "number" and (reagent < first or reagent > last) then add(reagent) end
   return ids
 end
 
--- { [itemID] = count } over the given containers, or nil when the client cannot be asked.
+-- Bank containers: the character bank tabs (and any older bank the Enum still names) on Retail and
+-- Forever; BANK_CONTAINER and the bank's bags on the classic clients.
+function Bags.BankIDs(api)
+  local ids, add = idList()
+  if modern(api) then
+    local e = bagIndex(api)
+    add(e.Bank)
+    for i = 1, 7 do add(e["BankBag_" .. i]) end
+    add(e.Reagentbank)
+    tabs(e, "CharacterBankTab_", add)
+    return ids
+  end
+  add(tonumber(api.BANK_CONTAINER) or -1)
+  local _, first, last = classicSlots(api)
+  for i = first, last do add(i) end
+  return ids
+end
+
+-- The warband bank's tabs (Retail, Forever). None on the classic clients, whose generated Enum
+-- names AccountBankTab_* that they do not have.
+function Bags.AccountIDs(api)
+  local ids, add = idList()
+  if modern(api) then tabs(bagIndex(api), "AccountBankTab_", add) end
+  return ids
+end
+
+-- Probe: each container read as carried, bank and warband, with its slot count, and how many
+-- items the carried bags hold (units, when the caller has just counted them).
+function Bags.ProbeContainers(when, units)
+  local E = ns.Events
+  if not E.state.probe then return end
+  local api = E.api
+  local c = api.C_Container
+  local function list(ids)
+    local parts = {}
+    for _, bag in ipairs(ids) do
+      local slots = type(c) == "table" and E.ask(c.GetContainerNumSlots, bag)
+      parts[#parts + 1] = tostring(bag) .. ":" .. tostring(slots or "?")
+    end
+    return #parts > 0 and table.concat(parts, " ") or "none"
+  end
+  if not units then
+    units = 0
+    for _, n in pairs(Bags.Count(Bags.BagIDs(api)) or {}) do units = units + n end
+  end
+  E.probe(string.format("%s: carried %s | bank %s | warband %s | items %d", when, list(Bags.BagIDs(api)),
+    list(Bags.BankIDs(api)), list(Bags.AccountIDs(api)), units))
+end
+
+-- { [itemID] = count } over the given containers and how many slots they reported, or nil when
+-- the client cannot be asked.
 function Bags.Count(ids)
   local E = ns.Events
   local c = E.api.C_Container
@@ -35,9 +121,10 @@ function Bags.Count(ids)
       or type(c.GetContainerItemInfo) ~= "function" then
     return nil
   end
-  local counts = {}
+  local counts, total = {}, 0
   for _, bag in ipairs(ids) do
     local slots = tonumber(E.ask(c.GetContainerNumSlots, bag)) or 0
+    total = total + slots
     for slot = 1, slots do
       local info = E.ask(c.GetContainerItemInfo, bag, slot)
       if type(info) == "table" then
@@ -48,7 +135,7 @@ function Bags.Count(ids)
       end
     end
   end
-  return counts
+  return counts, total
 end
 
 function Bags.Merge(a, b)
@@ -73,12 +160,80 @@ end
 
 -- What the character carries: bags plus worn gear, so putting gear on or taking it off is neither
 -- a loss nor a pickup. Bought gear seen worn is marked, so selling it later reads "Gear resold".
--- Returns the counts and the worn part; nil when the bags cannot be counted.
+-- Returns the counts, the worn part, the bags' slots and how many items the bags hold; nil when
+-- the bags cannot be counted.
 function Bags.Carried()
-  local bags = Bags.Count(Bags.BAGS)
+  local bags, slots = Bags.Count(Bags.BagIDs(ns.Events.api))
   if not bags then return nil end
+  local units = 0
+  for _, n in pairs(bags) do units = units + n end
   local worn = Bags.Worn()
-  return Bags.Merge(bags, worn), worn
+  return Bags.Merge(bags, worn), worn, slots, units
+end
+
+-- The settling window. A loading screen rebuilds the world, and until the bags load again a read
+-- can miss items in any way: bags with no slots, slots with no items, or only some items. Taken
+-- as the bags as last seen (char.bagCounts), such a read makes the next one pick every missing
+-- item up again. So from PLAYER_LEAVING_WORLD until SETTLE seconds after PLAYER_ENTERING_WORLD
+-- (state.settleUntil) a read never lowers the bags as last seen: each item keeps the larger
+-- count, worn gear included. What a bag update shows above that is still picked up, and nothing
+-- is reconciled. PLAYER_ENTERING_WORLD picks nothing up: what changed while Coffer was off is
+-- left to the reconcile after the window, which guesses it. The first read after the window,
+-- which PLAYER_ENTERING_WORLD forces with a timer, is diffed against those counts as usual and
+-- then becomes the bags as last seen, so a real loss inside the window counts there. Items that
+-- leave and come back inside the window are not picked up again.
+function Bags.Settling()
+  local ends = ns.Events.state.settleUntil
+  return ends ~= nil and ns.Events.now() <= ends
+end
+
+-- Every carried read. Inside the window: how many items read fewer than before (nil outside it).
+-- Before is the bags as last seen, or what the bank passes (base). With the probe on, says what
+-- each read inside the window had and whether it is held (it read fewer) or taken; outside it, a
+-- read that loses bag slots or every item is named as taken as real (a loading screen that did
+-- not open the window would show there).
+local function look(char, counts, slots, units, base, where)
+  local E = ns.Events
+  local st = E.state
+  local prev = st.bagsRead
+  st.bagsRead = { slots = slots, units = units }
+  if not Bags.Settling() then
+    if st.probe and prev and (slots < prev.slots or (units == 0 and prev.units > 0)) then
+      E.probe(string.format("bags: %d slots, %d items (was %d slots, %d items): taken as real",
+        slots, units, prev.slots, prev.units))
+    end
+    return nil
+  end
+  local fewer = 0
+  for id, n in pairs(base or char.bagCounts or {}) do
+    if (counts[id] or 0) < n then fewer = fewer + 1 end
+  end
+  if st.probe then
+    E.probe(string.format("%s: settling, %d slots, %d items, %d fewer than last seen: %s",
+      where or "bags", slots, units, fewer, fewer > 0 and "held" or "taken"))
+  end
+  return fewer
+end
+
+-- A carried read (Bags.Update with pickup, PLAYER_ENTERING_WORLD without). Inside the window:
+-- pick up what is above the bags as last seen and keep the larger count of each item; returns
+-- true. False outside it.
+function Bags.Settle(char, counts, slots, units, pickup)
+  if not look(char, counts, slots, units) then return false end
+  local base = char.bagCounts
+  if not base then
+    char.bagCounts = counts
+    return true
+  end
+  if pickup then
+    for id, n in pairs(Bags.Increases(base, counts)) do Bags.Pickup(char, id, n) end
+  end
+  local top = Bags.Merge(base, nil)
+  for id, n in pairs(counts) do
+    if n > (top[id] or 0) then top[id] = n end
+  end
+  char.bagCounts = top
+  return true
 end
 
 function Bags.MarkWorn(char, worn)
@@ -153,6 +308,169 @@ function Bags.FromTransit(db, char, key, itemID, n)
   if at and next(at) == nil then db.transitAt[key] = nil end
   if next(db.transit[key]) == nil then db.transit[key] = nil end
   return n - have
+end
+
+-- The warband bank's pool: db.warband[itemID] = entries, shaped like a tally's bags (as transit
+-- is), for whichever of the account's characters takes them out. db.warbandCounts is the warband
+-- bank as last seen.
+local function warbandPool(db)
+  db.warband = db.warband or {}
+  return { tally = { bags = db.warband, listed = {} } }
+end
+
+-- Give up to n of itemID from one tally to another, no more than the giver holds: the rest is
+-- left to a reconcile, which guesses it from the item's type. Returns how many moved.
+local function move(from, to, itemID, n)
+  n = math.min(n, held(from.tally and from.tally.bags and from.tally.bags[itemID]))
+  if n > 0 then ns.Tally.Give(from, to, itemID, n) end
+  return n
+end
+
+local function signed(n) return (n >= 0 and "+" or "") .. tostring(n) end
+
+-- Make the pool match the warband bank; with the probe on, say what that dropped or guessed.
+local function reconcilePool(db, warband, say)
+  local before = {}
+  if say then for id, list in pairs(db.warband or {}) do before[id] = held(list) end end
+  ns.Tally.Reconcile(warbandPool(db), warband, ns.Events.guess)
+  if not say then return end
+  for id, n in pairs(before) do
+    local left = held(db.warband[id])
+    if left < n then say(string.format("bank: reconcile dropped %s of item %s", tostring(n - left), tostring(id))) end
+  end
+  for id, list in pairs(db.warband) do
+    local n = held(list) - (before[id] or 0)
+    if n > 0 then say(string.format("bank: reconcile guessed %s of item %s", tostring(n), tostring(id))) end
+  end
+end
+
+-- One side of a move in the warband bank (w) and the other in this character's bags and bank
+-- (o): the smaller of the two moves, into the pool or out of it, and is noted in done. Returns
+-- what is left of each side.
+local function pair(char, pool, id, w, o, done)
+  if w > 0 and o < 0 then
+    local n = math.min(w, -o)
+    done[#done + 1] = move(char, pool, id, n) .. " to the pool"
+    return w - n, o + n
+  elseif w < 0 and o > 0 then
+    local n = math.min(-w, o)
+    done[#done + 1] = move(pool, char, id, n) .. " from the pool"
+    return w + n, o - n
+  end
+  return w, o
+end
+
+-- The bank is open (bank events and bag updates there). Moving items between the bags, the
+-- character bank and the warband bank is not a pickup. What this character puts in the warband
+-- bank goes into the pool with its origin and session, and what it takes out comes back with
+-- theirs: per item, the smaller of its own loss (bags plus character bank) and the warband's gain
+-- (or the other way round). Then the pool is made to match the warband bank. Moves need every
+-- count seen before (a first visit only takes snapshots), and the pool is only reconciled against
+-- a warband bank seen before. A warband bank that cannot be read (none on this client, or no tab
+-- reports a slot) leaves the pool and its snapshot alone. One that reads with no items at all may
+-- not have loaded them yet: its moves are made and it is kept as last seen, but the pool is not
+-- reconciled against it (pool entries for items really gone stay until a read with items).
+--
+-- The client can show one move in two updates, the bags' side and the warband's side. Each read
+-- first moves what its own two sides match. After the visit's first read (which compares with the
+-- visit before, so what it leaves unmatched is not half a move), the rest of either side waits in
+-- state.bankMoves ({ [itemID] = { w = warband change, o = own change, at } }) for MOVE_WINDOW
+-- seconds, nets with what later reads leave, and moves when the other side shows. While a half
+-- waits the pool holds for it: items on their way out of the warband bank stay in the pool, and
+-- items on their way in are not guessed (the other side brings their origin). Once a half
+-- expires, the reconcile decides; Bags.BankClosed does the same for halves left at the close.
+-- Inside the settling window, a read with less of some item across the bags, the character bank
+-- and the warband bank (when readable) than before may be the bags still loading: it is skipped
+-- whole (no snapshot, no move). Before leaves out the halves still waiting, which the snapshot
+-- already holds. So a move between them keeps every total and runs as usual, also when its two
+-- sides show in separate reads: a losing side shown first is skipped and the read that completes
+-- the move takes both sides; a gaining side shown first is taken and waits, and the read that
+-- completes the move pairs it.
+function Bags.AtBank(char)
+  local E = ns.Events
+  local st = E.state
+  local say = st.probe and E.probe or nil
+  local bags, worn, bagSlots, units = Bags.Carried()
+  if not bags then return end
+  local bank = Bags.Count(Bags.BankIDs(E.api))
+  local db = E.db()
+  local warband, slots = Bags.Count(Bags.AccountIDs(E.api))
+  if not (db and slots and slots > 0) then warband = nil end
+  local t = E.now()
+  local carry = st.bankMoves -- nil on the visit's first read
+  for id, p in pairs(carry or {}) do
+    if t - p.at > Bags.MOVE_WINDOW then carry[id] = nil end
+  end
+  local all, before = Bags.Merge(bags, bank), Bags.Merge(char.bagCounts, char.bankCounts)
+  if warband then all, before = Bags.Merge(all, warband), Bags.Merge(before, db.warbandCounts) end
+  for id, p in pairs(carry or {}) do -- a half waiting is in the snapshot already
+    before[id] = (before[id] or 0) - p.o - (warband and p.w or 0)
+  end
+  local fewer = look(char, all, bagSlots, units, before, "bank")
+  if fewer and fewer > 0 then return end
+  Bags.MarkWorn(char, worn)
+  local empty = warband ~= nil and next(warband) == nil
+  if say then
+    say(warband and string.format("bank: warband %s slots, %s", tostring(slots),
+      empty and "empty: pool not reconciled" or "with items") or "bank: warband not readable")
+  end
+  local seen = warband and db.warbandCounts
+  if seen and bank and char.bagCounts and char.bankCounts then
+    local pool, pend = warbandPool(db), carry or {}
+    local own, was = Bags.Merge(bags, bank), Bags.Merge(char.bagCounts, char.bankCounts)
+    -- Every item in the warband bank or this character's bags and bank, then or now.
+    for id in pairs(Bags.Merge(Bags.Merge(warband, seen), Bags.Merge(own, was))) do
+      local gain = (warband[id] or 0) - (seen[id] or 0)
+      local change = (own[id] or 0) - (was[id] or 0)
+      local done = {}
+      local w, o = pair(char, pool, id, gain, change, done)
+      local p = pend[id]
+      if w ~= 0 or o ~= 0 then
+        p = p or { w = 0, o = 0 }
+        p.w, p.o, p.at = p.w + w, p.o + o, t
+        p.w, p.o = pair(char, pool, id, p.w, p.o, done)
+      end
+      pend[id] = p and (p.w ~= 0 or p.o ~= 0) and p or nil
+      if say and (gain ~= 0 or change ~= 0) then
+        if pend[id] and carry then done[#done + 1] = "waiting" end
+        say(string.format("bank: item %s own %s warband %s: %s", tostring(id), signed(change), signed(gain),
+          #done > 0 and table.concat(done, ", ") or "no move"))
+      end
+    end
+  end
+  char.bagCounts = bags
+  if bank then char.bankCounts = bank end
+  if warband then
+    db.warbandCounts = warband
+    if seen and not empty then
+      -- What a waiting half holds: out of the warband bank, still the pool's; into it, not guessed.
+      local target = warband
+      for id, p in pairs(carry or {}) do
+        if p.w ~= 0 then
+          if target == warband then target = Bags.Merge(warband, nil) end
+          local n = (target[id] or 0) - p.w
+          if p.w > 0 then n = math.max(held(db.warband and db.warband[id]), n) end
+          target[id] = n
+        end
+      end
+      reconcilePool(db, target, say)
+    end
+  end
+  st.bankMoves = carry or {} -- this read is the visit's snapshot: what later reads leave may wait
+end
+
+-- The bank closed: a half move still waiting is not seen to complete. As before halves waited,
+-- the pool is made to match the warband bank as last read, if that read had items, holding
+-- nothing back: a withdrawal whose bags side lands later is a guessed pickup, and the pool keeps
+-- no copy of it.
+function Bags.BankClosed()
+  local E = ns.Events
+  local db = E.db()
+  local seen = db and db.warbandCounts
+  if E.state.bankMoves and seen and next(seen) ~= nil then
+    reconcilePool(db, seen, E.state.probe and E.probe or nil)
+  end
+  E.state.bankMoves = nil
 end
 
 -- Put a returned auction back: listed entries first, then a guess for the rest.
@@ -240,20 +558,16 @@ function Bags.Reconcile(char, bags)
   ns.Tally.Reconcile(char, counts, ns.Events.guess)
 end
 
--- BAG_UPDATE_DELAYED (and bank changes): diff, pick up, snapshot, reconcile when quiet.
+-- BAG_UPDATE_DELAYED: diff, pick up, snapshot, reconcile when quiet. With the bank open,
+-- Bags.AtBank instead (the bank's own events call it directly).
 function Bags.Update(char)
   local E = ns.Events
-  local st = E.state
-  local bags, worn = Bags.Carried()
+  -- Nothing arrives from outside at the bank.
+  if E.state.context.bank then return Bags.AtBank(char) end
+  local bags, worn, slots, units = Bags.Carried()
   if not bags then return end
   Bags.MarkWorn(char, worn)
-  if st.context.bank then
-    -- Moving between bags and bank is not a pickup; nothing arrives from outside at the bank.
-    local bank = Bags.Count(Bags.BankIDs(E.api))
-    if bank then char.bankCounts = bank end
-    char.bagCounts = bags
-    return
-  end
+  if Bags.Settle(char, bags, slots, units, true) then return end
   if char.bagCounts then
     for id, n in pairs(Bags.Increases(char.bagCounts, bags)) do Bags.Pickup(char, id, n) end
   end

@@ -109,16 +109,18 @@ local function byCopper(a, b)
 end
 
 local function cashTotals(buckets)
-  local cashIn, spent, spentBy, tin, tout = 0, 0, {}, 0, 0
+  local cashIn, spent, spentBy, tin, tout, by = 0, 0, {}, 0, 0, {}
   for _, b in ipairs(buckets) do
     for dir, cats in pairs(b.cash or {}) do
       local inward = dir == "in"
       for cat, chans in pairs(cats) do
-        for _, items in pairs(chans) do
+        for ch, items in pairs(chans) do
           for _, e in pairs(items) do
             local c = e[1]
             if cat == "transfer" then
-              if inward then tin = tin + c else tout = tout - c end
+              local x = by[ch] or { 0, 0 }
+              by[ch] = x
+              if inward then tin = tin + c; x[1] = x[1] + c else tout = tout - c; x[2] = x[2] - c end
             elseif inward then
               cashIn = cashIn + c
             else
@@ -130,7 +132,7 @@ local function cashTotals(buckets)
       end
     end
   end
-  return cashIn, spent, spentBy, tin, tout
+  return cashIn, spent, spentBy, tin, tout, by
 end
 
 -- Unsold stock per origin key: { [key] = { n = units, items = { [itemID] = units } } }.
@@ -252,7 +254,7 @@ function Query.View(db, opts)
   local unsold = unsoldCounts(db, sel)
   local earned, earnedTotal = earnedRows(sel, unsold)
   local unsoldValue = priceUnsold(earned, unsold, opts.price)
-  local cashIn, spentTotal, spentBy, tin, tout = cashTotals(sel.list)
+  local cashIn, spentTotal, spentBy, tin, tout, tby = cashTotals(sel.list)
   local spent = {}
   for cat, c in pairs(spentBy) do spent[#spent + 1] = { cat = cat, copper = c } end
   table.sort(spent, byCopper)
@@ -266,6 +268,7 @@ function Query.View(db, opts)
     sharedArchive = sel.shared,
     transfersIn = tin,
     transfersOut = tout,
+    transfersBy = tby,
     unsoldValue = unsoldValue, -- market value of loot still held (opts.price), never in the cash figures
   }
 end

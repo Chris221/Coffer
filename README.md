@@ -7,11 +7,11 @@ Where did my gold come from? **Coffer** shows what actually made your money: gol
 ![The Coffer window for one session: Earned, Spent, Cash net and Per hour cards, then a bar per activity with its gold and share](https://raw.githubusercontent.com/Chris221/Coffer/main/Images/window.png)
 
 ## Version Support
-**World of Warcraft: Forever** only, for now.
+Retail (Midnight), Mists of Pandaria Classic, Classic Era (also Hardcore and Season of Discovery), Burning Crusade Anniversary and World of Warcraft: Forever.
 
 ## The window
 
-Type `/coffer`, click the chest on the minimap, or click Coffer in the addon compartment to open it. Hover the minimap button for this session's earnings at a glance. Pick Session, Today, Week or All time along the top, and this character or all characters from the button at the top right.
+Type `/coffer`, click the chest on the minimap, or (on Retail and Forever) click Coffer in the addon compartment to open it. Hover the minimap button for this session's earnings at a glance. Pick Session, Today, Week or All time along the top, and this character or all characters from the button at the top right.
 
 - Four cards along the top show **Earned**, **Spent**, **Cash net** and gold **Per hour**, with active time, cash in and any transfers in a line underneath.
 - The **Earned** tab is a meter: one coloured bar per activity (herbing, mining, mob drops, quests, looted coin and so on) with its icon, its gold and its share of what you earned, longest bar first. Hover a bar to see where the gold came in (for example "AH 8g 10s, vendor 2g 15s") and how many of its items are still unsold or listed; click it to see its items. Money that no activity explains (gold mailed or traded to you by other players, auction deposits returned with a sale, outbid refunds) is its own **Other income** bar.
@@ -29,7 +29,7 @@ Two numbers answer different questions:
 
 **(est.)** after an activity means Coffer had to guess where those items came from by the item's type (for example items already in your bags before Coffer was installed); **(some est.)** means part of it was guessed. **Already owned** is money from items Coffer could not place at all. **Gear resold** is gear you bought, wore and then sold: the full sale price, since the purchase is already under Spent. It does not count toward gold per hour, and neither does Other income.
 
-Gold you move between your own characters by mail or trade shows as a transfer under the cards. Postage counts toward Spent, even when you only send items. Items you mail to an alt keep the activity they came from. Coffer learns characters as you log in with them. Use `/coffer alt add` for alts on another realm or account. Without a realm (`/coffer alt add Name`), the alt is taken to be on your current realm.
+Gold you move between your own characters by mail or trade shows as a transfer under the cards, and so does gold you put in or take out of the warband bank or a guild bank. Postage counts toward Spent, even when you only send items. Items you mail to an alt, or move through the warband bank to another of your characters, keep the activity they came from. Coffer learns characters as you log in with them. Use `/coffer alt add` for alts on another realm or account. Without a realm (`/coffer alt add Name`), the alt is taken to be on your current realm.
 
 Time spent AFK, or more than 5 minutes after your last money change, loot or spellcast, is left out of a session's active time so gold per hour isn't dragged down by it.
 
@@ -63,7 +63,7 @@ With an auction addon installed, Coffer asks it for prices and shows what loot y
 
 ## Install
 
-Use your addon manager, or download the `Coffer` zip from [GitHub Releases](https://github.com/Chris221/Coffer/releases) and extract it into `_forever_\Interface\AddOns`, so you end up with `Interface\AddOns\Coffer\Coffer.toc`. Install [Snag](https://github.com/Chris221/Snag) the same way if you want error reports.
+Use your addon manager, or download the `Coffer` zip from [GitHub Releases](https://github.com/Chris221/Coffer/releases) and extract it into your client's `Interface\AddOns` folder (for example `_retail_` or `_forever_`), so you end up with `Interface\AddOns\Coffer\Coffer.toc`. Install [Snag](https://github.com/Chris221/Snag) the same way if you want error reports.
 
 ## Development
 

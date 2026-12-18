@@ -1,8 +1,10 @@
--- A small fake WoW client for the event tests: one bag, money, a clock, a merchant, a mailbox,
--- a loot window and a trade window. Each new_world() loads a fresh copy of the addon (state is
--- file-local) and points ns.Events.api at the fake. Drive it with w:fire(event, ...); call the
--- hook handlers directly through w.hooks (the game would call them via hooksecurefunc, i.e. right
--- after the real function ran and before the server answered).
+-- A small fake WoW client for the event tests: one bag, money, a clock with C_Timer.After, a
+-- merchant, a mailbox, a loot window, a trade window and (Retail and Forever) one warband bank
+-- tab. Each new_world()
+-- loads a fresh copy of the addon (state is file-local) and points ns.Events.api at the fake.
+-- Drive it with w:fire(event, ...); call the hook handlers directly through w.hooks (the game
+-- would call them via hooksecurefunc, i.e. right after the real function ran and before the
+-- server answered).
 
 local FILES = { "Core", "Origin", "Tally", "Money", "Sessions", "Alts", "Query", "Bags", "Events", "Hooks" }
 
@@ -13,6 +15,7 @@ local ITEMS = {
   [4470] = { name = "Simple Wood", class = 7, sub = 11, quality = 1, sell = 5 },
   [2318] = { name = "Light Leather", class = 7, sub = 6, quality = 1, sell = 15 },
   [4865] = { name = "Ruined Pelt", class = 15, sub = 0, quality = 0, sell = 3 },
+  [122270] = { name = "WoW Token", class = 15, sub = 0, quality = 8, sell = 0 },
   [13057] = { name = "Bloodpike", class = 2, sub = 6, quality = 3, sell = 5382 },
 }
 
@@ -20,6 +23,68 @@ local function idOf(item)
   if type(item) == "number" then return item end
   if type(item) == "string" then return tonumber(item) or tonumber(item:match("item:(%d+)")) end
   return nil
+end
+
+-- The game globals each client has, as inert stubs: forever, retail, mists, era, tbc.
+local function noop() end
+local function fns(names)
+  local t = {}
+  for _, n in ipairs(names) do t[n] = noop end
+  return t
+end
+
+-- Enum.BagIndex as each client generates it (Gethe/wow-ui-source BagIndexConstants.lua). Live and
+-- forever: CharacterBankTab_1..9 = 6..14, AccountBankTab_1..9 = 15..23. The classic branches (Era,
+-- TBC Anniversary, Mists) list BankBag_1..7 = 6..12 and AccountBankTab_1..5 = 13..17, but their own
+-- bank frame counts NUM_BAG_SLOTS + 1 .. NUM_BAG_SLOTS + NUM_BANKBAGSLOTS after BANK_CONTAINER.
+local function bagIndex(modern)
+  local e = { Backpack = 0, Bag_1 = 1, Bag_2 = 2, Bag_3 = 3, Bag_4 = 4, ReagentBag = 5 }
+  if modern then
+    e.Keyring, e.Characterbanktab, e.Accountbanktab = -1, -2, -3
+    for i = 1, 9 do e["CharacterBankTab_" .. i] = 5 + i; e["AccountBankTab_" .. i] = 14 + i end
+  else
+    e.Accountbanktab, e.Bankbag, e.Reagentbank, e.Keyring, e.Bank = -5, -4, -3, -2, -1
+    for i = 1, 7 do e["BankBag_" .. i] = 5 + i end
+    for i = 1, 5 do e["AccountBankTab_" .. i] = 12 + i end
+  end
+  return e
+end
+
+function client_api(name)
+  local a = {
+    CreateFrame = function() return { RegisterEvent = noop, SetScript = noop } end,
+    hooksecurefunc = noop, ChatFrame_AddMessageEventFilter = noop,
+    C_Container = fns({ "UseContainerItem" }),
+    BuyMerchantItem = noop, PickupMerchantItem = noop, RepairAllItems = noop, TakeInboxMoney = noop,
+    TakeInboxItem = noop, AutoLootMailItem = noop, SetSendMailMoney = noop, SendMail = noop,
+    TakeTaxiNode = noop,
+  }
+  local function modernAH()
+    a.C_AuctionHouse = fns({ "PostItem", "PostCommodity", "ConfirmPostItem", "ConfirmPostCommodity" })
+  end
+  local function guildBank() a.DepositGuildBankMoney = noop; a.WithdrawGuildBankMoney = noop end
+  local function legacyAH() a.PostAuction = noop; a.GetAuctionSellItemInfo = noop end
+  local function classicBags(bankBags)
+    a.Enum = { BagIndex = bagIndex(false) }
+    a.NUM_BAG_SLOTS, a.NUM_BANKBAGSLOTS, a.BANK_CONTAINER = 4, bankBags, -1
+  end
+  if name == "forever" or name == "retail" then
+    modernAH(); guildBank()
+    a.C_MerchantFrame = fns({ "SellAllJunkItems" })
+    a.C_Bank = fns({ "DepositMoney", "WithdrawMoney" })
+    a.C_CraftingOrders = fns({ "PlaceNewOrder" })
+    a.Enum = { BankType = { Character = 0, Guild = 1, Account = 2 }, BagIndex = bagIndex(true) }
+    if name == "retail" then a.issecretvalue = function() return false end end
+  elseif name == "mists" then
+    modernAH(); guildBank(); classicBags(7)
+  elseif name == "era" then
+    legacyAH(); classicBags(6)
+  elseif name == "tbc" then
+    legacyAH(); guildBank(); classicBags(7)
+  else
+    error("unknown client " .. tostring(name), 2)
+  end
+  return a
 end
 
 function new_world(opts)
@@ -37,7 +102,14 @@ function new_world(opts)
     send = {},       -- attachment index -> { id, n }
     tradeOut = {}, tradeIn = {}, tradePartner = nil,
     worn = {},       -- equipment slot -> itemID
+    -- The warband bank's first tab, bag 15 (AccountBankTab_1; Retail and Forever only): slot ->
+    -- { id, n }. Pass opts.warband to share one between worlds, as one account's characters do.
+    warband = opts.warband or {},
+    containers = {}, -- any other bag ID -> { slots, items = slot -> { id, n } }: see w:container
+    timers = {},     -- C_Timer.After callbacks waiting: { at, fn }; w:wait fires them when due
   }
+  local hasWarband = opts.client == "retail" or opts.client == "forever"
+  local WARBAND_TAB, WARBAND_SLOTS = 15, 98
 
   local api = { CofferDB = opts.db }
   w.api = api
@@ -50,12 +122,25 @@ function new_world(opts)
   end
   api.GetRealmName = function() return w.realm end
   api.UnitIsAFK = function() return false end
+  api.C_Timer = {
+    After = function(delay, fn) w.timers[#w.timers + 1] = { at = w.clock + delay, fn = fn } end,
+  }
   api.GetInventoryItemID = function(unit, slot) if unit == "player" then return w.worn[slot] end end
 
+  local function container(bag)
+    if bag == 0 then return w.bag, 32 end
+    if hasWarband and bag == WARBAND_TAB then return w.warband, WARBAND_SLOTS end
+    local c = w.containers[bag]
+    if c then return c.items, c.slots end
+  end
   api.C_Container = {
-    GetContainerNumSlots = function(bag) return bag == 0 and 32 or 0 end,
+    GetContainerNumSlots = function(bag)
+      local _, slots = container(bag)
+      return slots or 0
+    end,
     GetContainerItemInfo = function(bag, slot)
-      local s = bag == 0 and w.bag[slot]
+      local slots = container(bag)
+      local s = slots and slots[slot]
       if s then return { itemID = s.id, stackCount = s.n, hasLoot = s.hasLoot, quality = ITEMS[s.id].quality } end
     end,
   }
@@ -124,10 +209,35 @@ function new_world(opts)
   api.GetPlayerTradeMoney = function() return w.tradeMoneyOut or 0 end
   api.GetTargetTradeMoney = function() return w.tradeMoneyIn or 0 end
 
+  -- A client profile fills in what the fake does not define (one level into shared tables).
+  if opts.client then
+    for k, v in pairs(client_api(opts.client)) do
+      if api[k] == nil then
+        api[k] = v
+      elseif type(v) == "table" and type(api[k]) == "table" then
+        for k2, v2 in pairs(v) do if api[k][k2] == nil then api[k][k2] = v2 end end
+      end
+    end
+  end
+
   ns.Events.api = api
 
   function w:fire(event, ...) return ns.Events.Dispatch(event, ...) end
-  function w:wait(dt) self.clock = self.clock + dt end
+  -- Time passes. C_Timer.After callbacks that come due fire in order, each at its own time.
+  function w:wait(dt)
+    local target = self.clock + dt
+    while true do
+      local due
+      for i, t in ipairs(self.timers) do
+        if t.at <= target and (not due or t.at < self.timers[due].at) then due = i end
+      end
+      if not due then break end
+      local t = table.remove(self.timers, due)
+      self.clock = math.max(self.clock, t.at)
+      t.fn()
+    end
+    self.clock = target
+  end
   function w:login(initial)
     self:fire("ADDON_LOADED", "Coffer")
     self:fire("PLAYER_ENTERING_WORLD", initial ~= false, false)
@@ -163,6 +273,36 @@ function new_world(opts)
     if self.bag[s].n <= 0 then self.bag[s] = nil end
     if settle ~= false then self:fire("BAG_UPDATE_DELAYED") end
   end
+  -- Another container (a character bank tab, the classic bank or one of its bags, another warband
+  -- tab) with this many slots; returns its slot table.
+  function w:container(bag, slots)
+    self.containers[bag] = { slots = slots, items = {} }
+    return self.containers[bag].items
+  end
+  -- Move n of an item from one container to another (one slot per item id in each); both sides
+  -- change before the client settles once. Bag 0 is the bag, bag 15 the warband bank's first tab.
+  function w:move(id, n, from, to)
+    local src, srcSlots = container(from)
+    local dst, dstSlots = container(to)
+    local function slotOf(t, max)
+      for slot = 1, max do if t[slot] and t[slot].id == id then return slot end end
+    end
+    local s = slotOf(src, srcSlots)
+    src[s].n = src[s].n - n
+    if src[s].n <= 0 then src[s] = nil end
+    local d = slotOf(dst, dstSlots)
+    if d then
+      dst[d].n = dst[d].n + n
+    else
+      for slot = 1, dstSlots do
+        if not dst[slot] then dst[slot] = { id = id, n = n }; break end
+      end
+    end
+    self:fire("BAG_UPDATE_DELAYED")
+  end
+  -- Move n of an item from the bag into the warband bank, or back.
+  function w:deposit(id, n) self:move(id, n, 0, WARBAND_TAB) end
+  function w:withdraw(id, n) self:move(id, n, WARBAND_TAB, 0) end
   -- Money changes by d copper; PLAYER_MONEY fires.
   function w:pay(d)
     self.money = self.money + d

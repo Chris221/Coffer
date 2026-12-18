@@ -15,6 +15,11 @@ add("herb", { 2366, 2368, 3570, 11993 })
 add("mine", { 2575, 2576, 3564, 10248 })
 add("skin", { 8613, 8617, 8618, 10768 })
 add("fish", { 7620, 7731, 7732, 18248 })
+-- More mining and fishing spell IDs, the ones GatherMate2's Collector.lua reads names from.
+-- Unverified in game: neither their names nor whether a cast at a node uses them has been seen.
+-- LearnNames adds whatever names the client gives them, so every cast with one of those counts.
+add("mine", { 195122, 423341, 471013 })
+add("fish", { 131476 })
 add("open", { 3365, 6247, 6477, 6478, 21651, 1804 })
 
 local SPELL_NAMES = {
@@ -30,6 +35,15 @@ function Origin.SpellKind(spellID, spellName)
   if spellID and SPELL_IDS[spellID] then return SPELL_IDS[spellID] end
   if type(spellName) == "string" then return SPELL_NAMES[spellName] end
   return nil
+end
+
+-- Adds the client's localized name of every known gathering spell, so a cast with an unknown ID
+-- but a translated name is still recognised. nameOf(id) -> string|nil. Idempotent.
+function Origin.LearnNames(nameOf)
+  for id, kind in pairs(SPELL_IDS) do
+    local name = nameOf(id)
+    if type(name) == "string" and name ~= "" then SPELL_NAMES[name] = kind end
+  end
 end
 
 -- Item-type guess, for loot whose source could not be read.

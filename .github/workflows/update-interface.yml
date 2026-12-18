@@ -1,8 +1,8 @@
 name: Update TOC Interface versions
 
-# Coffer is WoW Forever only, so its one TOC follows Forever's live version (product "wowf" on
-# Blizzard's patch server), the way Snag corrects Snag_Camelot.toc. p3lim/toc-interface-updater is
-# not used: a TOC with no flavor suffix would get retail versions from it.
+# Coffer ships one TOC for every client, so each flavor adds its version to the same
+# "## Interface:" line. p3lim/toc-interface-updater reads Forever's version itself
+# (product "wowf") for a suffix-less TOC, so no separate Forever step is needed.
 
 on:
   schedule:
@@ -10,6 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: write
   contents: write
   pull-requests: write
 
@@ -19,23 +20,34 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Read WoW Forever's version
-        run: |
-          forever="$(curl -fsS --max-time 30 http://us.patch.battle.net:1119/wowf/versions | awk -F'|' '$1 == "us" { print $6; exit }')" || true
-          if [[ "$forever" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)\. ]]; then
-            interface="$(printf '%d%02d%02d' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}")"
-            echo "WoW Forever $forever -> Interface $interface"
-            sed -i -E "s/^(## Interface:)\s*[0-9, ]*[0-9]/\1 ${interface}/" Coffer/Coffer.toc
-          else
-            echo "::warning::Could not read the WoW Forever version; leaving Coffer/Coffer.toc unchanged"
-          fi
-          git diff --stat
+      - uses: p3lim/toc-interface-updater@v4
+        with:
+          flavor: |
+            vanilla
+            forever
+            tbc
+            mists
+            retail
+          ptr: true
+
+      - name: Show what changed
+        run: git diff
 
       - uses: peter-evans/create-pull-request@v8
+        id: pr
         with:
           title: Update Interface versions
           commit-message: Update Interface versions
-          body: Automated bump from Blizzard's WoW Forever version server. Test in-game before releasing.
+          body: Automated bump from Blizzard's live/PTR version servers. Test in-game before releasing.
           branch: interface-version
           assignees: ${{ github.repository_owner }}
           delete-branch: true
+
+      # A PR opened with GITHUB_TOKEN doesn't start pull_request workflows, so the required
+      # lua and build checks would never report. GITHUB_TOKEN may start workflow_dispatch,
+      # and those check runs land on the PR's head commit.
+      - name: Run tests on the PR
+        if: steps.pr.outputs.pull-request-operation == 'created' || steps.pr.outputs.pull-request-operation == 'updated'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run tests.yml --repo "$GITHUB_REPOSITORY" --ref interface-version

@@ -12,6 +12,7 @@ local FILES = {
   "test_alts",
   "test_events",
   "test_ui",
+  "test_clients",
 }
 
 local tests = {}

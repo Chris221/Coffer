@@ -484,3 +484,12 @@ test("prices: sources are asked GoldCap, Auctionator, TSM, Auctioneer", function
   eq(P.Value(1), 1); eq(P.Value(2), 2); eq(P.Value(3), 3); eq(P.Value(4), 4)
   _G.GoldCap, _G.Auctionator, _G.TSM_API, _G.AucAdvanced = nil, nil, nil, nil
 end)
+
+test("ui: footer: bank transfers are named", function()
+  local Money = function(c) return ns.Format.Money(c) end
+  local _, transfers = UI.Footer(view({}, {}, { transfersIn = 700, transfersOut = 500,
+    transfersBy = { warband = { 0, 500 }, guild = { 700, 0 } } }))
+  eq(transfers, "Transfers: in " .. Money(700) .. " / out " .. Money(500)
+    .. " · Warband bank in " .. Money(0) .. " / out " .. Money(500)
+    .. " · Guild bank in " .. Money(700) .. " / out " .. Money(0))
+end)

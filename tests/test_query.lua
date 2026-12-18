@@ -376,3 +376,19 @@ test("query: unsold stock valued with opts.price, unpriced units counted apart",
   eq(plain.unsoldValue, nil)
   eq(plain.earned[1].unsoldValue, nil)
 end)
+
+test("query: transfersBy splits transfers by channel", function()
+  local db = newdb()
+  local s = S.Begin(db, "Me-R", NOW - 100, true, false)
+  S.Record(db, s, {
+    rec(500, "transfer", "mail", nil, nil, nil),
+    rec(-300, "transfer", "warband", nil, nil, nil),
+    rec(700, "transfer", "guild", nil, nil, nil),
+    rec(-100, "transfer", "guild", nil, nil, nil),
+  })
+  local v = Q.View(db, { range = "all", now = NOW })
+  eq(v.transfersIn, 1200)
+  eq(v.transfersOut, 400)
+  eq(v.transfersBy.warband, { 0, 300 })
+  eq(v.transfersBy.guild, { 700, 100 })
+end)
