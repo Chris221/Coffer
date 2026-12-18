@@ -89,8 +89,9 @@ function Bags.AccountIDs(api)
   return ids
 end
 
--- Probe: each container read as carried, bank and warband, with its slot count.
-function Bags.ProbeContainers(when)
+-- Probe: each container read as carried, bank and warband, with its slot count, and how many
+-- items the carried bags hold (units, when the caller has just counted them).
+function Bags.ProbeContainers(when, units)
   local E = ns.Events
   if not E.state.probe then return end
   local api = E.api
@@ -103,8 +104,10 @@ function Bags.ProbeContainers(when)
     end
     return #parts > 0 and table.concat(parts, " ") or "none"
   end
-  local units = 0
-  for _, n in pairs(Bags.Count(Bags.BagIDs(api)) or {}) do units = units + n end
+  if not units then
+    units = 0
+    for _, n in pairs(Bags.Count(Bags.BagIDs(api)) or {}) do units = units + n end
+  end
   E.probe(string.format("%s: carried %s | bank %s | warband %s | items %d", when, list(Bags.BagIDs(api)),
     list(Bags.BankIDs(api)), list(Bags.AccountIDs(api)), units))
 end
@@ -168,30 +171,62 @@ function Bags.Carried()
   return Bags.Merge(bags, worn), worn, slots, units
 end
 
--- The bags as last seen, which the next read is diffed against.
-function Bags.SetBaseline(char, counts, slots)
-  char.bagCounts = counts
-  char.bagSlots = slots
+-- The settling window. A loading screen rebuilds the world, and until the bags load again a read
+-- can miss items in any way: bags with no slots, slots with no items, or only some items. Taken
+-- as the bags as last seen (char.bagCounts), such a read makes the next one pick every missing
+-- item up again. So from PLAYER_LEAVING_WORLD until SETTLE seconds after PLAYER_ENTERING_WORLD
+-- (state.settleUntil) a read never lowers the bags as last seen: each item keeps the larger
+-- count, worn gear included. What rises above that is still picked up, and nothing is reconciled.
+-- The first read after the window, which PLAYER_ENTERING_WORLD forces with a timer, is diffed
+-- against those counts as usual and then becomes the bags as last seen, so a real loss inside the
+-- window counts there. Items that leave and come back inside the window are not picked up again.
+function Bags.Settling()
+  local ends = ns.Events.state.settleUntil
+  return ends ~= nil and ns.Events.now() <= ends
 end
 
--- A loading screen rebuilds the world, and the bags can read with their items missing before they
--- load again. While it lasts, and for SETTLE seconds after, a read that has fewer of anything than
--- the bags as last seen, and either fewer slots or no items at all, is the bags not loaded yet: not
--- a loss, and no baseline for the next read (which would pick every item up again). With the
--- probe on, says so.
-function Bags.Loading(char, counts, slots, units)
+-- Every carried read. Inside the window: how many items read fewer than the bags as last seen
+-- (nil outside it). With the probe on, says what each read inside the window had and whether it
+-- is held (it read fewer) or taken; outside it, a read that loses bag slots or every item is
+-- named as taken as real (a loading screen that did not open the window would show there).
+local function look(char, counts, slots, units)
   local E = ns.Events
-  local settle = E.state.settleUntil
-  if not (settle and E.now() <= settle and char.bagCounts) then return false end
-  local fewer = false
-  for id, n in pairs(char.bagCounts) do
-    if (counts[id] or 0) < n then fewer = true; break end
+  local st = E.state
+  local prev = st.bagsRead
+  st.bagsRead = { slots = slots, units = units }
+  if not Bags.Settling() then
+    if st.probe and prev and (slots < prev.slots or (units == 0 and prev.units > 0)) then
+      E.probe(string.format("bags: %d slots, %d items (was %d slots, %d items): taken as real",
+        slots, units, prev.slots, prev.units))
+    end
+    return nil
   end
-  if not fewer then return false end
-  if units > 0 and not (char.bagSlots and slots < char.bagSlots) then return false end
-  if E.state.probe then
-    E.probe(string.format("bags: still loading (%d slots, %d items), read ignored", slots, units))
+  local fewer = 0
+  for id, n in pairs(char.bagCounts or {}) do
+    if (counts[id] or 0) < n then fewer = fewer + 1 end
   end
+  if st.probe then
+    E.probe(string.format("bags: settling, %d slots, %d items, %d fewer than last seen: %s", slots,
+      units, fewer, fewer > 0 and "held" or "taken"))
+  end
+  return fewer
+end
+
+-- A carried read (Bags.Update, PLAYER_ENTERING_WORLD). Inside the window: pick up what is above
+-- the bags as last seen and keep the larger count of each item; returns true. False outside it.
+function Bags.Settle(char, counts, slots, units)
+  if not look(char, counts, slots, units) then return false end
+  local base = char.bagCounts
+  if not base then
+    char.bagCounts = counts
+    return true
+  end
+  for id, n in pairs(Bags.Increases(base, counts)) do Bags.Pickup(char, id, n) end
+  local top = Bags.Merge(base, nil)
+  for id, n in pairs(counts) do
+    if n > (top[id] or 0) then top[id] = n end
+  end
+  char.bagCounts = top
   return true
 end
 
@@ -303,6 +338,22 @@ local function reconcilePool(db, warband, say)
   end
 end
 
+-- One side of a move in the warband bank (w) and the other in this character's bags and bank
+-- (o): the smaller of the two moves, into the pool or out of it, and is noted in done. Returns
+-- what is left of each side.
+local function pair(char, pool, id, w, o, done)
+  if w > 0 and o < 0 then
+    local n = math.min(w, -o)
+    done[#done + 1] = move(char, pool, id, n) .. " to the pool"
+    return w - n, o + n
+  elseif w < 0 and o > 0 then
+    local n = math.min(-w, o)
+    done[#done + 1] = move(pool, char, id, n) .. " from the pool"
+    return w + n, o - n
+  end
+  return w, o
+end
+
 -- The bank is open (bank events and bag updates there). Moving items between the bags, the
 -- character bank and the warband bank is not a pickup. What this character puts in the warband
 -- bank goes into the pool with its origin and session, and what it takes out comes back with
@@ -314,18 +365,25 @@ end
 -- not have loaded them yet: its moves are made and it is kept as last seen, but the pool is not
 -- reconciled against it (pool entries for items really gone stay until a read with items).
 --
--- The client can show one move in two updates, the bags' side and the warband's side. After the
--- visit's first read (which compares with the visit before), what one update leaves unmatched
--- waits in state.bankMoves ({ [itemID] = { w = warband change, o = own change, at } }) for
--- MOVE_WINDOW seconds; changes net out, so an empty read before the items load and the read
--- after it cancel. Items on their way out of the warband bank stay in the pool meanwhile. Items
--- on their way in are guessed by the reconcile, and the real ones that follow replace the guess
--- (the reconcile trims the oldest entries).
+-- The client can show one move in two updates, the bags' side and the warband's side. Each read
+-- first moves what its own two sides match. After the visit's first read (which compares with the
+-- visit before, so what it leaves unmatched is not half a move), the rest of either side waits in
+-- state.bankMoves ({ [itemID] = { w = warband change, o = own change, at } }) for MOVE_WINDOW
+-- seconds, nets with what later reads leave, and moves when the other side shows. While a half
+-- waits the pool holds for it: items on their way out of the warband bank stay in the pool, and
+-- items on their way in are not guessed (the other side brings their origin). Once a half
+-- expires, the reconcile decides; Bags.BankClosed does the same for halves left at the close.
+-- Inside the settling window, a read with fewer of anything in the bags than last seen may be the
+-- bags still loading: it is skipped whole (no snapshot, no move), and a move made then is matched
+-- by the first read after the window.
 function Bags.AtBank(char)
   local E = ns.Events
-  local say = E.state.probe and E.probe or nil
-  local bags, worn, bagSlots = Bags.Carried()
+  local st = E.state
+  local say = st.probe and E.probe or nil
+  local bags, worn, bagSlots, units = Bags.Carried()
   if not bags then return end
+  local fewer = look(char, bags, bagSlots, units)
+  if fewer and fewer > 0 then return end
   Bags.MarkWorn(char, worn)
   local bank = Bags.Count(Bags.BankIDs(E.api))
   local db = E.db()
@@ -337,7 +395,7 @@ function Bags.AtBank(char)
       empty and "empty: pool not reconciled" or "with items") or "bank: warband not readable")
   end
   local t = E.now()
-  local carry = E.state.bankMoves -- nil on the visit's first read
+  local carry = st.bankMoves -- nil on the visit's first read
   for id, p in pairs(carry or {}) do
     if t - p.at > Bags.MOVE_WINDOW then carry[id] = nil end
   end
@@ -349,47 +407,55 @@ function Bags.AtBank(char)
     for id in pairs(Bags.Merge(Bags.Merge(warband, seen), Bags.Merge(own, was))) do
       local gain = (warband[id] or 0) - (seen[id] or 0)
       local change = (own[id] or 0) - (was[id] or 0)
+      local done = {}
+      local w, o = pair(char, pool, id, gain, change, done)
       local p = pend[id]
-      if gain ~= 0 or change ~= 0 then
+      if w ~= 0 or o ~= 0 then
         p = p or { w = 0, o = 0 }
-        p.w, p.o, p.at = p.w + gain, p.o + change, t
-      end
-      local moved
-      if p and p.w > 0 and p.o < 0 then
-        local n = math.min(p.w, -p.o)
-        moved = move(char, pool, id, n) .. " to the pool"
-        p.w, p.o = p.w - n, p.o + n
-      elseif p and p.w < 0 and p.o > 0 then
-        local n = math.min(-p.w, p.o)
-        moved = move(pool, char, id, n) .. " from the pool"
-        p.w, p.o = p.w + n, p.o - n
+        p.w, p.o, p.at = p.w + w, p.o + o, t
+        p.w, p.o = pair(char, pool, id, p.w, p.o, done)
       end
       pend[id] = p and (p.w ~= 0 or p.o ~= 0) and p or nil
       if say and (gain ~= 0 or change ~= 0) then
+        if pend[id] and carry then done[#done + 1] = "waiting" end
         say(string.format("bank: item %s own %s warband %s: %s", tostring(id), signed(change), signed(gain),
-          moved or (pend[id] and carry and "waiting" or "no move")))
+          #done > 0 and table.concat(done, ", ") or "no move"))
       end
     end
   end
-  Bags.SetBaseline(char, bags, bagSlots)
+  char.bagCounts = bags
   if bank then char.bankCounts = bank end
   if warband then
     db.warbandCounts = warband
     if seen and not empty then
-      -- Items on their way out of the warband bank are still the pool's until they arrive.
+      -- What a waiting half holds: out of the warband bank, still the pool's; into it, not guessed.
       local target = warband
       for id, p in pairs(carry or {}) do
-        if p.w < 0 then
-          if target == warband then
-            target = {}
-            for k, n in pairs(warband) do target[k] = n end
-          end
-          target[id] = (target[id] or 0) - p.w
+        if p.w ~= 0 then
+          if target == warband then target = Bags.Merge(warband, nil) end
+          local n = (target[id] or 0) - p.w
+          if p.w > 0 then n = math.max(held(db.warband and db.warband[id]), n) end
+          target[id] = n
         end
       end
       reconcilePool(db, target, say)
     end
   end
+  st.bankMoves = carry or {} -- this read is the visit's snapshot: what later reads leave may wait
+end
+
+-- The bank closed: a half move still waiting is not seen to complete. As before halves waited,
+-- the pool is made to match the warband bank as last read, if that read had items, holding
+-- nothing back: a withdrawal whose bags side lands later is a guessed pickup, and the pool keeps
+-- no copy of it.
+function Bags.BankClosed()
+  local E = ns.Events
+  local db = E.db()
+  local seen = db and db.warbandCounts
+  if E.state.bankMoves and seen and next(seen) ~= nil then
+    reconcilePool(db, seen, E.state.probe and E.probe or nil)
+  end
+  E.state.bankMoves = nil
 end
 
 -- Put a returned auction back: listed entries first, then a guess for the rest.
@@ -484,11 +550,12 @@ function Bags.Update(char)
   -- Nothing arrives from outside at the bank.
   if E.state.context.bank then return Bags.AtBank(char) end
   local bags, worn, slots, units = Bags.Carried()
-  if not bags or Bags.Loading(char, bags, slots, units) then return end
+  if not bags then return end
   Bags.MarkWorn(char, worn)
+  if Bags.Settle(char, bags, slots, units) then return end
   if char.bagCounts then
     for id, n in pairs(Bags.Increases(char.bagCounts, bags)) do Bags.Pickup(char, id, n) end
   end
-  Bags.SetBaseline(char, bags, slots)
+  char.bagCounts = bags
   if E.contextKind() == "none" and not E.lootWaiting() then Bags.Reconcile(char, bags) end
 end

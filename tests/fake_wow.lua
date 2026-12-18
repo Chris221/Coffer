@@ -1,5 +1,6 @@
--- A small fake WoW client for the event tests: one bag, money, a clock, a merchant, a mailbox,
--- a loot window, a trade window and (Retail and Forever) one warband bank tab. Each new_world()
+-- A small fake WoW client for the event tests: one bag, money, a clock with C_Timer.After, a
+-- merchant, a mailbox, a loot window, a trade window and (Retail and Forever) one warband bank
+-- tab. Each new_world()
 -- loads a fresh copy of the addon (state is file-local) and points ns.Events.api at the fake.
 -- Drive it with w:fire(event, ...); call the hook handlers directly through w.hooks (the game
 -- would call them via hooksecurefunc, i.e. right after the real function ran and before the
@@ -105,6 +106,7 @@ function new_world(opts)
     -- { id, n }. Pass opts.warband to share one between worlds, as one account's characters do.
     warband = opts.warband or {},
     containers = {}, -- any other bag ID -> { slots, items = slot -> { id, n } }: see w:container
+    timers = {},     -- C_Timer.After callbacks waiting: { at, fn }; w:wait fires them when due
   }
   local hasWarband = opts.client == "retail" or opts.client == "forever"
   local WARBAND_TAB, WARBAND_SLOTS = 15, 98
@@ -120,6 +122,9 @@ function new_world(opts)
   end
   api.GetRealmName = function() return w.realm end
   api.UnitIsAFK = function() return false end
+  api.C_Timer = {
+    After = function(delay, fn) w.timers[#w.timers + 1] = { at = w.clock + delay, fn = fn } end,
+  }
   api.GetInventoryItemID = function(unit, slot) if unit == "player" then return w.worn[slot] end end
 
   local function container(bag)
@@ -218,7 +223,21 @@ function new_world(opts)
   ns.Events.api = api
 
   function w:fire(event, ...) return ns.Events.Dispatch(event, ...) end
-  function w:wait(dt) self.clock = self.clock + dt end
+  -- Time passes. C_Timer.After callbacks that come due fire in order, each at its own time.
+  function w:wait(dt)
+    local target = self.clock + dt
+    while true do
+      local due
+      for i, t in ipairs(self.timers) do
+        if t.at <= target and (not due or t.at < self.timers[due].at) then due = i end
+      end
+      if not due then break end
+      local t = table.remove(self.timers, due)
+      self.clock = math.max(self.clock, t.at)
+      t.fn()
+    end
+    self.clock = target
+  end
   function w:login(initial)
     self:fire("ADDON_LOADED", "Coffer")
     self:fire("PLAYER_ENTERING_WORLD", initial ~= false, false)
