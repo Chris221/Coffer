@@ -44,6 +44,9 @@ local state = {
   repair = false, lastSpend = nil,
   ahBuy = nil,        -- the AH purchase under way: { id, n, total, at } (Hooks.lua: buying)
   cancels = {},       -- itemID -> { n, at }: auctions cancelled, their items not back yet
+  vendorBuys = {},    -- merchant purchases waiting for their money: { id, cost, at } (FIFO)
+  trainerBuys = {},   -- trainer purchases waiting for their money: { name, at } (FIFO)
+  taxiTo = nil, codFrom = nil,
   posts = 0,          -- deposits owed by created AH posts, not charged yet
   postIDs = {},       -- the item of each of those deposits, in step with posts (FIFO)
   pendingPosts = {},  -- posts sent, not yet answered: { id, name, n, price, owed, charged } (FIFO)
@@ -307,6 +310,20 @@ end
 
 -- Merchant sales the money covers: from the front until their prices reach delta (at least one),
 -- so a junk seller's burst of sales is credited per PLAYER_MONEY.
+-- Purchases waiting for the money they take (vendor items, trainer skills): one per loss, oldest
+-- first; one older than QUEUE_AGE took no money (bought with something else, or refused).
+local QUEUE_AGE = 5
+function E.queue(q, entry)
+  entry.at = now()
+  q[#q + 1] = entry
+end
+local function dequeue(q)
+  while #q > 0 do
+    local e = table.remove(q, 1)
+    if now() - e.at <= QUEUE_AGE then return e end
+  end
+end
+
 local function takeSold(delta)
   local out, sum = {}, 0
   while #state.sold > 0 and (#out == 0 or sum < delta) do
@@ -373,6 +390,15 @@ local function buildCtx(delta)
   }
   if kind == "merchant" and delta > 0 then ctx.sold = takeSold(delta) end
   if kind == "auction" and delta < 0 then E.ahLoss(ctx, delta) end
+  if delta < 0 then
+    if kind == "merchant" and not state.repair then ctx.vendorBuy = dequeue(state.vendorBuys) end
+    if kind == "trainer" then
+      local b = dequeue(state.trainerBuys)
+      ctx.trainerBuy = b and b.name
+    end
+    if kind == "taxi" then ctx.taxiTo = state.taxiTo end
+    if kind == "mail" then ctx.codFrom = state.codFrom end
+  end
   if mails and #mails > 1 then
     ctx.mails = mails
   elseif mails then
@@ -466,13 +492,13 @@ local function onMoney()
       end
     end
     if delta < 0 and ctx.kind == "merchant" then state.repair = false end
-    if delta < 0 and ctx.kind == "taxi" then state.taxiAt = nil end
+    if delta < 0 and ctx.kind == "taxi" then state.taxiAt, state.taxiTo = nil, nil end
     if delta < 0 and ctx.kind == "token" then state.tokenBuy = nil end
     if delta < 0 and ctx.kind == "craftorder" then state.orderAt = nil end
     -- A bank gold call waits for the change of its own sign (contextKind).
     if ctx.kind == "bankmoney" then state.bankMoney = nil end
     -- One-shots belong to this money change only.
-    state.recipient, state.cod, state.sendMoney = nil, nil, nil
+    state.recipient, state.cod, state.sendMoney, state.codFrom = nil, nil, nil, nil
     activity()
   end
   char.lastMoney = money
@@ -620,7 +646,7 @@ local OPEN = {
   BLACK_MARKET_OPEN = { "blackmarket", true }, BLACK_MARKET_CLOSE = { "blackmarket", false },
 }
 
-local function clearMerchant() state.sold, state.buys, state.repair = {}, {}, false end
+local function clearMerchant() state.sold, state.buys, state.repair, state.vendorBuys = {}, {}, false, {} end
 handlers.MERCHANT_SHOW = clearMerchant
 handlers.MERCHANT_CLOSED = clearMerchant
 local function clearMail()
@@ -806,7 +832,7 @@ end
 E.HOOK_TARGETS = {
   { name = "BuyMerchantItem" }, { name = "PickupMerchantItem" }, { name = "RepairAllItems" },
   { name = "TakeInboxMoney" }, { name = "TakeInboxItem" }, { name = "AutoLootMailItem" },
-  { name = "SetSendMailMoney" }, { name = "SendMail" }, { name = "TakeTaxiNode" },
+  { name = "SetSendMailMoney" }, { name = "SendMail" }, { name = "TakeTaxiNode" }, { name = "BuyTrainerService" },
   { owner = "C_MerchantFrame", name = "SellAllJunkItems" },
   { owner = "C_AuctionHouse", name = "PostItem" }, { owner = "C_AuctionHouse", name = "PostCommodity" },
   { owner = "C_AuctionHouse", name = "ConfirmPostItem" }, { owner = "C_AuctionHouse", name = "ConfirmPostCommodity" },

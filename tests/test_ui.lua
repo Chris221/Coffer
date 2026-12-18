@@ -493,3 +493,26 @@ test("ui: footer: bank transfers are named", function()
     .. " · Warband bank in " .. Money(0) .. " / out " .. Money(500)
     .. " · Guild bank in " .. Money(700) .. " / out " .. Money(0))
 end)
+
+test("ui: spent rows expand into their detail, old-only rows do not", function()
+  local v = view({}, {
+    { cat = "vendorbuy", copper = 300, details = { { item = 2320, copper = 300, n = 3 } } },
+    { cat = "repair", copper = 200, details = { { copper = 200, n = 0 } } },
+  })
+  local lines = UI.SpentLines(v)
+  eq(#lines, 2)
+  eq({ lines[1].key, lines[1].hasItems, lines[2].hasItems }, { "spent:vendorbuy", true, false })
+  lines = UI.Bars(UI.SpentLines(v, { ["spent:vendorbuy"] = true, ["spent:repair"] = true }))
+  eq(#lines, 3)
+  eq(lines[2], { kind = "spentitem", itemID = 2320, n = 3, copper = 300, indent = 1 })
+  eq({ lines[1].expanded, lines[3].expanded }, { true, false })
+  eq(lines[3].frac, 200 / 300)
+end)
+
+test("ui: a spending detail line names the item with its count, or the label", function()
+  eq(UI.SpentItemText({ itemID = 2320, n = 3, copper = 300 }, "[Coarse Thread]"),
+     "[Coarse Thread] |cffaaaaaa×3 · each 1s|r")
+  eq(UI.SpentItemText({ itemID = 2320, n = 1, copper = 100 }, "[Coarse Thread]"), "[Coarse Thread] |cffaaaaaa×1|r")
+  eq(UI.SpentItemText({ label = "Sentinel Hill", n = 0, copper = 50 }), "Sentinel Hill")
+  eq(UI.SpentItemText({ n = 0, copper = 45 }), "|cff999999(no detail)|r")
+end)

@@ -90,6 +90,16 @@ test("frame: builds and shows every tab without errors", function()
     UI.state.tab = "spent"
     UI.Refresh()
     truthy(texts():find("Vendor purchases", 1, true), "spent row")
+    local spentRow = UI.frame.list.rows[1]
+    eq(spentRow.line.hasItems, true)
+    spentRow.scripts.OnMouseUp(spentRow)
+    local detail = UI.frame.list.rows[2]
+    eq(detail.line.kind, "spentitem")
+    eq(detail.line.itemID, 159)
+    truthy(detail.label:GetText():find("×5", 1, true), "item count on the detail line")
+    detail.scripts.OnEnter(detail)
+    spentRow.scripts.OnMouseUp(spentRow)
+    eq(rawget(UI.frame.list.rows[2], "line"), nil, "collapsed again")
     UI.state.tab = "history"
     UI.Refresh()
     local old = w:session()
