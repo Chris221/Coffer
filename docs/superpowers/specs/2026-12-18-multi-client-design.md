@@ -215,6 +215,18 @@ it; post on Classic Era or TBC with Auctionator; get outbid at the Black Market 
 a crafting-order commission (Retail). With the probe on, the "bank opened" line on TBC and Mists
 should show slot counts on the containers matching the bank bags bought.
 
+Added after round 1 (no gathering happened outside Forever, and two bugs were found):
+- The round-1 characters are new and have no professions, so the gathering spells came from
+  GatherMate2's source instead (Retail's expansion mining spells were missing). Optional: if a
+  new character learns a gathering profession at a trainer, gather once with the probe on. On
+  Retail this matters most for Skinning, whose spell nothing has confirmed.
+- On Mists and Retail, turn the probe on, then take a portal or hearth (a loading screen), and
+  look at the bags afterwards. The probe saves an "entering world ... | items N" line, plus a
+  "bags: still loading" line if a read was ignored. That shows which way the bags read while the
+  world loads.
+- On Retail, deposit a looted or bought stack in the warband bank, then take it out on another
+  character. It should keep its origin (not "unknown").
+
 ## Left to the builder
 
 - The exact gathering spell IDs per client (from Chris's probe lines) and the exact names of
