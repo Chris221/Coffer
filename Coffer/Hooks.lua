@@ -235,27 +235,32 @@ end
 -- AH posts wait for the auction house's answer: AUCTION_HOUSE_AUCTION_CREATED lists the oldest
 -- pending one; a refusal (AUCTION_HOUSE_SHOW_ERROR / AUCTION_HOUSE_POST_ERROR) or a confirmation
 -- warning drops it. Neither event names the post, so they are matched oldest first.
--- price: the copper asked for one item.
-local function post(itemLocation, quantity, price)
+-- price: the copper asked for one item. owed: the deposits the post is charged, one per auction.
+local function post(itemLocation, quantity, price, owed)
   local api = E.api
   local ci = api.C_Item
   local id = ci and ask(ci.GetItemID, itemLocation)
   quantity = tonumber(quantity)
   price = tonumber(plain(price))
-  local p = { n = quantity, price = price and price > 0 and price or nil }
+  local p = { n = quantity, price = price and price > 0 and price or nil, owed = owed or 1, charged = 0 }
   if type(id) == "number" and quantity and quantity > 0 then
     p.id = id
     p.name = (ci and ask(ci.GetItemName, itemLocation)) or fullInfo(id)
   end
   state.pendingPosts[#state.pendingPosts + 1] = p
+  probe(string.format("post: item %s x%s at %s, owes %d deposits", tostring(p.id), tostring(quantity),
+    tostring(p.price), p.owed))
 end
--- PostItem puts up quantity auctions of one item each, at the buyout (or, with none, the bid).
+-- PostItem puts up quantity auctions of one item each, at the buyout (or, with none, the bid),
+-- and each auction is charged its own deposit.
 local function postItem(itemLocation, _, quantity, bid, buyout)
   local b = tonumber(plain(buyout))
-  post(itemLocation, quantity, (b and b > 0) and b or bid)
+  local n = tonumber(quantity)
+  post(itemLocation, quantity, (b and b > 0) and b or bid, (n and n >= 1) and math.floor(n) or 1)
 end
+-- PostCommodity puts up one auction of quantity units: one deposit.
 local function postCommodity(itemLocation, _, quantity, unitPrice)
-  post(itemLocation, quantity, unitPrice)
+  post(itemLocation, quantity, unitPrice, 1)
 end
 hooks.PostItem = postItem
 hooks.PostCommodity = postCommodity
@@ -265,7 +270,11 @@ function handlers.AUCTION_HOUSE_AUCTION_CREATED()
   if not p then return end
   local char = charData()
   if p.id and char then ns.Tally.List(char, p.id, p.name, p.n, p.price) end
-  if not p.charged then state.posts = state.posts + 1 end
+  for _ = 1, (p.owed or 1) - (p.charged or 0) do
+    state.posts = state.posts + 1
+    state.postIDs[#state.postIDs + 1] = p.id or false
+  end
+  probe(string.format("auction created: %d posts pending, %d deposits owed", #state.pendingPosts, state.posts))
 end
 
 -- Classic Era and TBC Anniversary have the old auction house: PostAuction(start, buyout, runTime,
