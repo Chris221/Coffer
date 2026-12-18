@@ -123,6 +123,11 @@ function hooks.WithdrawMoney(bankType) if isWarband(bankType) then bankMoney("wa
 function hooks.DepositGuildBankMoney() bankMoney("guild") end
 function hooks.WithdrawGuildBankMoney() bankMoney("guild") end
 
+-- A crafting order placed as the customer: the fee is taken right after.
+function hooks.PlaceNewOrder()
+  state.orderAt = now()
+end
+
 -- A guild-paid repair moves no money of ours.
 function hooks.RepairAllItems(guildBank)
   if not guildBank then state.repair = true end
@@ -168,20 +173,45 @@ local function readMail(index)
   local api = E.api
   local _, _, sender, subject, money, cod = ask(api.GetInboxHeaderInfo, index)
   local itype, name, _, bid, _, deposit, cut, _, _, _, count = ask(api.GetInboxInvoiceInfo, index)
+  local mailApi = api.C_Mail
+  local order = mailApi and ask(mailApi.GetCraftingOrderMailInfo, index)
+  local reason = type(order) == "table" and tonumber(plain(order.reason)) or nil
   return { sender = sender, subject = subject, money = tonumber(money) or 0, cod = tonumber(cod) or 0,
-    itype = itype, name = name, bid = tonumber(bid) or 0, deposit = tonumber(deposit) or 0,
+    reason = reason, itype = itype, name = name, bid = tonumber(bid) or 0, deposit = tonumber(deposit) or 0,
     cut = tonumber(cut) or 0, count = tonumber(count) or 1 }
 end
 
 -- Money taken from a mail: queued for the PLAYER_MONEY it causes. Never gated on having seen
 -- the invoice before: two identical sales are two sales.
+-- How a crafting-order mail's money is filed: "commission" (the crafter's pay), "refund" (an order
+-- that expired or was cancelled or rejected), nil for anything else.
+local function craftKind(reason)
+  if reason == nil then return nil end
+  local kinds = E.api.Enum and E.api.Enum.RcoCloseReason or {}
+  if reason == (kinds.CrafterFulfill or 5) then return "commission" end
+  if reason == (kinds.Expire or 1) or reason == (kinds.Cancel or 2) or reason == (kinds.Reject or 3)
+    or reason == (kinds.GmCancel or 4) then
+    return "refund"
+  end
+  return nil
+end
+
+-- A seller invoice for the WoW Token: its gold is not an item sale.
+local function isTokenSale(m)
+  local name = m.itype == "seller" and type(m.name) == "string" and (fullInfo(E.TOKEN_ITEM_ID))
+  return name and name == m.name
+end
+
 function hooks.TakeInboxMoney(index)
   local m = readMail(index)
-  if m.itype == "seller" then
+  if isTokenSale(m) then
+    state.mailQueue[#state.mailQueue + 1] = { money = m.money, token = true }
+  elseif m.itype == "seller" then
     state.mailQueue[#state.mailQueue + 1] = { money = m.money, invoice = { name = m.name, count = m.count,
       gross = m.bid, cut = m.cut, deposit = m.deposit } }
   else
-    state.mailQueue[#state.mailQueue + 1] = { money = m.money, sender = m.sender, ahRefund = isAHRefund(m) or nil }
+    state.mailQueue[#state.mailQueue + 1] = { money = m.money, sender = m.sender, ahRefund = isAHRefund(m) or nil,
+      craft = craftKind(m.reason) }
   end
 end
 

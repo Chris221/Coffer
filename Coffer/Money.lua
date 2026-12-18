@@ -87,6 +87,8 @@ local function negativeCat(ctx, alts)
   end
   if k == "trade" then return isAlt(alts, ctx.tradePartner) and "transfer" or "trade" end
   if k == "taxi" then return "flight" end
+  if k == "token" then return "token" end
+  if k == "craftorder" then return "craftorder" end
   if k == "trainer" then return "training" end
   if k == "transmog" then return "transmog" end
   if k == "barber" then return "barber" end
@@ -98,6 +100,9 @@ end
 -- Money from one mail that is not an auction sale.
 local function mailRecord(t, copper, mail, alts)
   -- Auction house money with no sale behind it: an outbid (or cancelled bid) refund.
+  if mail.token then return { t = t, d = copper, cat = "token" } end
+  if mail.craft == "commission" then return { t = t, d = copper, cat = "craftorder", ch = "commission", o = "crafted" } end
+  if mail.craft == "refund" then return { t = t, d = copper, cat = "craftorder" } end
   if mail.ahRefund then return { t = t, d = copper, cat = "ahbuy" } end
   return { t = t, d = copper, cat = isAlt(alts, mail.sender) and "transfer" or "mail" }
 end
