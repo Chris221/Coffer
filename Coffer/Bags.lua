@@ -27,7 +27,21 @@ function Bags.BankIDs(api)
   return ids
 end
 
--- { [itemID] = count } over the given containers, or nil when the client cannot be asked.
+-- The warband bank's tabs (Retail, Forever), whichever this client's Enum.BagIndex names; none on
+-- a client without one.
+function Bags.AccountIDs(api)
+  local e = api.Enum and api.Enum.BagIndex
+  local ids = {}
+  if type(e) ~= "table" then return ids end
+  for i = 1, 5 do
+    local v = e["AccountBankTab_" .. i]
+    if type(v) == "number" then ids[#ids + 1] = v end
+  end
+  return ids
+end
+
+-- { [itemID] = count } over the given containers and how many slots they reported, or nil when
+-- the client cannot be asked.
 function Bags.Count(ids)
   local E = ns.Events
   local c = E.api.C_Container
@@ -35,9 +49,10 @@ function Bags.Count(ids)
       or type(c.GetContainerItemInfo) ~= "function" then
     return nil
   end
-  local counts = {}
+  local counts, total = {}, 0
   for _, bag in ipairs(ids) do
     local slots = tonumber(E.ask(c.GetContainerNumSlots, bag)) or 0
+    total = total + slots
     for slot = 1, slots do
       local info = E.ask(c.GetContainerItemInfo, bag, slot)
       if type(info) == "table" then
@@ -48,7 +63,7 @@ function Bags.Count(ids)
       end
     end
   end
-  return counts
+  return counts, total
 end
 
 function Bags.Merge(a, b)
@@ -155,6 +170,59 @@ function Bags.FromTransit(db, char, key, itemID, n)
   return n - have
 end
 
+-- The warband bank's pool: db.warband[itemID] = entries, shaped like a tally's bags (as transit
+-- is), for whichever of the account's characters takes them out. db.warbandCounts is the warband
+-- bank as last seen.
+local function warbandPool(db)
+  db.warband = db.warband or {}
+  return { tally = { bags = db.warband, listed = {} } }
+end
+
+-- Give up to n of itemID from one tally to another, no more than the giver holds: the rest is
+-- left to a reconcile, which guesses it from the item's type.
+local function move(from, to, itemID, n)
+  n = math.min(n, held(from.tally and from.tally.bags and from.tally.bags[itemID]))
+  if n > 0 then ns.Tally.Give(from, to, itemID, n) end
+end
+
+-- The bank is open (bank events and bag updates there). Moving items between the bags, the
+-- character bank and the warband bank is not a pickup. What this character puts in the warband
+-- bank goes into the pool with its origin and session, and what it takes out comes back with
+-- theirs: per item, the smaller of its own loss and the warband's gain (or the other way round).
+-- Then the pool is made to match the warband bank. Moves need every count seen before (a first
+-- visit only takes snapshots), and the pool is only reconciled against a warband bank seen before.
+-- A warband bank that cannot be read (none on this client, or no tab reports a slot) leaves the
+-- pool and its snapshot alone.
+function Bags.AtBank(char)
+  local E = ns.Events
+  local bags, worn = Bags.Carried()
+  if not bags then return end
+  Bags.MarkWorn(char, worn)
+  local bank = Bags.Count(Bags.BankIDs(E.api))
+  local db = E.db()
+  local warband, slots = Bags.Count(Bags.AccountIDs(E.api))
+  if not (db and slots and slots > 0) then warband = nil end
+  local seen = warband and db.warbandCounts
+  if seen and bank and char.bagCounts and char.bankCounts then
+    local pool = warbandPool(db)
+    local own, was = Bags.Merge(bags, bank), Bags.Merge(char.bagCounts, char.bankCounts)
+    for id in pairs(Bags.Merge(warband, seen)) do -- every item in the warband bank, then or now
+      local gain, change = (warband[id] or 0) - (seen[id] or 0), (own[id] or 0) - (was[id] or 0)
+      if gain > 0 and change < 0 then
+        move(char, pool, id, math.min(gain, -change))
+      elseif gain < 0 and change > 0 then
+        move(pool, char, id, math.min(-gain, change))
+      end
+    end
+  end
+  char.bagCounts = bags
+  if bank then char.bankCounts = bank end
+  if warband then
+    db.warbandCounts = warband
+    if seen then ns.Tally.Reconcile(warbandPool(db), warband, E.guess) end
+  end
+end
+
 -- Put a returned auction back: listed entries first, then a guess for the rest.
 local function unlist(char, itemID, n)
   local l = char.tally and char.tally.listed and char.tally.listed[itemID]
@@ -243,17 +311,11 @@ end
 -- BAG_UPDATE_DELAYED (and bank changes): diff, pick up, snapshot, reconcile when quiet.
 function Bags.Update(char)
   local E = ns.Events
-  local st = E.state
+  -- Nothing arrives from outside at the bank.
+  if E.state.context.bank then return Bags.AtBank(char) end
   local bags, worn = Bags.Carried()
   if not bags then return end
   Bags.MarkWorn(char, worn)
-  if st.context.bank then
-    -- Moving between bags and bank is not a pickup; nothing arrives from outside at the bank.
-    local bank = Bags.Count(Bags.BankIDs(E.api))
-    if bank then char.bankCounts = bank end
-    char.bagCounts = bags
-    return
-  end
   if char.bagCounts then
     for id, n in pairs(Bags.Increases(char.bagCounts, bags)) do Bags.Pickup(char, id, n) end
   end

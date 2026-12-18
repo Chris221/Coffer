@@ -547,14 +547,10 @@ function handlers.AUCTION_HOUSE_CLOSED()
   state.legacyPost, state.sellItem = nil, nil
 end
 
--- Bank: refresh the stored bank counts (and the bag baseline) while it is open.
+-- Bank: the same update as a bag change there (Bags.AtBank) while it is open.
 local function bankChanged()
   local char = charData()
-  if not (char and state.context.bank) then return end
-  local bank = ns.Bags.Count(ns.Bags.BankIDs(E.api))
-  if bank then char.bankCounts = bank end
-  local bags = ns.Bags.Carried()
-  if bags then char.bagCounts = bags end
+  if char and state.context.bank then ns.Bags.AtBank(char) end
 end
 handlers.BANKFRAME_OPENED = bankChanged
 handlers.PLAYERBANKSLOTS_CHANGED = bankChanged

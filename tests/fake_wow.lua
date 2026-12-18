@@ -1,8 +1,9 @@
 -- A small fake WoW client for the event tests: one bag, money, a clock, a merchant, a mailbox,
--- a loot window and a trade window. Each new_world() loads a fresh copy of the addon (state is
--- file-local) and points ns.Events.api at the fake. Drive it with w:fire(event, ...); call the
--- hook handlers directly through w.hooks (the game would call them via hooksecurefunc, i.e. right
--- after the real function ran and before the server answered).
+-- a loot window, a trade window and (Retail and Forever) one warband bank tab. Each new_world()
+-- loads a fresh copy of the addon (state is file-local) and points ns.Events.api at the fake.
+-- Drive it with w:fire(event, ...); call the hook handlers directly through w.hooks (the game
+-- would call them via hooksecurefunc, i.e. right after the real function ran and before the
+-- server answered).
 
 local FILES = { "Core", "Origin", "Tally", "Money", "Sessions", "Alts", "Query", "Bags", "Events", "Hooks" }
 
@@ -81,7 +82,12 @@ function new_world(opts)
     send = {},       -- attachment index -> { id, n }
     tradeOut = {}, tradeIn = {}, tradePartner = nil,
     worn = {},       -- equipment slot -> itemID
+    -- The warband bank's first tab, bag 12 (Retail and Forever only): slot -> { id, n }. Pass
+    -- opts.warband to share one between worlds, as one account's characters do.
+    warband = opts.warband or {},
   }
+  local hasWarband = opts.client == "retail" or opts.client == "forever"
+  local WARBAND_TAB, WARBAND_SLOTS = 12, 98
 
   local api = { CofferDB = opts.db }
   w.api = api
@@ -96,10 +102,18 @@ function new_world(opts)
   api.UnitIsAFK = function() return false end
   api.GetInventoryItemID = function(unit, slot) if unit == "player" then return w.worn[slot] end end
 
+  local function container(bag)
+    if bag == 0 then return w.bag, 32 end
+    if hasWarband and bag == WARBAND_TAB then return w.warband, WARBAND_SLOTS end
+  end
   api.C_Container = {
-    GetContainerNumSlots = function(bag) return bag == 0 and 32 or 0 end,
+    GetContainerNumSlots = function(bag)
+      local _, slots = container(bag)
+      return slots or 0
+    end,
     GetContainerItemInfo = function(bag, slot)
-      local s = bag == 0 and w.bag[slot]
+      local slots = container(bag)
+      local s = slots and slots[slot]
       if s then return { itemID = s.id, stackCount = s.n, hasLoot = s.hasLoot, quality = ITEMS[s.id].quality } end
     end,
   }
@@ -217,6 +231,31 @@ function new_world(opts)
     self.bag[s].n = self.bag[s].n - n
     if self.bag[s].n <= 0 then self.bag[s] = nil end
     if settle ~= false then self:fire("BAG_UPDATE_DELAYED") end
+  end
+  -- Move n of an item from the bag into the warband bank (one slot per item id), or back; both
+  -- sides change before the client settles once.
+  local function warbandSlotOf(id)
+    for slot = 1, WARBAND_SLOTS do
+      if w.warband[slot] and w.warband[slot].id == id then return slot end
+    end
+  end
+  function w:deposit(id, n)
+    self:remove(id, n, false)
+    local s = warbandSlotOf(id)
+    if s then
+      self.warband[s].n = self.warband[s].n + n
+    else
+      for slot = 1, WARBAND_SLOTS do
+        if not self.warband[slot] then self.warband[slot] = { id = id, n = n }; break end
+      end
+    end
+    self:fire("BAG_UPDATE_DELAYED")
+  end
+  function w:withdraw(id, n)
+    local s = warbandSlotOf(id)
+    self.warband[s].n = self.warband[s].n - n
+    if self.warband[s].n <= 0 then self.warband[s] = nil end
+    self:add(id, n)
   end
   -- Money changes by d copper; PLAYER_MONEY fires.
   function w:pay(d)
