@@ -4,9 +4,9 @@
 
 ## Install (dev)
 
-Junction `Coffer/` into WoW Forever's AddOns folder, so edits in the repo are live after `/reload`:
+Junction `Coffer/` into each client's AddOns folder (`_retail_`, `_classic_`, `_classic_era_`, `_anniversary_`, `_forever_`), so edits in the repo are live after `/reload`:
 
-    cmd /c mklink /J "<WoW>\_forever_\Interface\AddOns\Coffer" "<repo>\Coffer"
+    cmd /c mklink /J "<WoW>\<client folder>\Interface\AddOns\Coffer" "<repo>\Coffer"
 
 The junction points at this checkout, so whichever branch is checked out is what the game loads.
 
@@ -35,4 +35,4 @@ Every pull request runs the packager as a dry run (the `package` job in `tests.y
 
 `npm run build` still builds the zip in `build/` locally, for testing a build by hand.
 
-A daily GitHub Action (`.github/workflows/update-interface.yml`) opens a pull request when WoW Forever's live version, from Blizzard's patch server, moves past the `## Interface:` line. Test in-game before merging it into a release.
+A daily GitHub Action (`.github/workflows/update-interface.yml`) opens a pull request when any of the five clients' live or PTR versions moves past the `## Interface:` line. Test in-game before merging it into a release.

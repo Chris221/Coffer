@@ -27,9 +27,9 @@ test("load: every file the toc lists exists", function()
   end
 end)
 
-test("load: toc has Snag and 16001", function()
+test("load: toc lists every client", function()
   local _, meta = tocFiles()
-  eq(meta["Interface"], "16001")
+  eq(meta["Interface"], "11509, 16001, 20506, 50504, 120107, 120200")
   eq(meta["OptionalDeps"], "Snag, GoldCap, Auctionator, TradeSkillMaster, Auc-Advanced")
   eq(meta["X-Snag"], "1")
   eq(meta["SavedVariables"], "CofferDB")
