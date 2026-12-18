@@ -506,7 +506,7 @@ function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
   ns.Bags.ProbeContainers("entering world", units)
   if bags then
     if not char.bagCounts then ns.Bags.Reconcile(char, bags) end -- a first read: nothing to hold
-    ns.Bags.Settle(char, bags, slots, units)
+    ns.Bags.Settle(char, bags, slots, units, false) -- picks nothing up (Bags.Settling)
   end
 
   if not state.ticker and api.C_Timer and type(api.C_Timer.NewTicker) == "function" then
