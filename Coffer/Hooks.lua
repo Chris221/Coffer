@@ -112,16 +112,17 @@ function hooks.TakeTaxiNode()
   state.taxiAt = now()
 end
 
--- Gold to or from the warband bank or guild bank: a transfer, if the money moves right after.
-local function bankMoney(ch) state.bankMoney = { at = now(), ch = ch } end
+-- Gold to or from the warband bank or guild bank: a transfer, if money of the expected sign moves
+-- right after (sign -1: a deposit takes gold, 1: a withdrawal brings it).
+local function bankMoney(ch, sign) state.bankMoney = { at = now(), ch = ch, sign = sign } end
 local function isWarband(bankType)
   local kinds = E.api.Enum and E.api.Enum.BankType
   return kinds ~= nil and kinds.Account ~= nil and bankType == kinds.Account
 end
-function hooks.DepositMoney(bankType) if isWarband(bankType) then bankMoney("warband") end end
-function hooks.WithdrawMoney(bankType) if isWarband(bankType) then bankMoney("warband") end end
-function hooks.DepositGuildBankMoney() bankMoney("guild") end
-function hooks.WithdrawGuildBankMoney() bankMoney("guild") end
+function hooks.DepositMoney(bankType) if isWarband(bankType) then bankMoney("warband", -1) end end
+function hooks.WithdrawMoney(bankType) if isWarband(bankType) then bankMoney("warband", 1) end end
+function hooks.DepositGuildBankMoney() bankMoney("guild", -1) end
+function hooks.WithdrawGuildBankMoney() bankMoney("guild", 1) end
 
 -- A crafting order placed as the customer: the fee is taken right after.
 function hooks.PlaceNewOrder()
