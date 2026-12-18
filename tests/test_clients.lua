@@ -67,3 +67,51 @@ test("clients: retail secret values are ignored", function()
   w:fire("LOOT_READY", false); w:add(765, 2); w:fire("LOOT_CLOSED")
   eq(w:char().tally.bags[765][1].est, true, "unreadable source: a guess, no error")
 end)
+
+-- Retail and Forever name their containers in Enum.BagIndex. The classic clients' generated Enum
+-- has bank numbers their own bank frame does not use (BankBag_1 = 6, ReagentBag = 5): there the bank
+-- is BANK_CONTAINER plus NUM_BAG_SLOTS + 1 .. NUM_BAG_SLOTS + NUM_BANKBAGSLOTS.
+test("clients: carried, bank and warband containers on each client", function()
+  local function ids(c)
+    local w = new_world({ client = c })
+    local B = w.ns.Bags
+    return B.BagIDs(w.api), B.BankIDs(w.api), B.AccountIDs(w.api)
+  end
+  local function range(a, b, first)
+    local t = first and { first } or {}
+    for i = a, b do t[#t + 1] = i end
+    return t
+  end
+  for _, c in ipairs({ "retail", "forever" }) do
+    local bags, bank, warband = ids(c)
+    eq(bags, range(0, 5), c)
+    eq(bank, range(6, 14), c .. ": CharacterBankTab_1..9")
+    eq(warband, range(15, 23), c .. ": AccountBankTab_1..9")
+  end
+  local bags, bank, warband = ids("era")
+  eq(bags, range(0, 4), "era: the generated ReagentBag (5) is the bank's first bag")
+  eq(bank, range(5, 10, -1), "era: six bank bags")
+  eq(warband, {}, "era: no warband bank")
+  for _, c in ipairs({ "tbc", "mists" }) do
+    bags, bank, warband = ids(c)
+    eq(bags, range(0, 4), c)
+    eq(bank, range(5, 11, -1), c .. ": seven bank bags")
+    eq(warband, {}, c)
+  end
+  for _, c in ipairs(CLIENTS) do
+    local seen = {}
+    local b1, b2, b3 = ids(c)
+    for _, list in ipairs({ b1, b2, b3 }) do
+      for _, id in ipairs(list) do
+        eq(seen[id], nil, c .. ": bag " .. id .. " in two sets")
+        seen[id] = true
+      end
+    end
+  end
+end)
+
+test("clients: a classic reagent bag outside the bank's bags is carried", function()
+  local w = new_world({ client = "mists" })
+  w.api.Enum.BagIndex.ReagentBag = 20
+  eq(w.ns.Bags.BagIDs(w.api), { 0, 1, 2, 3, 4, 20 })
+end)

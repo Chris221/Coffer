@@ -493,6 +493,7 @@ function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
     char.lastMoney = money
   end
 
+  ns.Bags.ProbeContainers("entering world")
   local bags = ns.Bags.Carried()
   if bags then
     ns.Bags.Reconcile(char, bags)
@@ -592,7 +593,10 @@ local function bankChanged()
   local char = charData()
   if char and state.context.bank then ns.Bags.AtBank(char) end
 end
-handlers.BANKFRAME_OPENED = bankChanged
+function handlers.BANKFRAME_OPENED()
+  ns.Bags.ProbeContainers("bank opened")
+  bankChanged()
+end
 handlers.PLAYERBANKSLOTS_CHANGED = bankChanged
 handlers.PLAYERREAGENTBANKSLOTS_CHANGED = bankChanged
 
@@ -632,6 +636,7 @@ function commands.probe(rest)
   end
   state.probe = not state.probe
   say("Coffer probe: " .. (state.probe and "on" or "off"))
+  ns.Bags.ProbeContainers("probe on") -- the login one came before the probe could be on
 end
 
 local HELP = {

@@ -1286,6 +1286,22 @@ test("legacy AH: a post whose confirmation is cancelled lists nothing", function
   eq(w:char().tally.bags[2589][1].n, 5)
 end)
 
+test("legacy AH: a post reads the sell slot as it is, not an older capture", function()
+  local w = new_world({ money = 1000, client = "era" })
+  w:login()
+  w:add(2589, 5); w:add(765, 5)
+  sellItem(w, 5)                                   -- Linen Cloth, captured below
+  w:fire("AUCTION_HOUSE_SHOW")
+  w:fire("NEW_AUCTION_UPDATE")
+  w.api.GetAuctionSellItemInfo = function()        -- now Silverleaf, with no update seen
+    return "Silverleaf", nil, 5, 1, true, 0, 0, 5, 10, 765
+  end
+  w.hooks.PostAuction(100, 200, 1, 5, 1)
+  w:pay(-30)
+  eq(listedCount(w, 765), 5)
+  eq(listedCount(w, 2589), 0)
+end)
+
 test("events: bank gold: warband deposit and withdrawal are transfers", function()
   local w = new_world({ client = "retail", money = 5000 })
   w:login()
@@ -1741,7 +1757,7 @@ test("warband items: an unreadable warband bank leaves the pool alone", function
   local pool = deepcopy(w:db().warband)
   local slots = w.api.C_Container.GetContainerNumSlots
   w.api.C_Container.GetContainerNumSlots = function(bag)
-    if bag == 12 then return nil end
+    if bag == w.api.Enum.BagIndex.AccountBankTab_1 then return nil end
     return slots(bag)
   end
   w:wait(60)
@@ -1766,4 +1782,113 @@ test("warband items: a client without a warband bank keeps the bank as before", 
   eq(w:char().bankCounts, {})
   eq(w:char().bagCounts, { [765] = 3 })
   eq(w:char().tally.bags[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } })
+end)
+
+test("warband items: moved between a character bank tab and the warband bank they keep their origin", function()
+  local w = new_world({ client = "retail", money = 0 })
+  local tab, wtab = w.api.Enum.BagIndex.CharacterBankTab_9, w.api.Enum.BagIndex.AccountBankTab_9
+  w:container(tab, 98); w:container(wtab, 98)
+  w:login()
+  herbs(w, 5)
+  local sid = w:session().id
+  w:wait(10)
+  w:fire("BANKFRAME_OPENED")
+  w:move(765, 5, 0, tab)           -- into the character bank: still this character's
+  eq(w:char().bankCounts, { [765] = 5 })
+  eq(poolHeld(w, 765), 0)
+  w:move(765, 5, tab, wtab)        -- from the character bank into the warband bank
+  eq(w:db().warband[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } })
+  eq(w:char().tally.bags[765], nil)
+  w:move(765, 2, wtab, tab)        -- some back into the character bank
+  eq(w:char().tally.bags[765], { { o = "herbing", n = 2, s = sid, c = "Mainy-Realm" } })
+  eq(poolHeld(w, 765), 3)
+  w:fire("BANKFRAME_CLOSED")
+end)
+
+-- Ruling: a warband bank read before its items load would strip every pooled origin.
+test("warband items: a warband bank read empty keeps the pool", function()
+  local w = new_world({ client = "retail", money = 0 })
+  w:login()
+  herbs(w, 5)
+  w:fire("BANKFRAME_OPENED")
+  w:deposit(765, 5)
+  w:fire("BANKFRAME_CLOSED")
+  eq(poolHeld(w, 765), 5)
+  local pool, loaded = deepcopy(w:db().warband), w.warband
+  w.warband = {}                   -- readable, but its items are not there yet
+  w:wait(60)
+  w:fire("BANKFRAME_OPENED")
+  eq(w:db().warband, pool, "pool unchanged")
+  eq(w:db().warbandCounts, {})
+  w:fire("BANKFRAME_CLOSED")
+  w.warband = loaded               -- next visit, loaded
+  w:wait(60)
+  w:fire("BANKFRAME_OPENED")
+  eq(w:db().warband, pool)
+  eq(w:db().warbandCounts, { [765] = 5 })
+  w:fire("BANKFRAME_CLOSED")
+end)
+
+-- Classic clients: the bank is BANK_CONTAINER and the bags after the carried ones.
+test("classic bank: items in the bank and its first bag stay in the tally", function()
+  for _, c in ipairs({ "era", "tbc", "mists" }) do
+    local w = new_world({ client = c, money = 0 })
+    w:container(-1, 24); w:container(5, 10)
+    w:login()
+    herbs(w, 5)
+    local sid = w:session().id
+    w:wait(10)
+    w:fire("BANKFRAME_OPENED")
+    w:move(765, 3, 0, -1)
+    w:move(765, 2, 0, 5)
+    w:fire("BANKFRAME_CLOSED")
+    w:wait(10)
+    w:add(2589, 1)                 -- a bag update with nothing open: the tally is reconciled
+    eq(w:char().bankCounts, { [765] = 5 }, c)
+    eq(w:char().bagCounts[765], nil, c)
+    eq(w:char().tally.bags[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } }, c)
+  end
+end)
+
+local function probeHas(w, text)
+  for _, line in ipairs(w:db().probe or {}) do
+    if line:find(text, 1, true) then return true end
+  end
+  return false
+end
+
+test("probe: containers and their slots at a loading screen, at the bank and when switched on", function()
+  local w = new_world({ client = "era", money = 0 })
+  w:container(-1, 24)
+  w:login()
+  w.api.DEFAULT_CHAT_FRAME = { AddMessage = function() end }
+  w.ns.Events.Slash("probe")
+  truthy(probeHas(w, "probe on: carried 0:32 1:0 2:0 3:0 4:0 | bank -1:24 5:0 6:0 7:0 8:0 9:0 10:0 | warband none"),
+    "switched on")
+  w:fire("PLAYER_ENTERING_WORLD", false, false)
+  truthy(probeHas(w, "entering world: carried 0:32"), "loading screen")
+  w:fire("BANKFRAME_OPENED")
+  truthy(probeHas(w, "bank opened: carried 0:32"), "bank")
+  local r = new_world({ client = "retail", money = 0 })
+  r:login()
+  r.api.DEFAULT_CHAT_FRAME = { AddMessage = function() end }
+  r.ns.Events.Slash("probe")
+  truthy(probeHas(r, "| bank 6:0 7:0 8:0 9:0 10:0 11:0 12:0 13:0 14:0 | warband 15:98 16:0"), "retail")
+end)
+
+test("probe: the bank's moves, an empty warband read and what the reconcile dropped", function()
+  local w = new_world({ client = "retail", money = 0 })
+  w:login()
+  herbs(w, 5)
+  w.api.DEFAULT_CHAT_FRAME = { AddMessage = function() end }
+  w.ns.state.probe = true
+  w:fire("BANKFRAME_OPENED")
+  truthy(probeHas(w, "bank: warband 98 slots, empty: pool not reconciled"), "first read")
+  w:deposit(765, 5)
+  truthy(probeHas(w, "bank: item 765 own -5 warband +5: 5 to the pool"), "deposit")
+  w.warband[1].n = 2               -- 3 taken where Coffer could not see
+  w:fire("BAG_UPDATE_DELAYED")
+  truthy(probeHas(w, "bank: item 765 own +0 warband -3: no move"), "unseen change")
+  truthy(probeHas(w, "bank: reconcile dropped 3 of item 765"), "reconcile")
+  w:fire("BANKFRAME_CLOSED")
 end)

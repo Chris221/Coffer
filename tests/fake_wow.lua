@@ -32,6 +32,23 @@ local function fns(names)
   return t
 end
 
+-- Enum.BagIndex as each client generates it (Gethe/wow-ui-source BagIndexConstants.lua). Live and
+-- forever: CharacterBankTab_1..9 = 6..14, AccountBankTab_1..9 = 15..23. The classic branches (Era,
+-- TBC Anniversary, Mists) list BankBag_1..7 = 6..12 and AccountBankTab_1..5 = 13..17, but their own
+-- bank frame counts NUM_BAG_SLOTS + 1 .. NUM_BAG_SLOTS + NUM_BANKBAGSLOTS after BANK_CONTAINER.
+local function bagIndex(modern)
+  local e = { Backpack = 0, Bag_1 = 1, Bag_2 = 2, Bag_3 = 3, Bag_4 = 4, ReagentBag = 5 }
+  if modern then
+    e.Keyring, e.Characterbanktab, e.Accountbanktab = -1, -2, -3
+    for i = 1, 9 do e["CharacterBankTab_" .. i] = 5 + i; e["AccountBankTab_" .. i] = 14 + i end
+  else
+    e.Accountbanktab, e.Bankbag, e.Reagentbank, e.Keyring, e.Bank = -5, -4, -3, -2, -1
+    for i = 1, 7 do e["BankBag_" .. i] = 5 + i end
+    for i = 1, 5 do e["AccountBankTab_" .. i] = 12 + i end
+  end
+  return e
+end
+
 function client_api(name)
   local a = {
     CreateFrame = function() return { RegisterEvent = noop, SetScript = noop } end,
@@ -46,21 +63,23 @@ function client_api(name)
   end
   local function guildBank() a.DepositGuildBankMoney = noop; a.WithdrawGuildBankMoney = noop end
   local function legacyAH() a.PostAuction = noop; a.GetAuctionSellItemInfo = noop end
+  local function classicBags(bankBags)
+    a.Enum = { BagIndex = bagIndex(false) }
+    a.NUM_BAG_SLOTS, a.NUM_BANKBAGSLOTS, a.BANK_CONTAINER = 4, bankBags, -1
+  end
   if name == "forever" or name == "retail" then
     modernAH(); guildBank()
     a.C_MerchantFrame = fns({ "SellAllJunkItems" })
     a.C_Bank = fns({ "DepositMoney", "WithdrawMoney" })
     a.C_CraftingOrders = fns({ "PlaceNewOrder" })
-    a.Enum = { BankType = { Character = 0, Guild = 1, Account = 2 },
-      BagIndex = { AccountBankTab_1 = 12, AccountBankTab_2 = 13, AccountBankTab_3 = 14,
-        AccountBankTab_4 = 15, AccountBankTab_5 = 16 } }
+    a.Enum = { BankType = { Character = 0, Guild = 1, Account = 2 }, BagIndex = bagIndex(true) }
     if name == "retail" then a.issecretvalue = function() return false end end
   elseif name == "mists" then
-    modernAH(); guildBank()
+    modernAH(); guildBank(); classicBags(7)
   elseif name == "era" then
-    legacyAH()
+    legacyAH(); classicBags(6)
   elseif name == "tbc" then
-    legacyAH(); guildBank()
+    legacyAH(); guildBank(); classicBags(7)
   else
     error("unknown client " .. tostring(name), 2)
   end
@@ -82,12 +101,13 @@ function new_world(opts)
     send = {},       -- attachment index -> { id, n }
     tradeOut = {}, tradeIn = {}, tradePartner = nil,
     worn = {},       -- equipment slot -> itemID
-    -- The warband bank's first tab, bag 12 (Retail and Forever only): slot -> { id, n }. Pass
-    -- opts.warband to share one between worlds, as one account's characters do.
+    -- The warband bank's first tab, bag 15 (AccountBankTab_1; Retail and Forever only): slot ->
+    -- { id, n }. Pass opts.warband to share one between worlds, as one account's characters do.
     warband = opts.warband or {},
+    containers = {}, -- any other bag ID -> { slots, items = slot -> { id, n } }: see w:container
   }
   local hasWarband = opts.client == "retail" or opts.client == "forever"
-  local WARBAND_TAB, WARBAND_SLOTS = 12, 98
+  local WARBAND_TAB, WARBAND_SLOTS = 15, 98
 
   local api = { CofferDB = opts.db }
   w.api = api
@@ -105,6 +125,8 @@ function new_world(opts)
   local function container(bag)
     if bag == 0 then return w.bag, 32 end
     if hasWarband and bag == WARBAND_TAB then return w.warband, WARBAND_SLOTS end
+    local c = w.containers[bag]
+    if c then return c.items, c.slots end
   end
   api.C_Container = {
     GetContainerNumSlots = function(bag)
@@ -232,31 +254,36 @@ function new_world(opts)
     if self.bag[s].n <= 0 then self.bag[s] = nil end
     if settle ~= false then self:fire("BAG_UPDATE_DELAYED") end
   end
-  -- Move n of an item from the bag into the warband bank (one slot per item id), or back; both
-  -- sides change before the client settles once.
-  local function warbandSlotOf(id)
-    for slot = 1, WARBAND_SLOTS do
-      if w.warband[slot] and w.warband[slot].id == id then return slot end
-    end
+  -- Another container (a character bank tab, the classic bank or one of its bags, another warband
+  -- tab) with this many slots; returns its slot table.
+  function w:container(bag, slots)
+    self.containers[bag] = { slots = slots, items = {} }
+    return self.containers[bag].items
   end
-  function w:deposit(id, n)
-    self:remove(id, n, false)
-    local s = warbandSlotOf(id)
-    if s then
-      self.warband[s].n = self.warband[s].n + n
+  -- Move n of an item from one container to another (one slot per item id in each); both sides
+  -- change before the client settles once. Bag 0 is the bag, bag 15 the warband bank's first tab.
+  function w:move(id, n, from, to)
+    local src, srcSlots = container(from)
+    local dst, dstSlots = container(to)
+    local function slotOf(t, max)
+      for slot = 1, max do if t[slot] and t[slot].id == id then return slot end end
+    end
+    local s = slotOf(src, srcSlots)
+    src[s].n = src[s].n - n
+    if src[s].n <= 0 then src[s] = nil end
+    local d = slotOf(dst, dstSlots)
+    if d then
+      dst[d].n = dst[d].n + n
     else
-      for slot = 1, WARBAND_SLOTS do
-        if not self.warband[slot] then self.warband[slot] = { id = id, n = n }; break end
+      for slot = 1, dstSlots do
+        if not dst[slot] then dst[slot] = { id = id, n = n }; break end
       end
     end
     self:fire("BAG_UPDATE_DELAYED")
   end
-  function w:withdraw(id, n)
-    local s = warbandSlotOf(id)
-    self.warband[s].n = self.warband[s].n - n
-    if self.warband[s].n <= 0 then self.warband[s] = nil end
-    self:add(id, n)
-  end
+  -- Move n of an item from the bag into the warband bank, or back.
+  function w:deposit(id, n) self:move(id, n, 0, WARBAND_TAB) end
+  function w:withdraw(id, n) self:move(id, n, WARBAND_TAB, 0) end
   -- Money changes by d copper; PLAYER_MONEY fires.
   function w:pay(d)
     self.money = self.money + d
