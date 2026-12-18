@@ -1712,6 +1712,64 @@ test("events: pickups are remembered for reports", function()
   truthy(last.t, "has a time")
 end)
 
+local INSTALL = "Coffer: to report a problem, install or update Snag. It makes a report to paste at bugs.chrissiena.com."
+
+local function snagWorld(snag)
+  local w = new_world({ client = "retail", money = 0 })
+  local said = {}
+  w.api.DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) said[#said + 1] = m end }
+  w.api.SnagAPI = snag
+  return w, said
+end
+
+test("bug: /coffer bug opens Snag's report box for Coffer", function()
+  local opened = {}
+  local w = snagWorld({ API = 1, SetContext = function() end,
+    ReportProblem = function(f) opened[#opened + 1] = f end })
+  w:login()
+  w.ns.Events.Slash("bug")
+  eq(#opened, 1)
+  eq(opened[1], "Coffer")
+end)
+
+test("bug: Coffer gives Snag its context at load", function()
+  local folder, fn
+  local w = snagWorld({ API = 1, ReportProblem = function() end,
+    SetContext = function(f, c) folder, fn = f, c end })
+  w:login()
+  eq(folder, "Coffer")
+  eq(type(fn), "function")
+  herbs(w, 5)
+  local text = fn()
+  eq(type(text), "string")
+  eq(text:sub(1, 7), "Coffer ")
+  truthy(text:find("item 765 x5 herbing", 1, true), "has the pickup")
+end)
+
+test("bug: a Snag that loads later still gets the context at the first report", function()
+  local w = snagWorld(nil)
+  w:login()
+  local fn
+  w.api.SnagAPI = { API = 1, ReportProblem = function() end, SetContext = function(_, c) fn = c end }
+  w.ns.Events.Slash("bug")
+  eq(type(fn), "function")
+end)
+
+test("bug: without a usable SnagAPI, one install line", function()
+  local cases = {
+    { "nil", nil },
+    { "no API", {} },
+    { "raises", { API = 1, ReportProblem = function() error("x") end } },
+  }
+  for _, c in ipairs(cases) do
+    local w, said = snagWorld(c[2])
+    w:login()
+    w.ns.Events.Slash("bug")
+    eq(#said, 1, c[1])
+    eq(said[1], INSTALL, c[1])
+  end
+end)
+
 test("warband items: herbs deposited by one character keep their origin for another", function()
   local w = new_world({ client = "retail", money = 0 })
   w:login()
