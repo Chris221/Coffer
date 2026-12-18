@@ -15,9 +15,9 @@ add("herb", { 2366, 2368, 3570, 11993 })
 add("mine", { 2575, 2576, 3564, 10248 })
 add("skin", { 8613, 8617, 8618, 10768 })
 add("fish", { 7620, 7731, 7732, 18248 })
--- Retail mines with expansion spells of their own names (195122; Khaz Algar 423341; Midnight
--- 471013) and fishes with 131476 too: the anchors GatherMate2's Collector.lua reads names from.
--- LearnNames picks up their names, so every cast named like them counts.
+-- More mining and fishing spell IDs, the ones GatherMate2's Collector.lua reads names from.
+-- Unverified in game: neither their names nor whether a cast at a node uses them has been seen.
+-- LearnNames adds whatever names the client gives them, so every cast with one of those counts.
 add("mine", { 195122, 423341, 471013 })
 add("fish", { 131476 })
 add("open", { 3365, 6247, 6477, 6478, 21651, 1804 })
