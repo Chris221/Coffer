@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Writes this version's section of CHANGELOG.md to RELEASE_NOTES.md. The packager sends that
-# file as the release's changelog (.pkgmeta manual-changelog), so CurseForge, Wago,
-# WoWInterface and the GitHub release show only what changed in this version.
+# file as the release's changelog (.pkgmeta manual-changelog), so CurseForge, Wago
+# and the GitHub release show only what changed in this version.
 #
 # The version comes from "## Version:" in the TOC. Pass the tag (e.g. v1.0.2) to also check
 # that the tag matches it. Fails if CHANGELOG.md has no "### Changes in <version>" section.

@@ -12,7 +12,9 @@ required-dependencies:
 ignore:
   - README.md
   - CHANGELOG.md
+  - CONTRIBUTING.md
   - LICENSE
+  - Images
   - docs
   - tests
   - tools

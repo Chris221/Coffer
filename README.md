@@ -1,8 +1,13 @@
 # Coffer
 
+<img src="https://raw.githubusercontent.com/Chris221/Coffer/main/Images/icon.png" alt="Coffer icon" width="160">
+
 Where did my gold come from? **Coffer** shows what actually made your money: gold earned, grouped by what you were doing (herbing, mob drops, quests, selling to vendors or the auction house), and gold spent, grouped by category. Look at this session, today, this week or all time, for one character or all of them together.
 
-It works on **WoW Forever** for now.
+![The Coffer window for one session: Earned, Spent, Cash net and Per hour cards, then a bar per activity with its gold and share](https://raw.githubusercontent.com/Chris221/Coffer/main/Images/window.png)
+
+## Version Support
+**World of Warcraft: Forever** only, for now.
 
 ## The window
 
@@ -48,14 +53,20 @@ The probe commands are only for working out why something was filed under the wr
 
 Everything stays on your computer, in the `CofferDB` saved variable. Nothing is sent anywhere.
 
-## Errors
+## Unsold loot (optional GoldCap)
 
 With the optional [GoldCap](https://goldcap.gg) addon installed, Coffer asks it for auction prices and shows what loot you haven't sold yet is worth, for example "6 unsold ~1g 20s" on an activity and "Unsold ~3g" in the line under the cards. Estimates stay separate from Earned, Cash net and gold per hour. Without GoldCap, unsold loot shows just its count.
 
-If something goes wrong, the error goes to the game's normal error handler. With the optional [Snag](https://github.com/Chris221/Snag) addon installed, it's collected there so it can be reported.
+## Bugs and ideas
+
+[Open an issue](https://github.com/Chris221/Coffer/issues) on GitHub. If Coffer hits a Lua error, [Snag](https://github.com/Chris221/Snag) (installed with Coffer by addon managers) prints a line in chat; type `/snag` to copy the report and paste it at [bugs.chrissiena.com](https://bugs.chrissiena.com).
+
+## Install
+
+Use your addon manager, or download the `Coffer` zip from [GitHub Releases](https://github.com/Chris221/Coffer/releases) and extract it into `_forever_\Interface\AddOns`, so you end up with `Interface\AddOns\Coffer\Coffer.toc`. Install [Snag](https://github.com/Chris221/Snag) the same way if you want error reports.
 
 ## Development
 
-Tests run on Lua 5.4 and 5.1 (the game's version, in CI): `lua tests/run.lua`. The addon lives in `Coffer/`; `npm run build` zips it into `build/`.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the dev install, tests and releases.
 
 License: GNU GPL v3.

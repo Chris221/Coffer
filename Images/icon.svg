@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="50%" r="65%">
+      <stop offset="0" stop-color="#1d4a5e"/>
+      <stop offset="0.55" stop-color="#0b2230"/>
+      <stop offset="1" stop-color="#03090e"/>
+    </radialGradient>
+    <radialGradient id="glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#ffd45a" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#ffd45a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="wood" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#9a5a2c"/>
+      <stop offset="1" stop-color="#4a250f"/>
+    </linearGradient>
+    <linearGradient id="lidwood" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5a2e13"/>
+      <stop offset="1" stop-color="#8a4f25"/>
+    </linearGradient>
+    <linearGradient id="metal" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#8a6a2a"/>
+      <stop offset="0.35" stop-color="#f3d27a"/>
+      <stop offset="0.6" stop-color="#c99a3c"/>
+      <stop offset="1" stop-color="#6e5220"/>
+    </linearGradient>
+    <radialGradient id="coin" cx="40%" cy="35%" r="70%">
+      <stop offset="0" stop-color="#fff2a8"/>
+      <stop offset="0.5" stop-color="#f2c23a"/>
+      <stop offset="1" stop-color="#a8741a"/>
+    </radialGradient>
+  </defs>
+
+  <!-- background tile with bevelled frame (same frame as Drink's and Snag's icons) -->
+  <rect x="0" y="0" width="1024" height="1024" fill="#02050b"/>
+  <rect x="36" y="36" width="952" height="952" rx="56" fill="url(#bg)"/>
+  <rect x="36" y="36" width="952" height="952" rx="56" fill="none" stroke="#c99a3c" stroke-width="20"/>
+  <rect x="58" y="58" width="908" height="908" rx="40" fill="none" stroke="#02050b" stroke-width="10" opacity="0.8"/>
+
+  <circle cx="512" cy="470" r="420" fill="url(#glow)"/>
+
+  <!-- open lid, tipped back -->
+  <path d="M232 470 L262 250 Q512 150 762 250 L792 470 Z" fill="url(#lidwood)" stroke="#02050b" stroke-width="22" stroke-linejoin="round"/>
+  <path d="M262 250 Q512 150 762 250" fill="none" stroke="url(#metal)" stroke-width="30"/>
+  <path d="M380 205 L366 466 M644 205 L658 466" stroke="url(#metal)" stroke-width="34"/>
+  <path d="M380 205 L366 466 M644 205 L658 466" stroke="#02050b" stroke-width="6" opacity="0.35"/>
+
+  <!-- heap of gold inside -->
+  <g stroke="#6e4a10" stroke-width="10">
+    <ellipse cx="512" cy="470" rx="290" ry="70" fill="url(#coin)"/>
+    <ellipse cx="400" cy="440" rx="62" ry="26" fill="url(#coin)"/>
+    <ellipse cx="520" cy="420" rx="66" ry="28" fill="url(#coin)"/>
+    <ellipse cx="630" cy="445" rx="60" ry="25" fill="url(#coin)"/>
+    <ellipse cx="465" cy="390" rx="58" ry="24" fill="url(#coin)"/>
+    <ellipse cx="580" cy="385" rx="56" ry="23" fill="url(#coin)"/>
+  </g>
+
+  <!-- chest body -->
+  <rect x="222" y="480" width="580" height="330" rx="26" fill="url(#wood)" stroke="#02050b" stroke-width="22"/>
+  <path d="M240 590 L784 590 M240 700 L784 700" stroke="#2d1407" stroke-width="10" opacity="0.6"/>
+  <rect x="222" y="480" width="580" height="44" fill="url(#metal)" stroke="#02050b" stroke-width="14"/>
+  <rect x="340" y="480" width="56" height="330" fill="url(#metal)" stroke="#02050b" stroke-width="14"/>
+  <rect x="628" y="480" width="56" height="330" fill="url(#metal)" stroke="#02050b" stroke-width="14"/>
+  <rect x="222" y="770" width="580" height="40" rx="8" fill="url(#metal)" stroke="#02050b" stroke-width="14"/>
+
+  <!-- lock plate -->
+  <rect x="456" y="512" width="112" height="132" rx="18" fill="url(#metal)" stroke="#02050b" stroke-width="16"/>
+  <circle cx="512" cy="566" r="18" fill="#02050b"/>
+  <path d="M512 572 L502 614 L522 614 Z" fill="#02050b"/>
+
+  <!-- coins spilled in front -->
+  <g stroke="#6e4a10" stroke-width="10">
+    <ellipse cx="168" cy="842" rx="64" ry="26" fill="url(#coin)"/>
+    <ellipse cx="176" cy="818" rx="64" ry="26" fill="url(#coin)"/>
+    <ellipse cx="166" cy="794" rx="64" ry="26" fill="url(#coin)"/>
+    <ellipse cx="856" cy="846" rx="62" ry="25" fill="url(#coin)"/>
+    <circle cx="828" cy="742" r="52" fill="url(#coin)"/>
+  </g>
+  <circle cx="828" cy="742" r="32" fill="none" stroke="#a8741a" stroke-width="8"/>
+
+  <!-- sparkles -->
+  <g fill="#fff8e0">
+    <path d="M800 140 L812 176 L848 188 L812 200 L800 236 L788 200 L752 188 L788 176 Z"/>
+    <path d="M196 330 L204 354 L228 362 L204 370 L196 394 L188 370 L164 362 L188 354 Z" opacity="0.85"/>
+    <path d="M512 280 L518 298 L536 304 L518 310 L512 328 L506 310 L488 304 L506 298 Z" opacity="0.8"/>
+  </g>
+</svg>

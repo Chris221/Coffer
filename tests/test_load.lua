@@ -66,7 +66,7 @@ end)
 test("load: toc has compartment entry", function()
   local _, meta = tocFiles()
   eq(meta["AddonCompartmentFunc"], "Coffer_OnCompartmentClick")
-  eq(meta["IconTexture"], [[Interface\Icons\INV_Misc_Coin_02]])
+  eq(meta["IconTexture"], [[Interface\AddOns\Coffer\Media\icon]])
 end)
 
 -- Load every toc file in order with a fake SlashCmdList (no CreateFrame, so nothing is wired and

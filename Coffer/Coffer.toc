@@ -5,11 +5,12 @@
 ## Version: 0.1.0
 ## X-License: GNU GPL v3
 ## X-Website: https://github.com/Chris221/Coffer
+## Category: Auction House
 ## SavedVariables: CofferDB
 ## OptionalDeps: Snag, GoldCap
 ## X-Snag: 1
 ## AddonCompartmentFunc: Coffer_OnCompartmentClick
-## IconTexture: Interface\Icons\INV_Misc_Coin_02
+## IconTexture: Interface\AddOns\Coffer\Media\icon
 
 Libs\LibStub\LibStub.lua
 Libs\CallbackHandler-1.0\CallbackHandler-1.0.lua

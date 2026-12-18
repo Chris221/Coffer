@@ -17,4 +17,5 @@
 - Your share of coins a party member loots counts as mob drops instead of Other, so gold per hour in a group is no longer too low
 - Loot windows the game opens before their contents are ready are read once they are
 - The "A buyer has been found for your auction of X" line now ends with the price you listed it at, e.g. "(listed at 42s each)", or the range when several listings of that item had different prices
+- Its own coffer icon in the addon list
 - Everything stays local in the `CofferDB` saved variable
