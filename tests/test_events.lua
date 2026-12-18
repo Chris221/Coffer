@@ -2339,24 +2339,89 @@ test("warband items: a withdrawal whose bags side lands after the bank closes le
   eq(w:char().tally.bags[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm", est = true } })
 end)
 
-test("warband items: a deposit inside the settling window moves at the first read after it", function()
+-- Fix round 2. Inside the window the bank skips only a read with less of some item across the
+-- bags, the character bank and the warband bank: moving items between them keeps every total.
+test("bank: a deposit into the character bank inside the settling window keeps its origin", function()
+  for _, c in ipairs({ "mists", "retail" }) do
+    local w = new_world({ client = c, money = 0 })
+    local tab = c == "mists" and -1 or w.api.Enum.BagIndex.CharacterBankTab_1
+    w:container(tab, 24)
+    w:login()
+    herbs(w, 5)
+    local sid = w:session().id
+    w:wait(2)
+    w:fire("BANKFRAME_OPENED")
+    w:move(765, 5, 0, tab)
+    w:wait(1)
+    w:fire("BANKFRAME_CLOSED")
+    settle(w)
+    eq(w:char().bankCounts, { [765] = 5 }, c)
+    eq(w:char().tally.bags[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } }, c)
+  end
+end)
+
+test("warband items: a deposit inside the settling window goes into the pool", function()
   local w = new_world({ client = "retail", money = 0 })
   w:login()
   herbs(w, 5)
   local sid = w:session().id
-  settle(w)
-  w:fire("PLAYER_LEAVING_WORLD")
-  w:fire("PLAYER_ENTERING_WORLD", false, false)
-  w:wait(1)
+  w:wait(2)
   w:fire("BANKFRAME_OPENED")
+  w:deposit(765, 5)
   w:wait(1)
-  w:deposit(765, 5)                -- fewer in the bags inside the window: nothing done yet
-  eq(w:char().tally.bags[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } }, "not yet")
-  eq(poolHeld(w, 765), 0, "not yet")
-  settle(w)                        -- the timer's read, the bank still open
-  eq(w:char().tally.bags[765], nil)
-  eq(w:db().warband[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } })
   w:fire("BANKFRAME_CLOSED")
+  settle(w)
+  eq(w:db().warband[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } })
+  eq(w:char().tally.bags[765], nil)
+end)
+
+test("warband items: a deposit shown in two reads inside the settling window keeps its origin", function()
+  local w = new_world({ client = "retail", money = 0 })
+  w:login()
+  herbs(w, 5)
+  local sid = w:session().id
+  w.api.DEFAULT_CHAT_FRAME = { AddMessage = function() end }
+  w.ns.state.probe = true
+  w:wait(2)
+  w:fire("BANKFRAME_OPENED")
+  w:remove(765, 5)                 -- the bags side: less of it overall, so skipped
+  truthy(probeHas(w, "bank: settling, 32 slots, 0 items, 1 fewer than last seen: held"), "skipped")
+  eq(w:char().bagCounts[765], 5, "skipped")
+  w.warband[1] = { id = 765, n = 5 }; w:fire("BAG_UPDATE_DELAYED") -- the warband side
+  truthy(probeHas(w, "bank: settling, 32 slots, 0 items, 0 fewer than last seen: taken"), "taken")
+  eq(w:db().warband[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } })
+  eq(w:char().tally.bags[765], nil)
+  w:fire("BANKFRAME_CLOSED")
+  settle(w)
+  eq(w:db().warband[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } })
+end)
+
+test("bags: entering world picks nothing up; what grew while Coffer was off is guessed after the window", function()
+  local w = new_world({ client = "retail", money = 0 })
+  w:login()
+  herbs(w, 3)
+  local sid = w:session().id
+  settle(w)
+  eq(w:char().bagCounts, { [765] = 3 })
+  local again = new_world({ client = "retail", money = 0, db = w:db() })
+  again.bag = { { id = 765, n = 5 } } -- two more, put there while Coffer was off
+  again:login()
+  local s2 = again:session().id
+  truthy(s2 ~= sid, "a session of its own")
+  local function tagged()
+    for _, e in ipairs(again:char().tally.bags[765] or {}) do
+      if e.s == s2 then return true end
+    end
+    return false
+  end
+  eq(tagged(), false, "entering world")
+  eq(again:char().bagCounts, { [765] = 5 })
+  settle(again)
+  eq(tagged(), false, "after the window")
+  eq(again:char().tally.bags[765], {
+    { o = "herbing", n = 3, s = sid, c = "Mainy-Realm" },
+    { o = "herbing", n = 2, est = true },
+  })
 end)
 
 test("probe: a bank read skipped inside the settling window leaves the next read the visit's first", function()
