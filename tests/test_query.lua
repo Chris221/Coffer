@@ -12,6 +12,13 @@ local function newdb()
   return { v = 1, chars = {}, alts = {}, sessions = {}, days = {}, events = {}, nextSession = 1 }
 end
 
+-- Spent rows without their details, for tests about the categories alone.
+local function cats(spent)
+  local out = {}
+  for i, r in ipairs(spent) do out[i] = { cat = r.cat, copper = r.copper } end
+  return out
+end
+
 local function rec(d, cat, ch, item, n, o, extra)
   local r = { t = 1, d = d, cat = cat, ch = ch, item = item, n = n, o = o }
   for k, v in pairs(extra or {}) do r[k] = v end
@@ -78,7 +85,7 @@ test("query: transfers excluded from earned and spent", function()
   eq(v.transfersIn, 500)
   eq(v.transfersOut, 300)
   eq(v.cashIn, 100)
-  eq(v.spent, { { cat = "repair", copper = 65 }, { cat = "flight", copper = 10 } })
+  eq(cats(v.spent), { { cat = "repair", copper = 65 }, { cat = "flight", copper = 10 } })
   eq(v.net, 25)
   eq(#v.earned, 1)
 end)
@@ -295,7 +302,7 @@ test("query: opposite flows in one session count both ways", function()
   eq(v.transfersIn, 500)
   eq(v.transfersOut, 300)
   eq(v.cashIn, 120 + 30 + 25)
-  eq(v.spent, { { cat = "trade", copper = 40 }, { cat = "ahdeposit", copper = 30 }, { cat = "other", copper = 10 } })
+  eq(cats(v.spent), { { cat = "trade", copper = 40 }, { cat = "ahdeposit", copper = 30 }, { cat = "other", copper = 10 } })
   eq(v.net, 175 - 80)
 end)
 
@@ -391,4 +398,22 @@ test("query: transfersBy splits transfers by channel", function()
   eq(v.transfersOut, 400)
   eq(v.transfersBy.warband, { 0, 300 })
   eq(v.transfersBy.guild, { 700, 100 })
+end)
+
+test("query: spent rows carry details, old cells read as no detail", function()
+  local db = newdb()
+  local s = S.Begin(db, "Me-R", NOW - 100, true, false)
+  S.Record(db, s, {
+    rec(-300, "vendorbuy", nil, 2320, 3, nil),
+    rec(-50, "flight", "Sentinel Hill", nil, nil, nil),
+    rec(-200, "repair", nil, nil, nil, nil),
+    rec(-100, "vendorbuy", nil, 2320, 1, nil),
+    rec(-45, "vendorbuy", nil, nil, nil, nil),
+  })
+  local v = Q.View(db, { range = "all", now = NOW })
+  local by = {}
+  for _, r in ipairs(v.spent) do by[r.cat] = r.details end
+  eq(by.vendorbuy, { { item = 2320, copper = 400, n = 4 }, { copper = 45, n = 0 } })
+  eq(by.flight, { { ch = "Sentinel Hill", copper = 50, n = 0 } })
+  eq(by.repair, { { copper = 200, n = 0 } })
 end)

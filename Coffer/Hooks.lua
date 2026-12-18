@@ -94,6 +94,7 @@ local function captureBuy(index)
   if type(id) == "number" and type(price) == "number" then
     stack = math.max(tonumber(stack) or 1, 1)
     state.buys[id] = { cost = math.floor(price / stack) }
+    E.queue(state.vendorBuys, { id = id, cost = math.floor(price / stack) })
   end
 end
 
@@ -108,8 +109,18 @@ function hooks.PickupMerchantItem(index)
 end
 
 -- Taking a flight: the map closes before the money moves, so open a short taxi window.
-function hooks.TakeTaxiNode()
+function hooks.TakeTaxiNode(index)
   state.taxiAt = now()
+  local name = ask(E.api.TaxiNodeName, index)
+  state.taxiTo = type(name) == "string" and name ~= "" and name or nil
+end
+
+-- A skill bought at a trainer: its name (and rank), for the money it takes.
+function hooks.BuyTrainerService(index)
+  local name, _, _, _, sub = ask(E.api.GetTrainerServiceInfo, index)
+  if type(name) ~= "string" or name == "" then return end
+  if type(sub) == "string" and sub ~= "" then name = name .. " (" .. sub .. ")" end
+  E.queue(state.trainerBuys, { name = name })
 end
 
 -- Gold to or from the warband bank or guild bank: a transfer, if money of the expected sign moves
@@ -278,6 +289,7 @@ function hooks.TakeInboxItem(index)
     alt = isAlt(m.sender),
   }
   state.cod = m.cod > 0 or nil
+  state.codFrom = m.cod > 0 and m.sender or nil
 end
 
 function hooks.AutoLootMailItem(index)

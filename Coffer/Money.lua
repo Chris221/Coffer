@@ -97,15 +97,30 @@ local function negativeCat(ctx, alts)
   return "other"
 end
 
--- One record for a loss: its category, and what was bought when that is known.
+-- One record for a loss: its category, and what it paid for when that is known: an item (item, n)
+-- or a label (ch: the skill trained, the flight's destination, the mail's recipient or COD sender,
+-- the trade partner).
 local function negative(t, delta, ctx, alts)
   local r = { t = t, d = delta, cat = negativeCat(ctx, alts) }
-  if ctx.kind == "auction" then
-    if r.cat == "ahdeposit" and ctx.depositItem then
-      r.item, r.n = ctx.depositItem, 1
-    elseif r.cat == "ahbuy" and ctx.buy then
-      r.item, r.n = ctx.buy.id, ctx.buy.n
-    end
+  local cat = r.cat
+  if cat == "ahdeposit" and ctx.depositItem then
+    r.item, r.n = ctx.depositItem, 1
+  elseif cat == "ahbuy" and ctx.buy then
+    r.item, r.n = ctx.buy.id, ctx.buy.n
+  elseif cat == "vendorbuy" and ctx.vendorBuy then
+    local b = ctx.vendorBuy
+    r.item = b.id
+    if (b.cost or 0) > 0 then r.n = math.floor(-delta / b.cost + 0.5) end
+  elseif cat == "training" then
+    r.ch = ctx.trainerBuy
+  elseif cat == "flight" then
+    r.ch = ctx.taxiTo
+  elseif cat == "postage" or cat == "mail" then
+    r.ch = ctx.recipient
+  elseif cat == "cod" then
+    r.ch = ctx.codFrom
+  elseif cat == "trade" then
+    r.ch = ctx.tradePartner
   end
   return r
 end
@@ -165,7 +180,7 @@ function Money.Attribute(delta, ctx, char, alts)
     local attached = math.min(-delta, math.max(0, ctx.sendMoney or 0))
     if attached > 0 then out[#out + 1] = { t = t, d = -attached, cat = "transfer" } end
     local fee = -delta - attached
-    if fee > 0 then out[#out + 1] = { t = t, d = -fee, cat = "postage" } end
+    if fee > 0 then out[#out + 1] = { t = t, d = -fee, cat = "postage", ch = ctx.recipient } end
   elseif delta < 0 then
     out[1] = negative(t, delta, ctx, alts)
   else

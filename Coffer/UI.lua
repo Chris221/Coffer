@@ -179,13 +179,42 @@ function UI.Lines(view, expanded)
   return lines
 end
 
--- Spent column: { kind = "spent", cat, text, indent = 0, copper } per category.
-function UI.SpentLines(view)
+-- Spent column: { kind = "spent", cat, key = "spent:<cat>", text, indent = 0, copper, hasItems,
+-- expanded } per category. hasItems: some of its spending says what it paid for. When the key is in
+-- `expanded`, its details follow: { kind = "spentitem", itemID or label (neither: older spending
+-- with no detail), n, copper, indent = 1 }.
+function UI.SpentLines(view, expanded)
+  expanded = expanded or {}
   local lines = {}
   for _, s in ipairs(view.spent or {}) do
-    lines[#lines + 1] = { kind = "spent", cat = s.cat, text = Labels.Spent(s.cat), indent = 0, copper = s.copper }
+    local key, real = "spent:" .. s.cat, false
+    for _, d in ipairs(s.details or {}) do
+      if d.item or d.ch then real = true end
+    end
+    local open = real and expanded[key] == true
+    lines[#lines + 1] = { kind = "spent", cat = s.cat, key = key, text = Labels.Spent(s.cat), indent = 0,
+                          copper = s.copper, hasItems = real, expanded = open }
+    if open then
+      for _, d in ipairs(s.details) do
+        lines[#lines + 1] = { kind = "spentitem", itemID = d.item, label = d.ch, n = d.n, copper = d.copper,
+                              indent = 1 }
+      end
+    end
   end
   return lines
+end
+
+-- A spending detail line's text: the item (its link, given by the frame) or the label, then
+-- "×n · each X" for items with a count. Neither: older spending that recorded no detail.
+function UI.SpentItemText(line, itemLabel)
+  local text = itemLabel or line.label
+  if not text then return "|cff999999(no detail)|r" end
+  if line.itemID and (line.n or 0) > 0 then
+    text = text .. " |cffaaaaaa×" .. line.n
+    if line.n > 1 then text = text .. " · each " .. Money(math.floor(line.copper / line.n)) end
+    text = text .. "|r"
+  end
+  return text
 end
 
 -- Earned total and spent total (both positive copper).
@@ -241,19 +270,22 @@ function UI.SessionLine(s, showChar, fmt)
   return table.concat(parts, " · ")
 end
 
--- Bar length and share for each line with money (item lines are left alone): frac is copper over
+-- Lines under a row (items, spending detail, cost lines) never get a bar.
+local SUB = { item = true, spentitem = true, detail = true }
+
+-- Bar length and share for each line with money (sub-lines are left alone): frac is copper over
 -- the biggest line (the top bar is full), pct its whole-percent share of all lines. Nothing earned
 -- gives empty bars, never a division by zero.
 function UI.Bars(lines)
   local total, top = 0, 0
   for _, l in ipairs(lines) do
-    if l.kind ~= "item" and (l.copper or 0) > 0 then
+    if not SUB[l.kind] and (l.copper or 0) > 0 then
       total = total + l.copper
       if l.copper > top then top = l.copper end
     end
   end
   for _, l in ipairs(lines) do
-    if l.kind ~= "item" then
+    if not SUB[l.kind] then
       local c = l.copper or 0
       if c > 0 and top > 0 then
         l.frac = c / top
@@ -409,7 +441,7 @@ local function makeList(parent, name, x, y, w, h)
         cur.sessionID, cur.tab, cur.expanded = line.id, "earned", {}
         scroll:SetVerticalScroll(0)
         UI.Refresh()
-      elseif line and line.kind == "origin" and line.hasItems then
+      elseif line and (line.kind == "origin" or line.kind == "spent") and line.hasItems then
         cur.expanded[line.key] = not cur.expanded[line.key] or nil
         UI.Refresh()
       end
@@ -426,15 +458,17 @@ local function makeList(parent, name, x, y, w, h)
         tip:Show()
         return
       end
-      if not (line.kind == "item" or line.kind == "origin") then return end
+      local isItem = (line.kind == "item" or line.kind == "spentitem") and line.itemID
+      if not (isItem or line.kind == "origin" or line.kind == "spent") then return end
       local tip = _G.GameTooltip
       tip:SetOwner(row, "ANCHOR_RIGHT")
-      if line.kind == "item" then
+      if isItem then
         if tip.SetItemByID then tip:SetItemByID(line.itemID) else tip:SetHyperlink("item:" .. line.itemID) end
       else
         tip:SetText(line.text)
         if line.copper and line.copper ~= 0 then
-          tip:AddLine(UI.Coin(line.copper) .. "  |cffaaaaaa(" .. (line.pct or 0) .. "% of earned)|r", 1, 1, 1)
+          local of = line.kind == "spent" and "spent" or "earned"
+          tip:AddLine(UI.Coin(line.copper) .. "  |cffaaaaaa(" .. (line.pct or 0) .. "% of " .. of .. ")|r", 1, 1, 1)
         end
         if line.note then tip:AddLine(line.note, 0.7, 0.7, 0.7, true) end
         if line.hasItems then
@@ -456,14 +490,15 @@ local function makeList(parent, name, x, y, w, h)
       local r = self:Row(i)
       r.line = line
       local kind = line.kind
-      local left = 4 + (kind == "item" and 22 or 0)
+      local sub = kind == "item" or kind == "spentitem"
+      local left = 4 + (sub and 22 or 0)
       local text, icon = line.text, nil
       local bar = kind == "origin" or kind == "spent"
       r.icon:Hide()
       r.pct:SetText("")
       r.money:SetText("")
-      r.label:SetFontObject(kind == "item" and "GameFontHighlightSmall" or "GameFontHighlight")
-      r.money:SetFontObject(kind == "item" and "GameFontHighlightSmall" or "GameFontHighlight")
+      r.label:SetFontObject(sub and "GameFontHighlightSmall" or "GameFontHighlight")
+      r.money:SetFontObject(sub and "GameFontHighlightSmall" or "GameFontHighlight")
       if kind == "origin" then
         icon = Labels.Icon(line.key)
         local c = Labels.Color(line.key)
@@ -473,6 +508,11 @@ local function makeList(parent, name, x, y, w, h)
         icon = Labels.Icon(line.cat, true)
         local c = Labels.SPENT_COLOR
         r:SetStatusBarColor(c[1], c[2], c[3], 0.85)
+        if line.hasItems then text = text .. (line.expanded and "  |cff999999-|r" or "  |cff999999+|r") end
+      elseif kind == "spentitem" then
+        local label, itemIcon
+        if line.itemID then label, itemIcon = itemText(line.itemID) end
+        text, icon = UI.SpentItemText(line, label), itemIcon
       elseif kind == "item" then
         local label, itemIcon = itemText(line.itemID)
         local counts = {}
@@ -807,7 +847,7 @@ function UI.Refresh()
 
   local lines
   if cur.tab == "spent" then
-    lines = UI.Bars(UI.SpentLines(v))
+    lines = UI.Bars(UI.SpentLines(v, cur.expanded))
     if #lines == 0 then lines = { { text = "Nothing spent." } } end
   elseif cur.tab == "history" then
     lines = {}

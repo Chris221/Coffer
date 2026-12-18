@@ -57,7 +57,7 @@ function client_api(name)
     C_Container = fns({ "UseContainerItem" }),
     BuyMerchantItem = noop, PickupMerchantItem = noop, RepairAllItems = noop, TakeInboxMoney = noop,
     TakeInboxItem = noop, AutoLootMailItem = noop, SetSendMailMoney = noop, SendMail = noop,
-    TakeTaxiNode = noop,
+    TakeTaxiNode = noop, BuyTrainerService = noop,
   }
   local function modernAH()
     a.C_AuctionHouse = fns({ "PostItem", "PostCommodity", "ConfirmPostItem", "ConfirmPostCommodity",
@@ -177,6 +177,13 @@ function new_world(opts)
     if v then return v.type, v.name, "Buyer", v.bid, v.bid, v.deposit, v.cut, 0, 0, 0, v.count end
   end
   api.GetSendMailMoney = function() return w.sendMoney or 0 end
+  -- Trainer rows (index -> { name, sub }) and flight destinations (index -> name).
+  w.trainer, w.taxiNames = {}, {}
+  api.GetTrainerServiceInfo = function(i)
+    local t = w.trainer[i]
+    if t then return t.name, "available", 0, 1, t.sub end
+  end
+  api.TaxiNodeName = function(i) return w.taxiNames[i] end
   api.GetSendMailItem = function(i)
     local s = w.send[i]
     if s then return ITEMS[s.id].name, s.id, 0, s.n end

@@ -630,6 +630,35 @@ test("events: an item bought at the AH long after a cancel is not taken for the 
   eq(w:char().tally.bags[4470][1].o, "bought")
 end)
 
+test("events: training, flights and vendor buys keep what was bought", function()
+  local w = new_world({ money = 10000, client = "forever" })
+  w:login()
+  w.trainer[1] = { name = "Tailoring", sub = "Journeyman" }
+  w.trainer[2] = { name = "Red Woolen Boots", sub = "" }
+  w:fire("TRAINER_SHOW")
+  w.hooks.BuyTrainerService(1)
+  w.hooks.BuyTrainerService(2)
+  w:pay(-500)
+  w:pay(-200)
+  w:fire("TRAINER_CLOSED")
+  local tr = w:events("training")
+  eq({ tr[1].ch, tr[2].ch }, { "Tailoring (Journeyman)", "Red Woolen Boots" })
+  w.taxiNames[2] = "Sentinel Hill, Westfall"
+  w:fire("TAXIMAP_OPENED")
+  w.hooks.TakeTaxiNode(2)
+  w:fire("TAXIMAP_CLOSED")
+  w:pay(-50)
+  eq(w:events("flight")[1].ch, "Sentinel Hill, Westfall")
+  w.merchant[1] = { id = 2318, price = 30, stack = 1 }
+  w.merchant[2] = { id = 159, price = 25, stack = 5 }
+  w:fire("MERCHANT_SHOW")
+  w:buy(1)
+  w:buy(2)
+  w:fire("MERCHANT_CLOSED")
+  local vb = w:events("vendorbuy")
+  eq({ vb[1].item, vb[1].n, vb[2].item, vb[2].n }, { 2318, 1, 159, 5 })
+end)
+
 test("events: guild-paid repair does not mark the next buy", function()
   local w = new_world({ money = 1000 })
   w:login()

@@ -108,14 +108,35 @@ local function byCopper(a, b)
   return tostring(a.origin or a.cat or a.ch or a.itemID) < tostring(b.origin or b.cat or b.ch or b.itemID)
 end
 
+-- Spending detail: per category, one cell per (label, item); "-" and 0 mean none (older data).
+local function addDetail(details, cat, ch, item, copper, n)
+  local d = details[cat]
+  if not d then d = {}; details[cat] = d end
+  local key = tostring(ch) .. "\0" .. tostring(item)
+  local x = d[key]
+  if not x then
+    x = { copper = 0, n = 0 }
+    if item ~= 0 then x.item = item end
+    if ch ~= "-" then x.ch = ch end
+    d[key] = x
+  end
+  x.copper = x.copper + copper
+  x.n = x.n + n
+end
+
+local function byDetail(a, b)
+  if a.copper ~= b.copper then return a.copper > b.copper end
+  return tostring(a.item or a.ch or "") < tostring(b.item or b.ch or "")
+end
+
 local function cashTotals(buckets)
-  local cashIn, spent, spentBy, tin, tout, by = 0, 0, {}, 0, 0, {}
+  local cashIn, spent, spentBy, tin, tout, by, details = 0, 0, {}, 0, 0, {}, {}
   for _, b in ipairs(buckets) do
     for dir, cats in pairs(b.cash or {}) do
       local inward = dir == "in"
       for cat, chans in pairs(cats) do
         for ch, items in pairs(chans) do
-          for _, e in pairs(items) do
+          for item, e in pairs(items) do
             local c = e[1]
             if cat == "transfer" then
               local x = by[ch] or { 0, 0 }
@@ -126,13 +147,14 @@ local function cashTotals(buckets)
             else
               spent = spent - c
               spentBy[cat] = (spentBy[cat] or 0) - c
+              addDetail(details, cat, ch, item, -c, e[2] or 0)
             end
           end
         end
       end
     end
   end
-  return cashIn, spent, spentBy, tin, tout, by
+  return cashIn, spent, spentBy, tin, tout, by, details
 end
 
 -- Unsold stock per origin key: { [key] = { n = units, items = { [itemID] = units } } }.
@@ -254,9 +276,14 @@ function Query.View(db, opts)
   local unsold = unsoldCounts(db, sel)
   local earned, earnedTotal = earnedRows(sel, unsold)
   local unsoldValue = priceUnsold(earned, unsold, opts.price)
-  local cashIn, spentTotal, spentBy, tin, tout, tby = cashTotals(sel.list)
+  local cashIn, spentTotal, spentBy, tin, tout, tby, details = cashTotals(sel.list)
   local spent = {}
-  for cat, c in pairs(spentBy) do spent[#spent + 1] = { cat = cat, copper = c } end
+  for cat, c in pairs(spentBy) do
+    local list = {}
+    for _, x in pairs(details[cat] or {}) do list[#list + 1] = x end
+    table.sort(list, byDetail)
+    spent[#spent + 1] = { cat = cat, copper = c, details = list }
+  end
   table.sort(spent, byCopper)
   return {
     earned = earned,
