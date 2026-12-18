@@ -156,6 +156,27 @@ function hooks.PlaceAuctionBid(listType, index, bid)
   buying(info[17], info[3], bid)
 end
 
+-- Cancelling one of the player's auctions: its item and quantity, from the owned list the cancel was
+-- made from, wait for the item to come back (Bags.Pickup), so it is unlisted, not guessed.
+function hooks.CancelAuction(ownedAuctionID)
+  local ah = E.api.C_AuctionHouse
+  ownedAuctionID = plain(ownedAuctionID)
+  if not (ah and ownedAuctionID) then return end
+  for i = 1, tonumber(ask(ah.GetNumOwnedAuctions)) or 0 do
+    local a = ask(ah.GetOwnedAuctionInfo, i)
+    if type(a) == "table" and plain(a.auctionID) == ownedAuctionID then
+      local id = type(a.itemKey) == "table" and tonumber(plain(a.itemKey.itemID))
+      local n = tonumber(plain(a.quantity)) or 1
+      if id then
+        local c = state.cancels[id]
+        state.cancels[id] = { n = (c and c.n or 0) + n, at = now() }
+        probe(string.format("cancel: item %d x%d", id, n))
+      end
+      return
+    end
+  end
+end
+
 -- A crafting order placed as the customer: the fee is taken right after.
 function hooks.PlaceNewOrder()
   state.orderAt = now()
