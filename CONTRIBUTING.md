@@ -24,10 +24,10 @@ The game runs Lua 5.1. `.github/workflows/tests.yml` runs the suite on Lua 5.4 a
 1. On a `release/<version>` branch, bump `## Version:` in `Coffer/Coffer.toc` and in `package.json`, and add a `### Changes in <version>` section to `CHANGELOG.md`. Open a pull request and merge it to `main`.
 2. Tag the merge commit with an annotated tag and push it:
 
-       git tag -a v0.1.0 -m "Coffer 0.1.0"
-       git push origin v0.1.0
+       git tag -a v1.0.0 -m "Coffer 1.0.0"
+       git push origin v1.0.0
 
-The tag starts `.github/workflows/release.yml`. It runs the tests, then the [BigWigs packager](https://github.com/BigWigsMods/packager) zips `Coffer/` (rules in `.pkgmeta`), creates the GitHub release with `Coffer-v0.1.0.zip` and `release.json`, and uploads the zip to CurseForge and Wago with this version's section of `CHANGELOG.md` as its changelog. `tools/release-notes.sh` pulls that section out first, and stops the release if the tag doesn't match `## Version:` or `CHANGELOG.md` has no `### Changes in <version>` section. A tag containing `beta` or `alpha` goes out as that release type. Each upload needs its repository secret, or that site is skipped: `CF_API_TOKEN` (from curseforge.com/account/api-tokens) and `WAGO_API_TOKEN` (from your Wago account). The project IDs are the TOC's `X-Curse-Project-ID` and `X-Wago-ID`.
+The tag starts `.github/workflows/release.yml`. It runs the tests, then the [BigWigs packager](https://github.com/BigWigsMods/packager) zips `Coffer/` (rules in `.pkgmeta`), creates the GitHub release with `Coffer-v1.0.0.zip` and `release.json`, and uploads the zip to CurseForge and Wago with this version's section of `CHANGELOG.md` as its changelog. `tools/release-notes.sh` pulls that section out first, and stops the release if the tag doesn't match `## Version:` or `CHANGELOG.md` has no `### Changes in <version>` section. A tag containing `beta` or `alpha` goes out as that release type. Each upload needs its repository secret, or that site is skipped: `CF_API_TOKEN` (from curseforge.com/account/api-tokens) and `WAGO_API_TOKEN` (from your Wago account). The project IDs are the TOC's `X-Curse-Project-ID` and `X-Wago-ID`.
 
 Coffer is not on WoWInterface: WoWInterface has no WoW Forever game version, and Forever is the only client Coffer supports.
 

@@ -2,7 +2,7 @@
 ## Title: Coffer
 ## Notes: Where did my gold come from? Tracks gold earned and spent by activity across your characters.
 ## Author: Chris221221
-## Version: 0.1.0
+## Version: 1.0.0
 ## X-License: GNU GPL v3
 ## X-Website: https://github.com/Chris221/Coffer
 ## X-Curse-Project-ID: 1883511

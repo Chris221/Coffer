@@ -1,21 +1,21 @@
 # Coffer
 
 ## Changes
-### Changes in 0.1.0
+### Changes in 1.0.0
 - First release, for WoW Forever (Interface 16001)
 - Shows what earned your gold, grouped by activity (herbing, mining, mob drops, quests, looted coin, flipping, and Other income for gold from other players and refunds), with the channel it came in by (AH, vendor) and the items behind it
 - Shows what you spent, grouped by category (repairs, vendor and AH purchases, deposits, postage, flights, training)
 - A meter-style window: cards for earned, spent, net and gold per hour, then Earned, Spent and History tabs with a coloured bar, icon and share per activity; Session, Today, Week and All time views, for this character or all characters, and a list of past sessions
 - Sales are credited to the session where the items were picked up, so a session's earnings keep growing as its items sell later
 - "(est.)" and "(some est.)" mark activities Coffer had to guess from the item's type, one row per activity
-- Gear you bought, wore and then sold shows as "Gear resold" at the full price (the purchase is already under Spent); it is left out of gold per hour. Coffer follows equipped items, so putting gear on no longer loses where it came from
+- Gear you bought, wore and then sold shows as "Gear resold" at the full price (the purchase is already under Spent); it is left out of gold per hour. Coffer follows equipped items, so gear you put on keeps where it came from
 - Mail and trades between your own characters count as transfers, not income; `/coffer alt add|remove|list` manages alts (a name without a realm means your current realm)
 - A minimap button (drag it around the minimap; `/coffer minimap` hides or shows it) whose tooltip shows this session's earned, net, gold per hour and best activity; it also shows up in broker displays such as Titan Panel
 - With an auction addon installed (optional: GoldCap, Auctionator, TradeSkillMaster or Auctioneer), loot you still hold is valued at its auction prices ("6 unsold ~1g 20s"), kept apart from real gold
-- Leaving the mailbox is noticed even when the game does not announce it, so later auction deposits, training and flights no longer count as postage
-- Collecting several auction sales at once (Open All) credits every sale, instead of one sale and a made-up amount under Other
-- Your share of coins a party member loots counts as mob drops instead of Other, so gold per hour in a group is no longer too low
+- Leaving the mailbox is noticed even when the game does not announce it, so later auction deposits, training and flights never count as postage
+- Collecting several auction sales at once (Open All) credits every sale to its own activity
+- Your share of coins a party member loots counts as mob drops, so gold per hour in a group is right
 - Loot windows the game opens before their contents are ready are read once they are
-- The "A buyer has been found for your auction of X" line now ends with the price you listed it at, e.g. "(listed at 42s each)", or the range when several listings of that item had different prices
+- The "A buyer has been found for your auction of X" line ends with the price you listed it at, e.g. "(listed at 42s each)", or the range when several listings of that item had different prices
 - Its own coffer icon in the addon list
 - Everything stays local in the `CofferDB` saved variable

@@ -13,7 +13,7 @@ as well, so the full error comes with it. -->
 A clear and concise description of what the issue is. If gold landed under the wrong activity, say what you did (looted, sold on the AH, opened mail...) and where it showed up.
 
 **Coffer version**
-0.x.x
+1.x.x
 
 **To Reproduce**
 Steps to reproduce the behavior:
