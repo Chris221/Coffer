@@ -2,6 +2,7 @@
 
 ## Changes
 ### Unreleased
+- Classic Era and TBC Anniversary: auction listings, deposits and sales are tracked like on the other clients
 - Works on Retail, Mists of Pandaria Classic, Classic Era (with Hardcore and Season of Discovery) and Burning Crusade Anniversary, as well as WoW Forever
 - New icon, a gold chest on an emerald disc, now on the minimap button too
 - Gathering (herbing, mining, skinning, fishing, opening) is recognised in every game language, and on clients whose gathering spell IDs Coffer does not list

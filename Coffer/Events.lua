@@ -34,8 +34,8 @@ local state = {
   posts = 0,          -- AH posts created whose deposit has not been charged yet
   pendingPosts = {},  -- posts sent, not yet answered: { id, name, n, charged } (FIFO)
   warnedPost = nil,
-  legacyPost = nil,   -- a multi-stack legacy AH post under way: { id, stackSize, total, created }
-  legacyAsked = nil,  -- the last legacy post's arguments, to tell a confirmed re-send from a new post
+  legacyPost = nil,   -- the legacy AH post under way: { id, name, stackSize, total, price, listed, charged, created }
+  sellItem = nil,     -- legacy AH: the item last put in the sell slot { id, name }
   mailStage = nil,    -- mail to an alt waiting for MAIL_SEND_SUCCESS: { key, items = { {id, n} } }
   mailQueue = {},     -- inbox money takes waiting for their money: { money, invoice = ... } or { money, sender = ... }
   mailTake = nil,     -- last inbox item take: { at, ahReturn, buyCost, alt }
@@ -315,11 +315,30 @@ local function unchargedPending()
     if not p.charged then return p end
   end
 end
-function E.depositOwed() return state.posts > 0 or unchargedPending() ~= nil end
+-- Legacy AH (Classic Era, TBC Anniversary): list the post's stacks up to n as they are seen.
+function E.legacyList(lp, n)
+  local char = charData()
+  n = math.min(n, lp.total)
+  while lp.listed < n do
+    if lp.id and char then ns.Tally.List(char, lp.id, lp.name, lp.stackSize, lp.price) end
+    lp.listed = lp.listed + 1
+  end
+end
+local function legacyOwed()
+  local lp = state.legacyPost
+  return lp ~= nil and lp.charged < lp.total
+end
+function E.depositOwed() return state.posts > 0 or unchargedPending() ~= nil or legacyOwed() end
 function E.chargeDeposit()
   if state.posts > 0 then state.posts = state.posts - 1 return true end
   local p = unchargedPending()
   if p then p.charged = true return true end
+  if legacyOwed() then
+    local lp = state.legacyPost
+    lp.charged = lp.charged + 1
+    E.legacyList(lp, lp.charged)
+    return true
+  end
   return false
 end
 
@@ -475,7 +494,7 @@ handlers.MAIL_SHOW = clearMail
 handlers.MAIL_CLOSED = clearMail
 function handlers.AUCTION_HOUSE_CLOSED()
   state.posts, state.pendingPosts, state.warnedPost = 0, {}, nil
-  state.legacyPost, state.legacyAsked = nil, nil
+  state.legacyPost, state.sellItem = nil, nil
 end
 
 -- Bank: refresh the stored bank counts (and the bag baseline) while it is open.

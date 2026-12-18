@@ -227,51 +227,57 @@ function handlers.AUCTION_HOUSE_AUCTION_CREATED()
 end
 
 -- Classic Era and TBC Anniversary have the old auction house: PostAuction(start, buyout, runTime,
--- stackSize, numStacks) puts up numStacks stacks at once and there is no AUCTION_HOUSE_AUCTION_CREATED.
--- So the stacks are listed here and each one's deposit is owed (charged as the stack is created).
--- A multi-stack post reports AUCTION_MULTISELL_UPDATE(created, total); AUCTION_MULTISELL_FAILURE
--- means the stacks not yet created never went up. Prices are for a whole stack: the tally keeps one item's.
-function hooks.PostAuction(startPrice, buyoutPrice, _, stackSize, numStacks, confirmed)
-  local args = table.concat({ tostring(plain(startPrice)), tostring(plain(buyoutPrice)),
-    tostring(plain(stackSize)), tostring(plain(numStacks)) }, ":")
-  -- A post the client stopped to ask about is sent again with confirmed = true: one post, listed once.
-  local again = confirmed and state.legacyAsked == args
-  state.legacyAsked = args
-  if again then return end
-  stackSize, numStacks = tonumber(plain(stackSize)), tonumber(plain(numStacks)) or 1
-  if not stackSize or stackSize < 1 or numStacks < 1 then return end
+-- stackSize, numStacks[, confirmed]) and no AUCTION_HOUSE_AUCTION_CREATED. The call can be refused
+-- for a confirmation popup (the UI re-sends it with confirmed = true, or sends nothing when the
+-- player cancels), so a call only makes a pending post: state.legacyPost. A stack is listed on
+-- evidence that it went up: its deposit charge (E.chargeLegacy, Events.lua) or
+-- AUCTION_MULTISELL_UPDATE(created, total). One rule: stacks listed = the most charges or
+-- creations seen so far, each stack listed when first seen. A post with no evidence is dropped
+-- by the next PostAuction or when the window closes, with nothing listed.
+-- The hook runs after PostAuction, when the sell slot may be empty: NEW_AUCTION_UPDATE keeps the
+-- item that was in it (GetAuctionSellItemInfo: name 1st, itemID 10th).
+function handlers.NEW_AUCTION_UPDATE()
   local info = { ask(E.api.GetAuctionSellItemInfo) }
-  local name, id = info[1], info[10]
+  if type(info[10]) == "number" then
+    state.sellItem = { id = info[10], name = type(info[1]) == "string" and info[1] or nil }
+  end
+end
+
+function hooks.PostAuction(startPrice, buyoutPrice, _, stackSize, numStacks)
+  stackSize, numStacks = tonumber(plain(stackSize)), tonumber(plain(numStacks)) or 1
+  local lp = state.legacyPost
+  if lp and lp.listed == 0 then state.legacyPost = nil end  -- a confirm re-send is the same post
+  if not stackSize or stackSize < 1 or numStacks < 1 then return end
+  local item = state.sellItem
+  if not item then
+    local info = { ask(E.api.GetAuctionSellItemInfo) }
+    if type(info[10]) == "number" then
+      item = { id = info[10], name = type(info[1]) == "string" and info[1] or nil }
+    end
+  end
   local buyout, start = tonumber(plain(buyoutPrice)), tonumber(plain(startPrice))
   local per = (buyout and buyout > 0) and buyout or start
   per = per and per > 0 and math.floor(per / stackSize) or nil
-  local char = charData()
-  if type(id) == "number" and char then
-    ns.Tally.List(char, id, (type(name) == "string" and name) or fullInfo(id), stackSize * numStacks, per)
-  end
-  state.posts = state.posts + numStacks
-  state.legacyPost = numStacks > 1 and { id = type(id) == "number" and id or nil, stackSize = stackSize,
-    total = numStacks, created = 0 } or nil
+  state.legacyPost = { id = item and item.id, name = item and (item.name or fullInfo(item.id)),
+    stackSize = stackSize, total = numStacks, price = per, listed = 0, charged = 0, created = 0 }
 end
 
 function handlers.AUCTION_MULTISELL_UPDATE(created, total)
   local lp = state.legacyPost
-  if not lp then return end
-  created, total = tonumber(created), tonumber(total)
-  if created then lp.created = created end
-  if total then lp.total = total end
-  if lp.created >= lp.total then state.legacyPost = nil end
+  created = tonumber(created)
+  if not (lp and created) then return end
+  lp.created = created
+  E.legacyList(lp, created)
 end
 
+-- Stacks that never went up (listed ahead of the evidence) come back; no more deposits are owed.
 function handlers.AUCTION_MULTISELL_FAILURE()
   local lp = state.legacyPost
   state.legacyPost = nil
   if not lp then return end
-  local missing = lp.total - lp.created
-  if missing < 1 then return end
   local char = charData()
-  if lp.id and char then ns.Tally.Unlist(char, lp.id, missing * lp.stackSize) end
-  state.posts = math.max(0, state.posts - missing)
+  local missing = lp.listed - lp.created
+  if lp.id and char and missing > 0 then ns.Tally.Unlist(char, lp.id, missing * lp.stackSize) end
 end
 
 local function refused()
