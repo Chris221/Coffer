@@ -1,7 +1,8 @@
 # Crafting profit and detailed spending: design
 
 Date: 2026-12-18. Status: approved by Chris in chat (the design as proposed, with his rule for
-materials he did not buy). Builds on `feat/multi-client` (f07180a), the code running in game.
+materials he did not buy). Builds on `feat/multi-client` (f07180a), the code running in game; its
+pull request targets `feat/multi-client`, so it carries only this work.
 
 ## Intent
 
@@ -72,10 +73,14 @@ honest: the sale minus what went into it.
 | Bought at the AH or a vendor (`cost`) | what was paid |
 | Crafted earlier (`mc`, below) | its own material cost, carried through |
 | A known free origin, not guessed: mob drop, herbing, mining, skinning, fishing, chest/container, quest | 0 ("a drop is free") |
+| Anything picked up from a loot window, even when its activity was guessed (`loot = true`, new field set by `Bags.Pickup`'s loot step) | 0 (it was a drop) |
 | Anything Coffer cannot place: `unknown`, a guessed (`est`) origin, `mail` from a non-alt, `trade`, a crafted entry with no `mc` (made before this change) | market price from `ns.Prices` (GoldCap, Auctionator, TSM, Auctioneer) at craft time, marked estimated; no price: 0 and marked unpriced |
 
 The last row is my call for mail and trade (Chris said "only if we don't know where we got it"):
-an item from another player may have been paid for, so Coffer does not know its cost.
+an item from another player may have been paid for, so Coffer does not know its cost. A guessed
+origin from a loot window is still a drop, so it is free; a guess made by a reconcile or an
+unexplained pickup is not, so it is priced. `loot` tells them apart (part of `Tally.Add`'s merge
+test); entries saved before this change lack it and are priced.
 
 ## Approaches considered
 
@@ -122,6 +127,18 @@ an item from another player may have been paid for, so Coffer does not know its 
   `Bags.MarkWorn`. `Tally.Add`'s merge test compares `mc`, `mest` and `mun` too.
 - Transit to alts, bank moves, listing and unlisting already copy whole entries, so `mc` travels
   with the item.
+- A product whose materials never showed in the bags (all taken from the bank or warband bank,
+  which Retail allows and Forever may) ends with no cost once the window passes: credited whole
+  at sale, never at a cost of 0. Known limits, written down rather than built (my call): a craft
+  that takes some materials from the bags and some from the bank counts only the bags' part; a
+  craft made with the bank window open is not recorded as Crafted (`Bags.AtBank` picks nothing up,
+  as today); a crafting order's commission counts in full, its materials not charged. The probe's
+  craft line lists what each craft used, so the in-game check shows whether Forever takes bank
+  materials.
+- Crafted gear you wear is handled like bought gear (my call, following Chris's earlier choice
+  for bought gear): `Bags.MarkWorn` also marks entries with `mc`, and selling a worn one later is
+  Gear resold at the full price, not a crafting loss. Its materials stay in Spent; per-craft
+  figures count sold units only.
 
 ### Crafting: selling
 
