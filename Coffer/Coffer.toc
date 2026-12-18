@@ -6,6 +6,7 @@
 ## X-License: GNU GPL v3
 ## X-Website: https://github.com/Chris221/Coffer
 ## X-Curse-Project-ID: 1883511
+## X-Wago-ID: v63Wqo6b
 ## Category: Auction House
 ## SavedVariables: CofferDB
 ## OptionalDeps: Snag, GoldCap, Auctionator, TradeSkillMaster, Auc-Advanced
