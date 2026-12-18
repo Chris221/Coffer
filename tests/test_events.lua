@@ -1712,6 +1712,33 @@ test("events: pickups are remembered for reports", function()
   truthy(last.t, "has a time")
 end)
 
+test("bug: the context lists gold and pickups in time order, with wall-clock times", function()
+  local w = new_world({ client = "retail", money = 1000 })
+  w:login()
+  w:wait(10)
+  w:pay(500)
+  w:wait(10)
+  herbs(w, 5)
+  w:wait(10)
+  w:pay(700)
+  local out = w.ns.Events.ContextText()
+  local l = {}
+  for line in (out .. "\n"):gmatch("(.-)\n") do l[#l + 1] = line end
+  eq(#l, 4, out)
+  truthy(l[1]:find(", at %d%d%d%d%-%d%d%-%d%d %d%d:%d%d$"), "summary has the date: " .. l[1])
+  truthy(l[2]:find("^%d%d%-%d%d %d%d:%d%d:%d%d gold 500 "), l[2])
+  truthy(l[3]:find("^%d%d%-%d%d %d%d:%d%d:%d%d item 765 x5 herbing"), l[3])
+  truthy(l[4]:find("^%d%d%-%d%d %d%d:%d%d:%d%d gold 700 "), l[4])
+end)
+
+test("bug: a guessed pickup is marked in the context", function()
+  local w = new_world({ client = "retail", money = 0 })
+  w:login()
+  w:add(765, 2)
+  local out = w.ns.Events.ContextText()
+  truthy(out:find("item 765 x2 %S+ %(guess%)"), out)
+end)
+
 local INSTALL = "Coffer: to report a problem, install or update Snag. It makes a report to paste at bugs.chrissiena.com."
 
 local function snagWorld(snag)

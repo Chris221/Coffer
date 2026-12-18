@@ -3,8 +3,9 @@ load_addon(ns, "Coffer/Report.lua")
 local Report = ns.Report
 
 local function clock(t) return "T" .. t end
+local function stamp(t) return "S" .. t end
 local function opts(extra)
-  local o = { version = "1.1.0", interface = 120107, probe = false, clock = clock }
+  local o = { version = "1.1.0", interface = 120107, probe = false, clock = clock, now = 5000, stamp = stamp }
   for k, v in pairs(extra or {}) do o[k] = v end
   return o
 end
@@ -25,8 +26,8 @@ test("report: client names by interface", function()
 end)
 
 test("report: summary only when nothing happened", function()
-  eq(Report.Context({ events = {} }, opts()), "Coffer 1.1.0 on retail (120107), probe off")
-  eq(Report.Context({}, opts({ probe = true })), "Coffer 1.1.0 on retail (120107), probe on")
+  eq(Report.Context({ events = {} }, opts()), "Coffer 1.1.0 on retail (120107), probe off, at S5000")
+  eq(Report.Context({}, opts({ probe = true })), "Coffer 1.1.0 on retail (120107), probe on, at S5000")
 end)
 
 test("report: gold and pickups merged by time, newest last, no names", function()
@@ -34,6 +35,7 @@ test("report: gold and pickups merged by time, newest last, no names", function(
     events = {
       { t = 100, d = -24, cat = "vendorbuy", c = "Mainy-Realm", sid = 1, ch = "vendor" },
       { t = 300, d = 500, cat = "vendor" },
+      { t = 350, d = 500, cat = "vendor", item = 765, o = "herbing", est = true },
     },
     recentPickups = {
       { t = 200, item = 2450, n = 1, o = "herbing" },
@@ -42,10 +44,11 @@ test("report: gold and pickups merged by time, newest last, no names", function(
   }
   local out = Report.Context(db, opts())
   eq(lines(out), {
-    "Coffer 1.1.0 on retail (120107), probe off",
+    "Coffer 1.1.0 on retail (120107), probe off, at S5000",
     "T100 gold -24 vendorbuy",
     "T200 item 2450 x1 herbing",
     "T300 gold 500 vendor",
+    "T350 gold 500 vendor item 765 herbing (guess)",
     "T400 item 765 x3 unknown (guess)",
   })
   eq(out:find("Mainy"), nil)
@@ -67,7 +70,7 @@ end)
 test("report: old saved data", function()
   local db = { events = { { d = 5, cat = "loot" }, { t = 50, d = 7, cat = "loot" } } }
   eq(lines(Report.Context(db, opts())), {
-    "Coffer 1.1.0 on retail (120107), probe off",
+    "Coffer 1.1.0 on retail (120107), probe off, at S5000",
     "T50 gold 7 loot",
   })
 end)

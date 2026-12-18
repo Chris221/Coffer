@@ -52,7 +52,7 @@ The probe commands are only for working out why something was filed under the wr
 
 ## Privacy
 
-Everything stays on your computer, in the `CofferDB` saved variable. Nothing is sent anywhere.
+Everything stays on your computer, in the `CofferDB` saved variable. Nothing is sent anywhere. A report you paste includes Coffer's recent gold changes and pickups (amounts, categories, item IDs, times), with no character or player names, and nothing is sent unless you paste it.
 
 ## Unsold loot (optional auction addons)
 
@@ -64,7 +64,7 @@ With an auction addon installed, Coffer asks it for prices and shows what loot y
 
 ## Install
 
-Use your addon manager, or download the `Coffer` zip from [GitHub Releases](https://github.com/Chris221/Coffer/releases) and extract it into your client's `Interface\AddOns` folder (for example `_retail_` or `_forever_`), so you end up with `Interface\AddOns\Coffer\Coffer.toc`. Install [Snag](https://github.com/Chris221/Snag) the same way if you want error reports.
+Use your addon manager, or download the `Coffer` zip from [GitHub Releases](https://github.com/Chris221/Coffer/releases) and extract it into your client's `Interface\AddOns` folder (for example `_retail_` or `_forever_`), so you end up with `Interface\AddOns\Coffer\Coffer.toc`. Install [Snag](https://github.com/Chris221/Snag) the same way if you want error reports; Snag is also what `/coffer bug` and the Report a problem button use.
 
 ## Development
 
