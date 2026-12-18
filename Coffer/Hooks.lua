@@ -226,6 +226,54 @@ function handlers.AUCTION_HOUSE_AUCTION_CREATED()
   if not p.charged then state.posts = state.posts + 1 end
 end
 
+-- Classic Era and TBC Anniversary have the old auction house: PostAuction(start, buyout, runTime,
+-- stackSize, numStacks) puts up numStacks stacks at once and there is no AUCTION_HOUSE_AUCTION_CREATED.
+-- So the stacks are listed here and each one's deposit is owed (charged as the stack is created).
+-- A multi-stack post reports AUCTION_MULTISELL_UPDATE(created, total); AUCTION_MULTISELL_FAILURE
+-- means the stacks not yet created never went up. Prices are for a whole stack: the tally keeps one item's.
+function hooks.PostAuction(startPrice, buyoutPrice, _, stackSize, numStacks, confirmed)
+  local args = table.concat({ tostring(plain(startPrice)), tostring(plain(buyoutPrice)),
+    tostring(plain(stackSize)), tostring(plain(numStacks)) }, ":")
+  -- A post the client stopped to ask about is sent again with confirmed = true: one post, listed once.
+  local again = confirmed and state.legacyAsked == args
+  state.legacyAsked = args
+  if again then return end
+  stackSize, numStacks = tonumber(plain(stackSize)), tonumber(plain(numStacks)) or 1
+  if not stackSize or stackSize < 1 or numStacks < 1 then return end
+  local info = { ask(E.api.GetAuctionSellItemInfo) }
+  local name, id = info[1], info[10]
+  local buyout, start = tonumber(plain(buyoutPrice)), tonumber(plain(startPrice))
+  local per = (buyout and buyout > 0) and buyout or start
+  per = per and per > 0 and math.floor(per / stackSize) or nil
+  local char = charData()
+  if type(id) == "number" and char then
+    ns.Tally.List(char, id, (type(name) == "string" and name) or fullInfo(id), stackSize * numStacks, per)
+  end
+  state.posts = state.posts + numStacks
+  state.legacyPost = numStacks > 1 and { id = type(id) == "number" and id or nil, stackSize = stackSize,
+    total = numStacks, created = 0 } or nil
+end
+
+function handlers.AUCTION_MULTISELL_UPDATE(created, total)
+  local lp = state.legacyPost
+  if not lp then return end
+  created, total = tonumber(created), tonumber(total)
+  if created then lp.created = created end
+  if total then lp.total = total end
+  if lp.created >= lp.total then state.legacyPost = nil end
+end
+
+function handlers.AUCTION_MULTISELL_FAILURE()
+  local lp = state.legacyPost
+  state.legacyPost = nil
+  if not lp then return end
+  local missing = lp.total - lp.created
+  if missing < 1 then return end
+  local char = charData()
+  if lp.id and char then ns.Tally.Unlist(char, lp.id, missing * lp.stackSize) end
+  state.posts = math.max(0, state.posts - missing)
+end
+
 local function refused()
   table.remove(state.pendingPosts, 1)
 end

@@ -1100,3 +1100,59 @@ test("events: a gathering spell Coffer has no ID for is known by its translated 
   w:fire("LOOT_CLOSED")
   eq(w:char().tally.bags[765][1].o, "mining")
 end)
+
+-- Classic Era / TBC Anniversary: the old auction house has no AUCTION_HOUSE_AUCTION_CREATED. A post
+-- lists everything at once; each stack's deposit is charged as the stack is created, and
+-- AUCTION_MULTISELL_UPDATE(created, total) / AUCTION_MULTISELL_FAILURE report the progress.
+local function sellItem(w, n)
+  w.api.GetAuctionSellItemInfo = function()
+    return "Linen Cloth", nil, n, 1, true, 0, 0, n, 10, 2589
+  end
+end
+
+test("legacy AH: a post lists the stacks and its deposit is AH deposits", function()
+  local w = new_world({ money = 1000, client = "era" })
+  w:login()
+  w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 2366)
+  loot(w, { { id = 2589, n = 10, guid = "GameObject-0-1-2-3-4-5" } })
+  w:add(2589, 10)
+  w:fire("LOOT_CLOSED")
+  w:wait(5)
+  sellItem(w, 5)
+  w:fire("AUCTION_HOUSE_SHOW")
+  w.hooks.PostAuction(100, 200, 1, 5, 2)
+  eq(w:char().tally.listed[2589].entries[1].n, 10)
+  eq(w:char().tally.listed[2589].entries[1].p, 40)
+  w:remove(2589, 10, false)
+  w:pay(-30)
+  eq(w:events("ahdeposit")[1].d, -30)
+  w:pay(-30)
+  eq(#w:events("ahdeposit"), 2, "each stack is charged")
+  w:fire("AUCTION_HOUSE_CLOSED")
+  w.inbox[1] = { sender = "Auction House", subject = "Auction successful: Linen Cloth", money = 100,
+    invoice = { type = "seller", name = "Linen Cloth", bid = 100, deposit = 0, cut = 0, count = 5 } }
+  w:fire("MAIL_SHOW")
+  w.hooks.TakeInboxMoney(1)
+  w:pay(100)
+  w:fire("MAIL_CLOSED")
+  local ah = w:events("ah")
+  eq(#ah, 1)
+  eq(ah[1].item, 2589, "the sale found its listing")
+  eq(ah[1].o, "herbing")
+end)
+
+test("legacy AH: a failed multi-stack post lists only what went up", function()
+  local w = new_world({ money = 1000, client = "era" })
+  w:login()
+  w:add(2589, 10)
+  sellItem(w, 5)
+  w:fire("AUCTION_HOUSE_SHOW")
+  w.hooks.PostAuction(100, 200, 1, 5, 2)
+  w:fire("AUCTION_MULTISELL_UPDATE", 1, 2)
+  w:fire("AUCTION_MULTISELL_FAILURE")
+  eq(listedCount(w, 2589), 5)
+  eq(w:char().tally.bags[2589][1].n, 5)
+  w:pay(-30)
+  w:pay(-30)
+  eq(#w:events("ahdeposit"), 1, "the stack that never went up owes no deposit")
+end)
