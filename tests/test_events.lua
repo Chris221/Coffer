@@ -1700,6 +1700,18 @@ local function poolHeld(w, id)
   return n
 end
 
+test("events: pickups are remembered for reports", function()
+  local w = new_world({ client = "retail", money = 0 })
+  w:login()
+  herbs(w, 5)
+  local r = w:db().recentPickups
+  local last = r[#r]
+  eq(last.item, 765)
+  eq(last.n, 5)
+  eq(last.o, "herbing")
+  truthy(last.t, "has a time")
+end)
+
 test("warband items: herbs deposited by one character keep their origin for another", function()
   local w = new_world({ client = "retail", money = 0 })
   w:login()
