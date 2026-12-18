@@ -112,6 +112,17 @@ function hooks.TakeTaxiNode()
   state.taxiAt = now()
 end
 
+-- Gold to or from the warband bank or guild bank: a transfer, if the money moves right after.
+local function bankMoney(ch) state.bankMoney = { at = now(), ch = ch } end
+local function isWarband(bankType)
+  local kinds = E.api.Enum and E.api.Enum.BankType
+  return kinds ~= nil and kinds.Account ~= nil and bankType == kinds.Account
+end
+function hooks.DepositMoney(bankType) if isWarband(bankType) then bankMoney("warband") end end
+function hooks.WithdrawMoney(bankType) if isWarband(bankType) then bankMoney("warband") end end
+function hooks.DepositGuildBankMoney() bankMoney("guild") end
+function hooks.WithdrawGuildBankMoney() bankMoney("guild") end
+
 -- A guild-paid repair moves no money of ours.
 function hooks.RepairAllItems(guildBank)
   if not guildBank then state.repair = true end

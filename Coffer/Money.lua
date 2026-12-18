@@ -137,6 +137,8 @@ function Money.Attribute(delta, ctx, char, alts)
   if delta == 0 then return out end
   if not ctx or not ctx.kind then
     out[1] = { t = t, d = delta, cat = "other" }
+  elseif ctx.kind == "bankmoney" then
+    out[1] = { t = t, d = delta, cat = "transfer", ch = ctx.bankCh }
   elseif delta < 0 and ctx.kind == "mail" and isAlt(alts, ctx.recipient) then
     local attached = math.min(-delta, math.max(0, ctx.sendMoney or 0))
     if attached > 0 then out[#out + 1] = { t = t, d = -attached, cat = "transfer" } end
