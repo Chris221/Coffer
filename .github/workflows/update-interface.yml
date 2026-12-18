@@ -23,11 +23,11 @@ jobs:
       - uses: p3lim/toc-interface-updater@v4
         with:
           flavor: |
+            vanilla
             forever
+            tbc
             mists
             retail
-            vanilla
-            tbc
           ptr: true
 
       - name: Show what changed

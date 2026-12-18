@@ -50,7 +50,7 @@ function client_api(name)
     modernAH(); guildBank()
     a.C_MerchantFrame = fns({ "SellAllJunkItems" })
     a.C_Bank = fns({ "DepositMoney", "WithdrawMoney" })
-    a.C_CraftingOrders = fns({ "PlaceNewOrder", "FulfillOrder" })
+    a.C_CraftingOrders = fns({ "PlaceNewOrder" })
     a.Enum = { BankType = { Character = 0, Guild = 1, Account = 2 },
       BagIndex = { AccountBankTab_1 = 12, AccountBankTab_2 = 13, AccountBankTab_3 = 14,
         AccountBankTab_4 = 15, AccountBankTab_5 = 16 } }
