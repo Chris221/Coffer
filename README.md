@@ -53,9 +53,9 @@ The probe commands are only for working out why something was filed under the wr
 
 Everything stays on your computer, in the `CofferDB` saved variable. Nothing is sent anywhere.
 
-## Unsold loot (optional GoldCap)
+## Unsold loot (optional auction addons)
 
-With the optional [GoldCap](https://goldcap.gg) addon installed, Coffer asks it for auction prices and shows what loot you haven't sold yet is worth, for example "6 unsold ~1g 20s" on an activity and "Unsold ~3g" in the line under the cards. Estimates stay separate from Earned, Cash net and gold per hour. Without GoldCap, unsold loot shows just its count.
+With an auction addon installed, Coffer asks it for prices and shows what loot you haven't sold yet is worth, for example "6 unsold ~1g 20s" on an activity and "Unsold ~3g" in the line under the cards. It asks, in order, [GoldCap](https://goldcap.gg), [Auctionator](https://www.curseforge.com/wow/addons/auctionator), [TradeSkillMaster](https://www.tradeskillmaster.com) (AuctionDB market value, else minimum buyout) and [Auctioneer](https://www.curseforge.com/wow/addons/auctioneer-forever), and uses the first price it gets. Estimates stay separate from Earned, Cash net and gold per hour. Without any of them, unsold loot shows just its count.
 
 ## Bugs and ideas
 

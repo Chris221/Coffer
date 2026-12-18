@@ -8,7 +8,7 @@
 ## X-Curse-Project-ID: 1883511
 ## Category: Auction House
 ## SavedVariables: CofferDB
-## OptionalDeps: Snag, GoldCap
+## OptionalDeps: Snag, GoldCap, Auctionator, TradeSkillMaster, Auc-Advanced
 ## X-Snag: 1
 ## AddonCompartmentFunc: Coffer_OnCompartmentClick
 ## IconTexture: Interface\AddOns\Coffer\Media\icon

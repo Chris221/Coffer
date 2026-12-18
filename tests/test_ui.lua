@@ -408,3 +408,79 @@ test("prices: GoldCap value when installed, else nothing", function()
   eq(P.Value(4), nil)
   _G.GoldCap = nil
 end)
+
+test("prices: Auctionator when GoldCap has nothing, GoldCap first", function()
+  load_addon(ns, "Coffer/Prices.lua")
+  local P = ns.Prices
+  local calls = {}
+  _G.GoldCap = nil
+  _G.Auctionator = { API = { v1 = { GetAuctionPriceByItemID = function(caller, id)
+    calls[#calls + 1] = caller
+    if id == 1 then return 500 end
+    if id == 2 then return 0 end
+    if id == 3 then error("boom") end
+    if id == 6 then return 777.9 end
+  end } } }
+  eq(P.Available(), true, "Auctionator alone is a price source")
+  eq(P.Value(1), 500)
+  eq(calls[1], "Coffer", "Auctionator wants the caller's addon name")
+  eq(P.Value(2), nil, "a zero price is nothing")
+  eq(P.Value(3), nil, "an error in Auctionator is nothing")
+  eq(P.Value(4), nil)
+  eq(P.Value(6), 777, "whole copper")
+
+  _G.GoldCap = { GetValue = function(id) if id == 1 then return 1234 end end }
+  eq(P.Value(1), 1234, "GoldCap wins when it has a price")
+  eq(P.Value(6), 777, "Auctionator fills in what GoldCap has no price for")
+
+  _G.Auctionator = { API = {} }  -- loaded without the v1 API
+  _G.GoldCap = nil
+  eq(P.Available(), false); eq(P.Value(1), nil)
+  _G.Auctionator = nil
+end)
+
+test("prices: TSM market value, then its minimum buyout", function()
+  load_addon(ns, "Coffer/Prices.lua")
+  local P = ns.Prices
+  local asked = {}
+  _G.TSM_API = { GetCustomPriceValue = function(source, itemString)
+    asked[#asked + 1] = source .. " " .. itemString
+    if itemString == "i:1" and source == "DBMarket" then return 900 end
+    if itemString == "i:2" and source == "DBMinBuyout" then return 450.5 end
+    if itemString == "i:3" then error("Invalid TSM itemString") end
+    return nil, "no value"
+  end }
+  eq(P.Available(), true)
+  eq(P.Value(1), 900)
+  eq(asked[1], "DBMarket i:1", "TSM item strings are i:<itemID>")
+  eq(P.Value(2), 450, "minimum buyout when there is no market value")
+  eq(P.Value(3), nil, "an error in TSM is nothing")
+  eq(P.Value(4), nil)
+  _G.TSM_API = nil
+end)
+
+test("prices: Auctioneer market value by item ID", function()
+  load_addon(ns, "Coffer/Prices.lua")
+  local P = ns.Prices
+  _G.AucAdvanced = { API = { GetMarketValue = function(item)
+    if item == 1 then return 321.7, 12, 3 end
+    if item == 2 then error("boom") end
+  end } }
+  eq(P.Available(), true)
+  eq(P.Value(1), 321, "the first return is the value, in copper")
+  eq(P.Value(2), nil); eq(P.Value(3), nil)
+  _G.AucAdvanced = { API = {} }
+  eq(P.Available(), false)
+  _G.AucAdvanced = nil
+end)
+
+test("prices: sources are asked GoldCap, Auctionator, TSM, Auctioneer", function()
+  load_addon(ns, "Coffer/Prices.lua")
+  local P = ns.Prices
+  _G.GoldCap = { GetValue = function(id) if id == 1 then return 1 end end }
+  _G.Auctionator = { API = { v1 = { GetAuctionPriceByItemID = function(_, id) if id <= 2 then return 2 end end } } }
+  _G.TSM_API = { GetCustomPriceValue = function(_, s) if s ~= "i:4" then return 3 end end }
+  _G.AucAdvanced = { API = { GetMarketValue = function() return 4 end } }
+  eq(P.Value(1), 1); eq(P.Value(2), 2); eq(P.Value(3), 3); eq(P.Value(4), 4)
+  _G.GoldCap, _G.Auctionator, _G.TSM_API, _G.AucAdvanced = nil, nil, nil, nil
+end)

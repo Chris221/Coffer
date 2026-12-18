@@ -128,7 +128,7 @@ local function mergeRows(earned)
   return order
 end
 
--- "6 unsold", plus "~1g 20s" when the stock has a market value (Prices, GoldCap).
+-- "6 unsold", plus "~1g 20s" when the stock has a market value (Prices: GoldCap, Auctionator, TSM or Auctioneer).
 function UI.UnsoldText(row)
   local text = (row.unsold or 0) .. " unsold"
   if (row.unsoldValue or 0) > 0 then text = text .. " ~" .. Money(row.unsoldValue) end
