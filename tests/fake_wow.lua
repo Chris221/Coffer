@@ -22,6 +22,49 @@ local function idOf(item)
   return nil
 end
 
+-- The game globals each client has, as inert stubs: forever, retail, mists, era, tbc.
+local function noop() end
+local function fns(names)
+  local t = {}
+  for _, n in ipairs(names) do t[n] = noop end
+  return t
+end
+
+function client_api(name)
+  local a = {
+    CreateFrame = function() return { RegisterEvent = noop, SetScript = noop } end,
+    hooksecurefunc = noop, ChatFrame_AddMessageEventFilter = noop,
+    C_Container = fns({ "UseContainerItem" }),
+    BuyMerchantItem = noop, PickupMerchantItem = noop, RepairAllItems = noop, TakeInboxMoney = noop,
+    TakeInboxItem = noop, AutoLootMailItem = noop, SetSendMailMoney = noop, SendMail = noop,
+    TakeTaxiNode = noop,
+  }
+  local function modernAH()
+    a.C_AuctionHouse = fns({ "PostItem", "PostCommodity", "ConfirmPostItem", "ConfirmPostCommodity" })
+  end
+  local function guildBank() a.DepositGuildBankMoney = noop; a.WithdrawGuildBankMoney = noop end
+  local function legacyAH() a.PostAuction = noop; a.GetAuctionSellItemInfo = noop end
+  if name == "forever" or name == "retail" then
+    modernAH(); guildBank()
+    a.C_MerchantFrame = fns({ "SellAllJunkItems" })
+    a.C_Bank = fns({ "DepositMoney", "WithdrawMoney" })
+    a.C_CraftingOrders = fns({ "PlaceNewOrder", "FulfillOrder" })
+    a.Enum = { BankType = { Character = 0, Guild = 1, Account = 2 },
+      BagIndex = { AccountBankTab_1 = 12, AccountBankTab_2 = 13, AccountBankTab_3 = 14,
+        AccountBankTab_4 = 15, AccountBankTab_5 = 16 } }
+    if name == "retail" then a.issecretvalue = function() return false end end
+  elseif name == "mists" then
+    modernAH(); guildBank()
+  elseif name == "era" then
+    legacyAH()
+  elseif name == "tbc" then
+    legacyAH(); guildBank()
+  else
+    error("unknown client " .. tostring(name), 2)
+  end
+  return a
+end
+
 function new_world(opts)
   opts = opts or {}
   local ns = {}
@@ -123,6 +166,17 @@ function new_world(opts)
   end
   api.GetPlayerTradeMoney = function() return w.tradeMoneyOut or 0 end
   api.GetTargetTradeMoney = function() return w.tradeMoneyIn or 0 end
+
+  -- A client profile fills in what the fake does not define (one level into shared tables).
+  if opts.client then
+    for k, v in pairs(client_api(opts.client)) do
+      if api[k] == nil then
+        api[k] = v
+      elseif type(v) == "table" and type(api[k]) == "table" then
+        for k2, v2 in pairs(v) do if api[k][k2] == nil then api[k][k2] = v2 end end
+      end
+    end
+  end
 
   ns.Events.api = api
 
