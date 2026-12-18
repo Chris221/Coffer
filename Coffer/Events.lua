@@ -695,8 +695,9 @@ function E.SystemFilter(_, _, msg, ...)
 end
 
 -- Every function Wire hooks, in the game's own tables. owner = the table's name in the client
--- (omitted for a global function); a client without the owner or the function is skipped. The hook
--- handler is hooks[name]; a target with no handler yet is harmless (E.RunHook returns).
+-- (omitted for a global function); a client without the owner or the function is skipped, never
+-- hooked as a global of the same name. The hook handler is hooks[name]; a target with no handler
+-- yet is harmless (E.RunHook returns).
 E.HOOK_TARGETS = {
   { name = "BuyMerchantItem" }, { name = "PickupMerchantItem" }, { name = "RepairAllItems" },
   { name = "TakeInboxMoney" }, { name = "TakeInboxItem" }, { name = "AutoLootMailItem" },
@@ -707,7 +708,7 @@ E.HOOK_TARGETS = {
   { name = "PostAuction" },
   { owner = "C_Bank", name = "DepositMoney" }, { owner = "C_Bank", name = "WithdrawMoney" },
   { name = "DepositGuildBankMoney" }, { name = "WithdrawGuildBankMoney" },
-  { owner = "C_CraftingOrders", name = "PlaceNewOrder" }, { owner = "C_CraftingOrders", name = "FulfillOrder" },
+  { owner = "C_CraftingOrders", name = "PlaceNewOrder" },
 }
 
 -- Wire up inside the game. Called by Hooks.lua, the last file, once every handler exists. Reads the
@@ -733,7 +734,12 @@ function E.Wire()
     hook(api, "UseContainerItem")
   end
   for _, t in ipairs(E.HOOK_TARGETS) do
-    hook(t.owner and api[t.owner] or api, t.name)
+    if t.owner then
+      local tbl = api[t.owner]
+      if tbl then hook(tbl, t.name) end
+    else
+      hook(api, t.name)
+    end
   end
   if type(api.ChatFrame_AddMessageEventFilter) == "function" then
     api.ChatFrame_AddMessageEventFilter("CHAT_MSG_SYSTEM", E.SystemFilter)

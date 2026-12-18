@@ -27,22 +27,48 @@ test("load: every file the toc lists exists", function()
   end
 end)
 
+-- The client an Interface number releases for, by build.js flavorFor's ranges; nil for a flavor
+-- Coffer does not support (Wrath, Cata, Titan).
+local function clientFor(n)
+  if n >= 16000 and n < 17000 then return "forever" end
+  if n >= 10000 and n < 20000 then return "era" end
+  if n >= 20000 and n < 30000 then return "tbc" end
+  if n >= 50000 and n < 60000 then return "mists" end
+  if n >= 100000 then return "retail" end
+end
+
+-- Checks one "## Interface:" value: integers only, each for a supported client, at least one per
+-- client, and exactly one for Era, TBC and Forever (no PTR there; the daily bump may add a PTR
+-- number for Mists and Retail).
+local function checkInterface(line)
+  local counts = { era = 0, forever = 0, tbc = 0, mists = 0, retail = 0 }
+  for n in line:gmatch("[^,]+") do
+    truthy(n:match("^%s*%d+%s*$"), "Interface entry is not a number: " .. n)
+    local c = clientFor(tonumber(n))
+    truthy(c, "Interface number fits no client: " .. n)
+    counts[c] = counts[c] + 1
+  end
+  for _, c in ipairs({ "era", "tbc", "forever" }) do eq(counts[c], 1, c) end
+  for _, c in ipairs({ "mists", "retail" }) do truthy(counts[c] >= 1, "no " .. c .. " interface") end
+end
+
+test("load: the Interface check accepts PTR numbers and catches typos", function()
+  checkInterface("11509, 16001, 20506, 50504, 120107, 120200")
+  checkInterface("11509, 16001, 20506, 50504, 50505, 120107, 120200") -- a Mists PTR too
+  for _, bad in ipairs({
+    "11509, 16001, 50504, 120107",                 -- no TBC
+    "11509, 11510, 16001, 20506, 50504, 120107",   -- two Era numbers
+    "11509, 16001, 20506, 50504",                  -- no Retail
+    "11509, 16001, 20506, 34400, 50504, 120107",   -- a Wrath number
+    "11509, 16001, 20506, 5o504, 120107",          -- not a number
+  }) do
+    truthy(not pcall(checkInterface, bad), "should fail: " .. bad)
+  end
+end)
+
 test("load: toc lists every client", function()
   local _, meta = tocFiles()
-  -- One number per client (the daily bump may add a PTR number for Retail).
-  local counts = { era = 0, forever = 0, tbc = 0, mists = 0, retail = 0 }
-  for n in meta["Interface"]:gmatch("[^,]+") do
-    truthy(n:match("^%s*%d+%s*$"), "Interface entry is not a number: " .. n)
-    n = tonumber(n)
-    if n >= 11500 and n <= 11599 then counts.era = counts.era + 1
-    elseif n >= 16000 and n <= 16999 then counts.forever = counts.forever + 1
-    elseif n >= 20500 and n <= 20599 then counts.tbc = counts.tbc + 1
-    elseif n >= 50500 and n <= 50599 then counts.mists = counts.mists + 1
-    elseif n >= 120000 then counts.retail = counts.retail + 1
-    else truthy(false, "Interface number fits no client: " .. n) end
-  end
-  eq(counts.era, 1); eq(counts.forever, 1); eq(counts.tbc, 1); eq(counts.mists, 1)
-  truthy(counts.retail >= 1, "no Retail interface")
+  checkInterface(meta["Interface"])
   eq(meta["OptionalDeps"], "Snag, GoldCap, Auctionator, TradeSkillMaster, Auc-Advanced")
   eq(meta["X-Snag"], "1")
   eq(meta["SavedVariables"], "CofferDB")
