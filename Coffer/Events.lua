@@ -15,7 +15,8 @@ local PREFIX = "|cffffd100Coffer probe:|r"
 local PROBE_CAP = 300
 local QUEST_WINDOW = 3     -- s: QUEST_TURNED_IN -> money / items
 local TAXI_WINDOW = 3      -- s: TakeTaxiNode -> the flight's money (the map closes before it lands)
-local TOKEN_WINDOW = 5     -- s: a WoW Token purchase event -> the gold taken
+local TOKEN_ARMED = 60     -- s: a WoW Token buy dialog at a known price -> the player's Accept and the gold taken
+local TOKEN_WINDOW = 5     -- s: the same with no price known (any loss then is taken for the token)
 local ORDER_WINDOW = 5     -- s: PlaceNewOrder -> the crafting order's fee
 local AUCTIONABLE_TOKEN_ITEM_ID = 122270  -- the tradable WoW Token (Blizzard_AuctionHouseUtil.lua)
 local LOOT_AFTER = 1       -- s: autoloot coins can land just after LOOT_CLOSED
@@ -30,8 +31,8 @@ local state = {
   lastCast = nil,     -- { id, name, at }: the player's last spell cast, recognised or not (probe)
   context = {},       -- open windows: merchant, mail, auction, trade, taxi, trainer, loot, bank, tradeskill
   questAt = nil,
-  bankMoney = nil,    -- warband/guild bank gold moved: { at, ch = "warband" | "guild" }
-  tokenAt = nil,      -- a WoW Token purchase was confirmed or answered
+  bankMoney = nil,    -- warband/guild bank gold moved: { at, ch = "warband" | "guild", sign = -1 deposit | 1 withdrawal }
+  tokenBuy = nil,     -- a WoW Token buy dialog shown: { at, price } (price nil when unknown)
   orderAt = nil,      -- a crafting order was placed (C_CraftingOrders.PlaceNewOrder)
   taxiAt = nil,       -- TakeTaxiNode called (the flight is paid after TAXIMAP_CLOSED)
   pendingLoot = {},   -- itemID -> { o, est, at } from the last loot windows
@@ -124,10 +125,30 @@ local function endStaleMail()
   if ask(manager.IsInteractingWithNpcOfType, kinds.MailInfo) == false then E.Dispatch("MAIL_CLOSED") end
 end
 
-local function contextKind()
+-- Which context a money change or a bag increase belongs to. The first that applies wins:
+--   1. bankmoney: a warband or guild bank gold call within BANK_MONEY_WINDOW. Given a money change
+--      (delta), only of the sign the call expects: a deposit claims a loss, a withdrawal a gain;
+--      the other sign goes on down this list;
+--   2. quest: QUEST_TURNED_IN within QUEST_WINDOW;
+--   3. an open window, in CONTEXT_ORDER;
+--   4. a window just closed: taxi (TakeTaxiNode within TAXI_WINDOW, the map shuts before the
+--      flight is paid), trade (a finished trade within Bags.TAKE_WINDOW), loot (LOOT_CLOSED within
+--      LOOT_AFTER, for autoloot coins);
+--   5. none.
+-- A loss may then be taken by a spend window the client opened (spendWindow, in buildCtx):
+--   token: a WoW Token buy dialog at a known price claims the first loss of exactly that price
+--      within TOKEN_ARMED, when the context is none or auction, even with an AH deposit owed; with
+--      no price known, any loss within TOKEN_WINDOW, when the context is none or auction and no
+--      deposit is owed. Closing the auction house disarms it;
+--   craftorder: PlaceNewOrder within ORDER_WINDOW, when the context is none.
+-- A gain nothing explains while in a group is a party member's coin share (isCoinShare, UNPAID).
+local function contextKind(delta)
   endStaleMail()
   local t = now()
-  if state.bankMoney and t - state.bankMoney.at <= BANK_MONEY_WINDOW then return "bankmoney" end
+  local bank = state.bankMoney
+  if bank and t - bank.at <= BANK_MONEY_WINDOW and (delta == nil or delta * bank.sign > 0) then
+    return "bankmoney"
+  end
   if state.questAt and t - state.questAt <= QUEST_WINDOW then return "quest" end
   for _, k in ipairs(CONTEXT_ORDER) do
     if state.context[k] then return k end
@@ -185,12 +206,20 @@ function E.tokenName()
   return state.tokenName
 end
 
--- Spending inside a short window opened by the client (a token purchase, a placed crafting order).
--- An open window decides first: the order window only counts with nothing open, the token window
--- with nothing open or at the auction house with no deposit owed (the token is bought there).
-local function spendWindow(kind, t)
-  local token = state.tokenAt and t - state.tokenAt <= TOKEN_WINDOW
-  if token and (kind == "none" or kind == "auction") and not E.depositOwed() then return "token" end
+-- Whether a WoW Token purchase takes this loss (the token is bought at the auction house's token
+-- tab, so nothing else must be open). The buy dialog gives the player time to Accept at its
+-- guaranteed price, so a known price waits for exactly that loss; with no price, a short window.
+local function tokenClaims(kind, t, delta)
+  local buy = state.tokenBuy
+  if not buy or (kind ~= "none" and kind ~= "auction") then return false end
+  if buy.price then return delta == -buy.price and t - buy.at <= TOKEN_ARMED end
+  return t - buy.at <= TOKEN_WINDOW and not E.depositOwed()
+end
+
+-- Spending inside a window opened by the client (a token purchase, a placed crafting order). An
+-- open window decides first: the order window only counts with nothing open.
+local function spendWindow(kind, t, delta)
+  if tokenClaims(kind, t, delta) then return "token" end
   if kind == "none" and state.orderAt and t - state.orderAt <= ORDER_WINDOW then return "craftorder" end
 end
 
@@ -310,7 +339,8 @@ end
 
 -- A party member looting a corpse pays everyone their share with no loot window here. So, in a
 -- group, income that nothing open explains is looted coin. The guild bank is the one other source.
-local UNPAID = { none = true, mail = true, auction = true, trainer = true, taxi = true }
+local UNPAID = { none = true, mail = true, auction = true, trainer = true, taxi = true,
+  transmog = true, barber = true, reforge = true, blackmarket = true }
 local function isCoinShare(kind)
   local api = E.api
   if not UNPAID[kind] or ask(api.IsInGroup) ~= true then return false end
@@ -320,8 +350,8 @@ local function isCoinShare(kind)
 end
 
 local function buildCtx(delta)
-  local kind = contextKind()
-  if delta < 0 then kind = spendWindow(kind, now()) or kind end
+  local kind = contextKind(delta)
+  if delta < 0 then kind = spendWindow(kind, now(), delta) or kind end
   local mails = kind == "mail" and delta > 0 and takeMails(delta) or nil
   if delta > 0 and not mails and isCoinShare(kind) then
     return { kind = "loot", now = epoch(), session = state.session.id, lootOrigin = "mob", share = true }
@@ -394,9 +424,10 @@ local function onMoney()
     end
     if delta < 0 and ctx.kind == "merchant" then state.repair = false end
     if delta < 0 and ctx.kind == "taxi" then state.taxiAt = nil end
-    if delta < 0 and ctx.kind == "token" then state.tokenAt = nil end
+    if delta < 0 and ctx.kind == "token" then state.tokenBuy = nil end
     if delta < 0 and ctx.kind == "craftorder" then state.orderAt = nil end
-    state.bankMoney = nil
+    -- A bank gold call waits for the change of its own sign (contextKind).
+    if ctx.kind == "bankmoney" then state.bankMoney = nil end
     -- One-shots belong to this money change only.
     state.recipient, state.cod, state.sendMoney = nil, nil, nil
     activity()
@@ -405,10 +436,14 @@ local function onMoney()
 end
 handlers.PLAYER_MONEY = onMoney
 
--- WoW Token bought with gold: the confirm popup and the server's answer each open the window.
-local function tokenBuy() state.tokenAt = now() end
-handlers.TOKEN_BUY_CONFIRM_REQUIRED = tokenBuy
-handlers.TOKEN_BUY_RESULT = tokenBuy
+-- WoW Token bought with gold: the buy dialog (WowTokenUI's WOW_TOKEN_BUYOUT_AUCTION) shows the
+-- guaranteed price and waits for the player's Accept; the gold moves after that. The server's
+-- answer (TOKEN_BUY_RESULT) arms nothing.
+function handlers.TOKEN_BUY_CONFIRM_REQUIRED()
+  local token = E.api.C_WowTokenPublic
+  local price = tonumber(token and ask(token.GetGuaranteedPrice))
+  state.tokenBuy = { at = now(), price = price and price > 0 and price or nil }
+end
 
 -- The realm part of character keys. WoW: Forever's GetRealmName() answers "" (GoldCap notes it in
 -- Core/ForeverScan.lua), so fall back to the server number in the player's GUID
@@ -427,8 +462,12 @@ function E.RealmName()
   return server or "Forever"
 end
 
+-- Windows a loading screen always ends; a lost close event must not file later spending there.
+local ENDED_BY_LOADING = { "transmog", "barber", "reforge", "blackmarket" }
+
 -- PLAYER_ENTERING_WORLD: who we are, the session, the login money check, the bag baseline.
 function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
+  for _, k in ipairs(ENDED_BY_LOADING) do state.context[k] = nil end
   E.requestToken()
   local d = db()
   if not d then return end
@@ -545,6 +584,7 @@ handlers.MAIL_CLOSED = clearMail
 function handlers.AUCTION_HOUSE_CLOSED()
   state.posts, state.pendingPosts, state.warnedPost = 0, {}, nil
   state.legacyPost, state.sellItem = nil, nil
+  state.tokenBuy = nil -- the token buy dialog closes with the auction house
 end
 
 -- Bank: the same update as a bag change there (Bags.AtBank) while it is open.
@@ -562,6 +602,7 @@ local NPC_CLOSE = {
   merchant = "MERCHANT_CLOSED", mail = "MAIL_CLOSED", auction = "AUCTION_HOUSE_CLOSED",
   taxi = "TAXIMAP_CLOSED", trainer = "TRAINER_CLOSED", bank = "BANKFRAME_CLOSED",
   transmog = "TRANSMOGRIFY_CLOSE", reforge = "FORGE_MASTER_CLOSED", blackmarket = "BLACK_MARKET_CLOSE",
+  barber = "BARBER_SHOP_CLOSE",
 }
 
 -- Dispatch: window flag first, then the handler. No pcall: errors must surface.

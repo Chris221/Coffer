@@ -1321,6 +1321,26 @@ test("events: bank gold: guild bank withdrawal is a transfer, also in a group", 
   eq(w:session().activity.mob, nil)
 end)
 
+test("events: bank gold: a deposit claims only a loss and a withdrawal only a gain", function()
+  local w = new_world({ client = "retail", money = 5000 })
+  w:login()
+  w.hooks.WithdrawMoney(2, 300)
+  w:pay(-20)                        -- not the withdrawal
+  eq(#w:events("transfer"), 0)
+  eq(w:events("other")[1].d, -20)
+  w:pay(300)                        -- the withdrawal itself, still inside its window
+  eq(#w:events("transfer"), 1)
+  eq(w:events("transfer")[1].d, 300)
+  eq(w:events("transfer")[1].ch, "warband")
+  w.hooks.DepositGuildBankMoney(100)
+  w:pay(40)                         -- not the deposit
+  eq(w:events("other")[2].d, 40)
+  w:pay(-100)
+  eq(#w:events("transfer"), 2)
+  eq(w:events("transfer")[2].d, -100)
+  eq(w:events("transfer")[2].ch, "guild")
+end)
+
 test("events: bank gold: a change after the window is not a transfer", function()
   local w = new_world({ client = "retail", money = 5000 })
   w:login()
@@ -1349,6 +1369,43 @@ test("events: spending at transmog, barber, reforge and Black Market windows", f
   eq(#w:events("other"), 0)
 end)
 
+test("events: a barber visit whose close never came does not take a later flight", function()
+  local w = new_world({ client = "retail", money = 1000 })
+  w:login()
+  w:fire("BARBER_SHOP_OPEN")   -- BARBER_SHOP_CLOSE is lost
+  w:fire("TAXIMAP_OPENED")
+  w.hooks.TakeTaxiNode(3)
+  w:fire("TAXIMAP_CLOSED")
+  w:wait(1)
+  w:pay(-45)
+  eq(#w:events("flight"), 1)
+  eq(#w:events("barber"), 0)
+end)
+
+test("events: a loading screen ends transmog, barber, reforge and Black Market visits", function()
+  for _, open in ipairs({ "TRANSMOGRIFY_OPEN", "BARBER_SHOP_OPEN", "FORGE_MASTER_OPENED", "BLACK_MARKET_OPEN" }) do
+    local w = new_world({ client = "retail", money = 1000 })
+    w:login()
+    w:fire(open)                 -- its close is lost
+    w:fire("PLAYER_ENTERING_WORLD", false, false)
+    w:pay(-20)
+    eq(#w:events("other"), 1, open)
+    eq(w:events("other")[1].d, -20, open)
+  end
+end)
+
+test("events: a party member's coin share at transmog, barber, reforge or Black Market is mob coin", function()
+  for _, open in ipairs({ "TRANSMOGRIFY_OPEN", "BARBER_SHOP_OPEN", "FORGE_MASTER_OPENED", "BLACK_MARKET_OPEN" }) do
+    local w = new_world({ client = "retail", money = 0 })
+    w.api.IsInGroup = function() return true end
+    w:login()
+    w:fire(open)
+    w:pay(30)
+    eq(#w:events("other"), 0, open)
+    eq(w:session().activity.mob.coin[0], { 30, 0 }, open)
+  end
+end)
+
 -- WoW Token and crafting orders.
 local function craftMail(w, reason, money, at)
   w.craftReasons = w.craftReasons or {}
@@ -1372,14 +1429,105 @@ test("events: token: a WoW Token bought with gold is spent on the token", functi
   eq(#w:events("other"), 0)
 end)
 
-test("events: token: a change after the window is not the token", function()
+test("events: token: with no price known, a change after the window is not the token", function()
   local w = new_world({ client = "retail", money = 5000000 })
   w:login()
-  w:fire("TOKEN_BUY_RESULT")
+  w:fire("TOKEN_BUY_CONFIRM_REQUIRED")
   w:wait(6)
   w:pay(-1000)
   eq(#w:events("token"), 0)
   eq(w:events("other")[1].d, -1000)
+end)
+
+-- The buy dialog shows C_WowTokenPublic.GetGuaranteedPrice() and gives the player time to Accept;
+-- the gold moves only after that.
+local TOKEN_PRICE = 2500000
+local function tokenPrice(w, price)
+  w.api.C_WowTokenPublic = { GetGuaranteedPrice = function() return price end }
+end
+
+test("events: token: a slow Accept still pays for the token at its guaranteed price", function()
+  local w = new_world({ client = "retail", money = 5000000 })
+  tokenPrice(w, TOKEN_PRICE)
+  w:login()
+  w:fire("AUCTION_HOUSE_SHOW")
+  w:fire("TOKEN_BUY_CONFIRM_REQUIRED")
+  w:wait(30)
+  w:pay(-TOKEN_PRICE)
+  eq(#w:events("token"), 1)
+  eq(w:events("token")[1].d, -TOKEN_PRICE)
+  eq(#w:events("ahbuy"), 0)
+  w:pay(-TOKEN_PRICE)
+  eq(#w:events("token"), 1, "claimed once")
+end)
+
+test("events: token: another AH purchase while the token waits is an AH purchase", function()
+  local w = new_world({ client = "retail", money = 5000000 })
+  tokenPrice(w, TOKEN_PRICE)
+  w:login()
+  w:fire("AUCTION_HOUSE_SHOW")
+  w:fire("TOKEN_BUY_CONFIRM_REQUIRED")
+  w:wait(2)
+  w:pay(-9000)
+  eq(#w:events("token"), 0)
+  eq(w:events("ahbuy")[1].d, -9000)
+  w:wait(10)
+  w:pay(-TOKEN_PRICE)
+  eq(#w:events("token"), 1, "the purchase stayed armed")
+end)
+
+test("events: token: closing the auction house disarms the purchase", function()
+  for _, price in ipairs({ TOKEN_PRICE, false }) do
+    local w = new_world({ client = "retail", money = 5000000 })
+    if price then tokenPrice(w, price) end
+    w:login()
+    w:fire("AUCTION_HOUSE_SHOW")
+    w:fire("TOKEN_BUY_CONFIRM_REQUIRED")
+    w:fire("AUCTION_HOUSE_CLOSED")
+    w:wait(1)
+    w:pay(-TOKEN_PRICE)
+    eq(#w:events("token"), 0, tostring(price))
+    eq(#w:events("other"), 1, tostring(price))
+  end
+end)
+
+test("events: token: past 60 s the purchase is no longer armed", function()
+  local w = new_world({ client = "retail", money = 5000000 })
+  tokenPrice(w, TOKEN_PRICE)
+  w:login()
+  w:fire("AUCTION_HOUSE_SHOW")
+  w:fire("TOKEN_BUY_CONFIRM_REQUIRED")
+  w:wait(61)
+  w:pay(-TOKEN_PRICE)
+  eq(#w:events("token"), 0)
+  eq(#w:events("ahbuy"), 1)
+end)
+
+test("events: token: its exact price wins over an owed AH deposit, which stays owed", function()
+  local w = new_world({ client = "retail", money = 5000000 })
+  tokenPrice(w, TOKEN_PRICE)
+  w:login()
+  w:fire("AUCTION_HOUSE_SHOW")
+  w.hooks.PostItem({ id = 765 }, 1, 5, 100, 200)
+  w:fire("AUCTION_HOUSE_AUCTION_CREATED", 1)
+  w:fire("TOKEN_BUY_CONFIRM_REQUIRED")
+  w:pay(-TOKEN_PRICE)
+  eq(#w:events("token"), 1)
+  eq(#w:events("ahdeposit"), 0)
+  eq(w.ns.state.posts, 1, "the deposit is still owed")
+  w:pay(-30)
+  eq(w:events("ahdeposit")[1].d, -30)
+  eq(w.ns.state.posts, 0)
+end)
+
+test("events: token: the server's answer alone does not arm a purchase", function()
+  local w = new_world({ client = "retail", money = 5000000 })
+  tokenPrice(w, TOKEN_PRICE)
+  w:login()
+  w:fire("TOKEN_BUY_RESULT")
+  w:pay(-TOKEN_PRICE)
+  eq(#w:events("token"), 0)
+  eq(#w:events("other"), 1)
 end)
 
 test("events: token: a WoW Token sold comes by mail as other income, not an AH sale", function()
