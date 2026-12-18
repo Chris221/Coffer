@@ -221,9 +221,11 @@ Added after round 1 (no gathering happened outside Forever, and two bugs were fo
   new character learns a gathering profession at a trainer, gather once with the probe on. On
   Retail this matters most for Skinning, whose spell nothing has confirmed.
 - On Mists and Retail, turn the probe on, then take a portal or hearth (a loading screen), and
-  look at the bags afterwards. The probe saves an "entering world ... | items N" line, plus a
-  "bags: still loading" line if a read was ignored. That shows which way the bags read while the
-  world loads.
+  look at the bags afterwards. The probe saves a "leaving world" line, an "entering world ... |
+  items N" line, and a "bags: settling" line for each bag read in the 10 s after, with how many
+  items read fewer and whether the read was held or taken. That shows which way the bags read
+  while the world loads. A "taken as real" line later means a read lost bags or every item
+  outside that window.
 - On Retail, deposit a looted or bought stack in the warband bank, then take it out on another
   character. It should keep its origin (not "unknown").
 
