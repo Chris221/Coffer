@@ -73,3 +73,13 @@ test("origin: names learned from known spell IDs", function()
   eq(O.SpellKind(999001, "Kräutersammeln"), "herb")
   eq(O.SpellKind(999001, "Herb Gathering"), "herb")
 end)
+
+-- Retail mines each expansion's ore with its own spell (and name); the anchors GatherMate2 uses.
+test("origin: Retail's expansion mining and fishing spells", function()
+  eq(O.SpellKind(195122), "mine")
+  eq(O.SpellKind(423341), "mine", "Khaz Algar")
+  eq(O.SpellKind(471013), "mine", "Midnight")
+  eq(O.SpellKind(131476), "fish")
+  O.LearnNames(function(id) return id == 471013 and "Midnight Mining" or nil end)
+  eq(O.SpellKind(999002, "Midnight Mining"), "mine", "any cast with that name")
+end)
