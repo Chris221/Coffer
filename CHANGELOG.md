@@ -2,13 +2,13 @@
 
 ## Changes
 ### Unreleased
+- Works on Retail, Mists of Pandaria Classic, Classic Era (with Hardcore and Season of Discovery) and Burning Crusade Anniversary, as well as WoW Forever
 - Gold moved to or from the warband bank or guild bank is a transfer, not spending or income
 - Classic Era and TBC Anniversary: auction listings, deposits and sales are tracked like on the other clients
-- Works on Retail, Mists of Pandaria Classic, Classic Era (with Hardcore and Season of Discovery) and Burning Crusade Anniversary, as well as WoW Forever
 - New icon, a gold chest on an emerald disc, now on the minimap button too
 - Gathering (herbing, mining, skinning, fishing, opening) is recognised in every game language, and on clients whose gathering spell IDs Coffer does not list
-- Transmog, barber, reforging and Black Market spending get their own lines under Spent
-- WoW Token purchases and sales, crafting-order fees and refunds, and crafting-order commissions (under Crafted)
+- Transmog, barber and reforging spending get their own lines under Spent; Black Market spending lands in AH purchases
+- WoW Token purchases (Spent) and sales (Other income); crafting-order fees (Spent), refunds (Other income) and commissions (Earned, under Crafted)
 - Items moved through the warband bank keep the activity and session they came from
 
 ### Changes in 1.0.0
