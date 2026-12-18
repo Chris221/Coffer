@@ -51,6 +51,8 @@ local state = {
   recipient = nil, cod = nil, sendMoney = nil,
   tradePartner = nil, tradeSnap = nil, tradeDoneAt = nil,
   craftAt = nil, openedAt = nil,
+  settleUntil = nil,  -- a loading screen: bag reads missing items are ignored until then (Bags.Loading)
+  bankMoves = nil,    -- the bank is open: half moves waiting for their other side (Bags.AtBank)
   session = nil, charKey = nil, realm = nil, ticker = nil,
 }
 E.state = state
@@ -494,10 +496,11 @@ function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
   end
 
   ns.Bags.ProbeContainers("entering world")
-  local bags = ns.Bags.Carried()
-  if bags then
+  state.settleUntil = now() + ns.Bags.SETTLE
+  local bags, _, slots, units = ns.Bags.Carried()
+  if bags and not ns.Bags.Loading(char, bags, slots, units) then
     ns.Bags.Reconcile(char, bags)
-    char.bagCounts = bags
+    ns.Bags.SetBaseline(char, bags, slots)
   end
 
   if not state.ticker and api.C_Timer and type(api.C_Timer.NewTicker) == "function" then
@@ -595,8 +598,13 @@ local function bankChanged()
 end
 function handlers.BANKFRAME_OPENED()
   ns.Bags.ProbeContainers("bank opened")
+  state.bankMoves = nil -- the first read compares with the last visit: no half moves from it
   bankChanged()
+  state.bankMoves = {}
 end
+function handlers.BANKFRAME_CLOSED() state.bankMoves = nil end
+-- The world is about to be rebuilt; the bags may read empty until well after it is back.
+function handlers.PLAYER_LEAVING_WORLD() state.settleUntil = math.huge end
 handlers.PLAYERBANKSLOTS_CHANGED = bankChanged
 handlers.PLAYERREAGENTBANKSLOTS_CHANGED = bankChanged
 
