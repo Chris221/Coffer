@@ -5,8 +5,10 @@ Date: 2026-12-18. Status: for Chris's approval.
 ## Intent
 
 Coffer runs only on WoW Forever today. Chris wants it on every client he plays or that similar
-gold addons cover: **Retail (Midnight), Mists of Pandaria Classic and Classic
-Era**, alongside Forever. The point is for Coffer to be as accurate on each client as it is on
+gold addons cover: **Retail (Midnight), Mists of Pandaria Classic, Classic
+Era and Burning Crusade Anniversary**, alongside Forever. (TBC Anniversary was added on
+2026-12-18 after Chris installed it; Classic Era's client also runs Hardcore and Season of
+Discovery, which come along for free.) The point is for Coffer to be as accurate on each client as it is on
 Forever, not merely to load there: a player on any client should be able to trust "herbing paid
 X per hour". That includes the money each client has that Forever doesn't (or that Coffer doesn't
 know yet): Chris chose to include those in this work rather than let them fall into "Other".
@@ -18,7 +20,7 @@ document covers only the multi-client part.
 ## Goals
 
 - One Coffer download that loads and tracks correctly on Retail 12.x, Mists Classic 5.5.x,
-  Classic Era 1.15.x and Forever 1.60.x.
+  Classic Era 1.15.x, TBC Anniversary 2.5.x and Forever 1.60.x.
 - Every money flow Coffer already understands on Forever is recognised the same way on each
   client: loot (mob, gathering, fishing, containers), vendor, repairs, mail (including Open All
   and auction invoices), auction posting/deposits/sales/purchases/refunds, trade, flights,
@@ -27,13 +29,12 @@ document covers only the multi-client part.
 - Gathering is recognised on every client and in every game language.
 - Items keep their origin and session through the warband bank, as they already do through bags,
   the character bank and mail to alts (Chris's decision).
-- Releases tag all four clients on CurseForge, Wago and WoWInterface, and the daily Interface
-  bump covers all four.
+- Releases tag all five clients on CurseForge, Wago and WoWInterface, and the daily Interface
+  bump covers all five.
 
 ## Non-goals
 
-- Other flavors (TBC Anniversary, Cataclysm Classic, Titan). Their folders on Chris's PC are
-  leftovers; nobody tests there.
+- Other flavors (Cataclysm Classic, Titan). Nobody tests there.
 - Merging data across clients. Each client has its own WTF folder and so its own `CofferDB`;
   that stays as it is.
 - Item upgrades, void storage, guild charters/tabards and similar one-off costs: they stay in
@@ -62,7 +63,7 @@ document covers only the multi-client part.
 
 - The game runs Lua 5.1; code and tests stay 5.1-valid (see CONTRIBUTING.md).
 - Current Interface numbers: Retail 120107 (PTR 120200), Mists 50504, Classic Era 11509,
-  Forever 16001.
+  TBC Anniversary 20506 (as in Snag_TBC.toc, kept current by Snag's daily bump), Forever 16001.
 - Retail (Midnight) can hand addons "secret" values in some situations. Coffer already wraps
   loot reads in `plain()` (Events.lua); every new read of game data on Retail goes through the
   same guard.
@@ -70,7 +71,12 @@ document covers only the multi-client part.
   WoWInterface (WoWInterface has 12.1.7, 5.5.4, 1.15.9 and 1.60.1; it lacks the 12.2.0 PTR,
   which it skips with a warning, as for Drink).
 
-## What differs between the clients (checked against Blizzard's UI source, Gethe/wow-ui-source branches `live`, `classic`, `classic_era`, `forever`)
+## What differs between the clients (checked against Blizzard's UI source, Gethe/wow-ui-source branches `live`, `classic`, `classic_era`, `classic_anniversary`, `forever`)
+
+TBC Anniversary is not a column below: it behaves like Classic Era (its branch loads the legacy
+Blizzard_AuctionUI, game type classic; no addon compartment, no `SellAllJunkItems`, no warband
+bank, no crafting orders), plus a guild bank. Wherever the table says "Era", read "Era and TBC
+Anniversary".
 
 | Area | Forever | Retail | Mists | Era | Consequence |
 |---|---|---|---|---|---|
@@ -108,13 +114,14 @@ prints only the kind of a spell Coffer already recognised (`state.lastSpell.kind
 
 ### TOC, build and release
 
-- `Coffer.toc`: `## Interface: 11509, 16001, 50504, 120107, 120200`. Nothing else in the TOC
+- `Coffer.toc`: `## Interface: 11509, 16001, 20506, 50504, 120107, 120200`. Nothing else in the TOC
   changes; `AddonCompartmentFunc` is simply ignored by clients without a compartment.
-- `.github/workflows/update-interface.yml`: switch to the p3lim updater for all four flavors on
-  the one TOC (as Drink does for forever, mists and retail), adding Classic Era. The builder
+- `.github/workflows/update-interface.yml`: switch to the p3lim updater for all five flavors on
+  the one TOC (as Drink does for forever, mists and retail), adding Classic Era and TBC
+  Anniversary. The builder
   confirms the updater's flavor name for Era (Snag's workflow handles its `_Vanilla` TOC and is
   the reference) and that the Forever lookup still works.
-- README "Version Support" lists the four clients. CurseForge/Wago/WoWInterface pick the game
+- README "Version Support" lists the five clients. CurseForge/Wago/WoWInterface pick the game
   versions from the TOC; Chris adds the matching store categories by hand.
 
 ### Shared tracking on each client
@@ -144,7 +151,7 @@ Everything in the table's first rows is feature detection around code that exist
 | Flow | Clients | Recognised by | Lands in |
 |---|---|---|---|
 | Warband bank gold deposit / withdrawal | Retail, Forever | hooks on `C_Bank.DepositMoney` / `C_Bank.WithdrawMoney` (account bank type), with the account banker window open | **Transfer** (like alts): out on deposit, in on withdrawal; not Earned, not Spent, not in gold/hour. Today a deposit shows as spending; this fixes Forever too |
-| Guild bank gold deposit / withdrawal | Retail, Mists, Forever if present | `GUILDBANKFRAME_OPENED/CLOSED` window plus hooks on the guild bank money functions | **Transfer**, labelled "Guild bank" |
+| Guild bank gold deposit / withdrawal | Retail, Mists, TBC Anniversary, Forever if present | `GUILDBANKFRAME_OPENED/CLOSED` window plus hooks on the guild bank money functions | **Transfer**, labelled "Guild bank" |
 | WoW Token bought with gold | Retail, Mists (where present) | token purchase while the token UI is open (`TOKEN_BUY_RESULT` and the buy call) | **Spent: WoW Token** |
 | WoW Token sold for gold | Retail, Mists | the gold arrives (`TOKEN_AUCTION_SOLD`, mail) | **Other income**, labelled "WoW Token" (not an activity; out of gold/hour) |
 | Crafting order placed (customer) | Retail, Forever | hook on `C_CraftingOrders.PlaceNewOrder`: commission plus fee | **Spent: Crafting orders** |
@@ -177,8 +184,8 @@ kinds show in the transfers line under the cards with their label.
 
 ### Tests
 
-- `tests/fake_wow.lua` gains a client profile per client (era, mists, retail, forever = today's
-  fake). A profile decides which APIs and events exist: e.g. era has `PostAuction` and no
+- `tests/fake_wow.lua` gains a client profile per client (era, tbc, mists, retail, forever =
+  today's fake). A profile decides which APIs and events exist: e.g. era has `PostAuction` and no
   `C_AuctionHouse` posting, no `C_Bank`, no compartment, no `SellAllJunkItems`; retail has
   `C_Bank`, crafting orders and an `issecretvalue` that can mark values secret.
 - Existing tests keep running on the Forever profile. New tests cover, per client where it
@@ -192,7 +199,7 @@ kinds show in the transfers line under the cards with their label.
 (My call, for Chris to check.) Two rounds on each client. **Round 1, early**, as soon as the
 first build loads on every client (probe changes, TOC, feature detection): log in, gather a few
 herbs, ore, skins and fish, and send the probe lines. That collects the gathering spell IDs and
-smoke-tests loading on each client. Classic Era has to be reinstalled before round 1. **Round 2,
+smoke-tests loading on each client (Classic Era and TBC Anniversary are installed as of 2026-12-18). **Round 2,
 before release**, with everything built: the full check below.
 
 #### Round 2 checklist
@@ -201,7 +208,7 @@ Loot a mob; gather herbs, ore, skins and fish (each lands under its gathering ac
 sell, buy and repair at a vendor; send and collect mail, including Open All with auction sales;
 post, cancel and buy on the auction house; take a flight; train a skill; trade with an alt; each
 client's own flows where the client has them; open the window and minimap tooltip; no Lua
-errors (Snag). Classic Era must be reinstalled in Battle.net first.
+errors (Snag).
 
 ## Left to the builder
 
