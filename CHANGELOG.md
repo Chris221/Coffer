@@ -4,7 +4,7 @@
 ### Unreleased
 - The window's tabs now sit along its bottom edge, and a Back button returns from a past session
 - A Log tab lists every gold change of the last 30 days (looted coin from one run of kills is one line). Click an entry to file it under the right activity or category; a sale takes the rest of its batch with it, the same item from the same pickup, held or already sold, and picking Coffer's choice again puts it back
-- An AH Sales tab lists what you sold on the auction house, one line per item: units, average price, the range of prices and profit each where known, and each sale's date and price a click away
+- An AH Sales tab lists what you sold on the auction house, one line per item: units, average price, the range of prices and profit each where known, and each sale's date and price a click away. Sort it by gold or by newest sale
 - A Wealth tab graphs your gold over time, one bar per hour, date or week: your characters' gold with the warband bank on top where the game reports it, and the change over the range
 - A Records tab: your best session, day, reset week and gold per hour, your most gold and biggest auction sale, and streaks of profitable days and reset weeks. Click a record to open its session, date or week, or the Wealth or AH Sales tab
 - History lists its sessions in columns: start, length, earned, cash net and gold per hour

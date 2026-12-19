@@ -903,7 +903,8 @@ local function saveChoice(field, value)
     if def and def.allTime and not cur.sessionID and not cur.at then return end
   end
   cur.logLimit = nil
-  if field == "range" or value == "history" or value == "records" then
+  if field == "range" or value == "history" or value == "records"
+    or (field == "tab" and cur.at and cur.at.tab and cur.at.tab ~= value) then
     cur.sessionID, cur.at = nil, nil
     UI.frame.list.scroll:SetVerticalScroll(0)
   end
@@ -913,15 +914,14 @@ local function saveChoice(field, value)
   UI.Refresh()
 end
 
--- Shows a tab on a range (saved as a choice of both), as Records' Most gold and Biggest AH sale do.
-function UI.ShowTab(tab, range)
-  if range then
-    cur.range = range
-    local u = uiSaved()
-    if u then u.range = range end
-  end
+-- Opens one tab on a range for a look, as Records' Most gold and Biggest AH sale do: like opened dates
+-- the picked range stays as it was and Back returns to Records; another tab closes it (it is that
+-- tab's look only).
+function UI.ShowTab(tab, range, label)
+  cur.sessionID, cur.at = nil, { range = range, label = label, tab = tab }
+  cur.tab, cur.expanded, cur.logLimit, cur.from = tab, {}, nil, "records"
   UI.frame.list.scroll:SetVerticalScroll(0)
-  saveChoice("tab", tab)
+  UI.Refresh()
 end
 
 -- A row of plain buttons; the current one stays lit.

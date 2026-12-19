@@ -140,14 +140,14 @@ local function lines(ctx)
     goldTip[#goldTip + 1] = "Click to open Wealth on All time."
   end
   out[#out + 1] = row("Most gold", g and dayText(g.day), g and UI.Coin(g.total), goldTip and tipOf(goldTip))
-  if g then out[#out].click = function() UI.ShowTab("wealth", "all") end end
+  if g then out[#out].click = function() UI.ShowTab("wealth", "all", "All time") end end
 
   local sale = r.sale
   if sale then
     local item = sale.i and sale.i ~= 0 and UI.ItemText(sale.i) or sale.nm or "Unknown item"
     local detail = item .. " ×" .. (sale.n or 0) .. " · " .. dateOf("%b %d", sale.t)
     out[#out + 1] = row("Biggest AH sale", detail, UI.Coin(sale.d), tipOf({ detail, "Click to open AH Sales on All time." }))
-    out[#out].click = function() UI.ShowTab("sales", "all") end
+    out[#out].click = function() UI.ShowTab("sales", "all", "All time") end
   else
     out[#out + 1] = row("Biggest AH sale", nil, "-")
   end

@@ -727,9 +727,29 @@ test("frame: AH Sales shows Unknown item and undated units", function()
     for i, r in ipairs(rows) do
       if r == unknown or r.label:GetText():find("Unknown item", 1, true) then at = i end
     end
-    eq(#rows, 3)
+    eq(#rows, 4)  -- the sort line, two items, and the open item's undated line
     truthy(rows[at + 1].label:GetText():find("+ 2 earlier units sold, no dates", 1, true), rows[at + 1].label:GetText())
     eq(rows[at + 1].line.sub, true)
+  end)
+end)
+
+test("frame: AH Sales sorts by gold or by newest sale, a click on the top line, and keeps it", function()
+  salesWorld(function(w, UI, d, s)
+    eq(logRows(UI)[1].label:GetText():find("Most gold first", 1, true), nil, "one item: no sort line")
+    w.ns.Sales.Add(d, s, { { t = s.start + 120, i = 2589, n = 1, d = 10 } })
+    UI.Refresh()
+    local rows = logRows(UI)
+    eq(#rows, 3)
+    truthy(rows[1].label:GetText():find("Most gold first", 1, true), rows[1].label:GetText())
+    truthy(rows[2].label:GetText():find("Silverleaf", 1, true), "950 before 10")
+    rows[1].scripts.OnMouseUp(rows[1])
+    eq(d.ui.salesSort, "date")
+    rows = logRows(UI)
+    truthy(rows[1].label:GetText():find("Newest sale first", 1, true), rows[1].label:GetText())
+    truthy(rows[3].label:GetText():find("Silverleaf", 1, true), "the newer sale first")
+    rows[1].scripts.OnMouseUp(rows[1])
+    eq(d.ui.salesSort, nil)
+    truthy(logRows(UI)[2].label:GetText():find("Silverleaf", 1, true))
   end)
 end)
 
@@ -1419,18 +1439,31 @@ test("frame: Best day and Best week open their dates, on every tab but History a
   end)
 end)
 
-test("frame: Most gold opens Wealth and Biggest AH sale opens AH Sales, on All time", function()
+test("frame: Most gold opens Wealth and Biggest AH sale opens AH Sales, on All time, for a look", function()
   recordsWorld(function(w, UI, d, s)
+    local f = UI.frame
+    local picked, saved = UI.state.range, d.ui.range
     local g = recordLine(UI, "Most gold")
     g.click(g)
     eq(UI.state.tab, "wealth")
-    eq(UI.state.range, "all")
-    eq(d.ui.range, "all")
-    UI.frame.tabBar[7].scripts.OnClick()
+    eq(UI.state.at.range, "all")
+    eq(UI.state.range, picked, "the picked range stays")
+    eq(d.ui.range, saved)
+    eq(f.back:IsShown(), true)
+    for _, b in ipairs(f.tabs) do eq(b:IsShown(), false) end
+    f.back.scripts.OnClick()
+    eq(UI.state.tab, "records")
+    eq(UI.state.at, nil)
     local sale = recordLine(UI, "Biggest AH sale")
     sale.click(sale)
     eq(UI.state.tab, "sales")
-    eq(UI.state.range, "all")
+    eq(UI.state.at.range, "all")
+    -- Another tab closes the look: Earned shows the picked range, and is saved as the tab.
+    f.tabBar[1].scripts.OnClick()
+    eq(UI.state.tab, "earned")
+    eq(UI.state.at, nil)
+    eq(d.ui.tab, "earned")
+    eq(f.cards.earned.value:GetText(), UI.Coin(cardEarned(w.ns.Query.View(d, { range = picked }))))
   end)
 end)
 

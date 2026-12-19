@@ -96,7 +96,8 @@ local function datedSales(db, opts, sel)
 end
 
 -- One row per item for a range and character: totals from the daily totals, the low-high range and
--- profit from the dated sales. Sorted by net total, highest first.
+-- profit from the dated sales. Sorted by net total, highest first; with opts.sort = "date", by the
+-- newest dated sale, newest first (items with no dated sale after, by total).
 function Sales.View(db, opts)
   opts = opts or {}
   local sel = ns.Query.Select(db, opts)
@@ -132,6 +133,7 @@ function Sales.View(db, opts)
     local n, d = sale.n or 0, sale.d or 0
     sum.n, sum.copper = sum.n + n, sum.copper + d
     row.sales[#row.sales + 1] = sale
+    if not row.last or sale.t > row.last then row.last = sale.t end
     if n > 0 then
       local unit = math.floor(d / n)
       if not row.low or unit < row.low then row.low = unit end
@@ -155,7 +157,12 @@ function Sales.View(db, opts)
     end
     row.undated = math.max(0, row.n - (sum and sum.n or 0))
   end
+  local byDate = opts.sort == "date"
   table.sort(rows, function(a, b)
+    if byDate and a.last ~= b.last then
+      if not a.last or not b.last then return a.last ~= nil end
+      return a.last > b.last
+    end
     if a.copper ~= b.copper then return a.copper > b.copper end
     return a.item < b.item
   end)
