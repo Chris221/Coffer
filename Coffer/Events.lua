@@ -328,6 +328,47 @@ local function dequeue(q)
   end
 end
 
+-- Vendor purchases a loss paid for. The client can read two charges as one money change, and a
+-- pickup put back (or a refused buy) charges nothing, so the loss takes the earliest run of
+-- queued clicks whose charges add up to it, and clicks before that run are dropped. Returns
+-- (purchase, parts): one item as { id, n }, or several as parts { { id, n, paid } } in order. No
+-- run adds up: the oldest click as before, its count from its unit cost.
+local function vendorPaid(loss)
+  local live = {}
+  for _, e in ipairs(state.vendorBuys) do
+    if now() - e.at <= QUEUE_AGE then live[#live + 1] = e end
+  end
+  for i = 1, #live do
+    local sum = 0
+    for j = i, #live do
+      sum = sum + live[j].paid
+      if sum == loss then
+        local parts, byID = {}, {}
+        for k = i, j do
+          local e = live[k]
+          local p = byID[e.id]
+          if not p then
+            p = { id = e.id, n = 0, paid = 0 }
+            byID[e.id], parts[#parts + 1] = p, p
+          end
+          p.n, p.paid = p.n + e.n, p.paid + e.paid
+        end
+        state.vendorBuys = { unpack(live, j + 1) }
+        probe(string.format("vendor charge %d: %d clicks, %d items, %d clicks dropped", loss, j - i + 1,
+          #parts, i - 1))
+        if #parts == 1 then return { id = parts[1].id, n = parts[1].n } end
+        return nil, parts
+      end
+      if sum > loss then break end
+    end
+  end
+  local e = table.remove(live, 1)
+  state.vendorBuys = live
+  if not e then return nil end
+  probe(string.format("vendor charge %d: no clicks add up, item %d", loss, e.id))
+  return { id = e.id, cost = e.cost }
+end
+
 local function takeSold(delta)
   local out, sum = {}, 0
   while #state.sold > 0 and (#out == 0 or sum < delta) do
@@ -395,7 +436,7 @@ local function buildCtx(delta)
   if kind == "merchant" and delta > 0 then ctx.sold = takeSold(delta) end
   if kind == "auction" and delta < 0 then E.ahLoss(ctx, delta) end
   if delta < 0 then
-    if kind == "merchant" and not state.repair then ctx.vendorBuy = dequeue(state.vendorBuys) end
+    if kind == "merchant" and not state.repair then ctx.vendorBuy, ctx.vendorParts = vendorPaid(-delta) end
     if kind == "trainer" then
       local b = dequeue(state.trainerBuys)
       ctx.trainerBuy = b and b.name
