@@ -57,11 +57,11 @@ and hidden players. Tests drive two or more fake worlds joined by a fake message
 | `Share.MAX_CHARS`, `Share.MAX_ZONES`, `Share.MAX_NAMES` | 20, 30, 30 |
 | `Share.MAX_LEVEL`, `Share.MAX_SEC`, `Share.MAX_DIGITS` | 200, 2592000 (30 days), 12 |
 | `Share.MAX_PARTS`, `Share.CHUNK`, `Share.NAME_MAX`, `Share.ID_LEN` | 20, 220, 64, 10 |
-| `Share.JOIN_TIMEOUT`, `Share.MAX_PARTIALS`, `Share.AGE` | 60 s, 50, 30 × 86400 s |
+| `Share.JOIN_TIMEOUT`, `Share.MAX_PARTIALS`, `Share.AGE` | 60 s, 300, 30 × 86400 s |
 | `Share.CLASSES` | WARRIOR PALADIN HUNTER ROGUE PRIEST DEATHKNIGHT SHAMAN MAGE WARLOCK MONK DRUID DEMONHUNTER EVOKER |
 | `Share.CODES` | herbing `h`, mining `m`, skinning `s`, fishing `f`, mob `b` |
 | `Share.CLIENT_CODES` (keys from `Report.Client`) | retail `r`, mists `m`, era `e`, tbc `t`, forever `f`, unknown `u` |
-| Comm timing | `SEND_GAP` 1 s; back-off 2 s doubling to 30 s; `MAX_TRIES` 5; `HELLO_DELAY` 5 s; answer after `math.random(2, 8)` s; `FIRST_UPDATE` 60 s; `UPDATE_GAP` 300 s; `CHECK_WAIT` 10 s |
+| Comm timing | `SEND_GAP` 1 s; back-off 2 s doubling to 30 s; `MAX_TRIES` 5; `HELLO_DELAY` 5 s; answer after `math.random(2, 8)` s; `FIRST_UPDATE` 60 s; `UPDATE_GAP` 300 s; `CHECK_WAIT` 10 s; `ROSTER_WAIT` 30 s; `MAX_UNKNOWN` 50 whispers held for at most 60 s |
 
 ### The wire (Task 1 builds it; every later task uses it)
 
@@ -103,7 +103,9 @@ name    := "I" digits "=" escaped                  -- the name of the instance w
 - **Fit.** While the payload is longer than `MAX_PARTS × CHUNK`, the zone cap per activity steps down:
   30, 20, 10, 5, 3, 1, 0.
 - **Names.**
-  - An `I` record goes out for each negative zone in the payload whose name is in `db.instances`.
+  - An `I` record goes out for each negative zone in the payload whose name is in `db.instances`: at
+    most `MAX_NAMES`, those whose zones have the most seconds in the payload, each cut to `NAME_MAX`
+    bytes before escaping.
   - In `escaped`, every byte outside 0x20-0x7E, and each of `% ; , : / = |`, is written as `%` plus two
     uppercase hex digits.
   - A decoded name has bytes below 0x20 and every `|` removed, is cut to `NAME_MAX` bytes (never inside a
@@ -117,6 +119,9 @@ name    := "I" digits "=" escaped                  -- the name of the instance w
   - an activity has more than `MAX_ZONES` zones;
   - an activity appears twice in one character, or a zone twice in one activity;
   - there are more than `MAX_NAMES` names.
+- **What the sender never sends.** The receiver's limits can't drop an honest update: a class token not
+  in `CLASSES` goes as `""`, a level outside 1-200 as `""`, and characters, zones and names are capped as
+  above.
 - **Reading numbers.** A number is read only after it matches `^%d+$` (zones `^%-?%d+$`). `tonumber`
   alone accepts hex, exponents and spaces.
 
@@ -151,6 +156,11 @@ name    := "I" digits "=" escaped                  -- the name of the instance w
 5. **A Battle.net friend on another game version, or in another game:** never sent to (Task 3), and
    dropped when they send (Task 4).
 
+Also pinned, from the plan review: the guild roster loads after login, so guildmates' whispered answers
+can arrive before Coffer can tell they're guildmates (Task 4 holds the hello for the roster and keeps
+early whispers to check again). A lockdown that holds an update's parts for longer than `JOIN_TIMEOUT`
+would leave receivers with half an update, so the rest of it is dropped and sent again later (Task 3).
+
 ---
 
 ### Task 1: Share.lua: what an update holds, and the wire
@@ -178,7 +188,8 @@ name    := "I" digits "=" escaped                  -- the name of the instance w
     `"hello" | "part" | "stop" | "check"`.
   - `Share.Join(buffers, from, m, now) -> payload | nil`. It keeps part `m` under `from .. ":" .. m.id ..
     ":" .. m.mid`, returns the joined string once all `n` parts are in (removing that buffer), and drops
-    the oldest buffer beyond `MAX_PARTIALS`.
+    the buffer whose last part came longest ago when there are more than `MAX_PARTIALS`. A 1-part
+    update returns at once and never makes or drops a buffer.
   - `Share.Expire(buffers, now)`: drops each buffer that has had no new part for `JOIN_TIMEOUT`.
   - `Share.NewID(random) -> string`: `random(1, 62)` picks each character.
 
@@ -188,6 +199,11 @@ name    := "I" digits "=" escaped                  -- the name of the instance w
   - `share: an update round-trips`. Mainy herbs in two zones and kills in the Deadmines (`w.instance`),
     and the alt Alty (`new_world({ name = "Alty", db = w:db() })`) mines.
     `eq(Share.Decode(Share.Encode(p)), p)`. Mainy is the only `named`. `p.names[36] == "The Deadmines"`.
+  - `share: an update without the character being played`. When the character you're on hasn't farmed,
+    the update has no `N` record, and it decodes with every character `named = false`.
+  - `share: the sender stays inside the receiver's limits`. 35 dungeons, each with a name over 64 bytes,
+    give an update that decodes, with 30 names of at most 64 bytes (the 30 with the most seconds). A
+    saved class `"MADEUP"` goes as `""`, and the update decodes.
   - `share: an update holds no names, realms or gold`. The encoded text contains neither `"Alty"`,
     `"Mainy"` nor `"Realm"`. Decoded characters carry only `named, class, level, acts`.
   - `share: characters and zones are trimmed to the limits`. 25 characters and 40 herbing zones give
@@ -202,7 +218,8 @@ name    := "I" digits "=" escaped                  -- the name of the instance w
     - Parts 2, 1, 3 join.
     - With part 2 missing, nothing joins, and `Expire` at `JOIN_TIMEOUT` drops the buffer.
     - Two senders' interleaved parts join separately.
-    - A 51st buffer drops the oldest.
+    - A 301st buffer drops the one whose last part came longest ago.
+    - A 1-part update joins at once and leaves the buffers as they were.
   - `share: bad updates are dropped`. `Decode` returns nil for each of these, and for the other rules
     above:
     - `"X"`;
@@ -297,7 +314,9 @@ name    := "I" digits "=" escaped                  -- the name of the instance w
   - `result`: a value or `function(chatType, target)` that `SendAddonMessage` returns;
   - `lockdown`: nil means the client has no `InChatMessagingLockdown`;
   - `trial`, `veteran` (nil means that function is missing);
-  - `bnLegacy`: `BNSendGameData` instead of `C_BattleNet.SendGameData`.
+  - `bnLegacy`: `BNSendGameData` instead of `C_BattleNet.SendGameData`;
+  - `rosterDelay`: seconds after `C_GuildInfo.GuildRoster()` before the roster lists anyone and
+    `GUILD_ROSTER_UPDATE` fires (default 0: at once).
 - The functions it adds:
   - `C_ChatInfo.RegisterAddonMessagePrefix`, `SendAddonMessage` and `InChatMessagingLockdown`;
   - `IsInGuild`, `GetNumGuildMembers`, `GetGuildRosterInfo` and `C_GuildInfo.GuildRoster`;
@@ -364,6 +383,17 @@ name    := "I" digits "=" escaped                  -- the name of the instance w
     - any other number is dropped;
     - a non-number counts as sent.
 
+    The parts of one update share a group. When a lockdown (or result 11) has held a part for more than
+    `JOIN_TIMEOUT`, the rest of that group is dropped and `Comm.state.lastPayload` is cleared, so the next
+    `Comm.Tick` sends the update again.
+  - **Probe lines.** Through `ns.Events.probe(text)`, which writes only while the probe is on:
+    - each send: `board send <route> <type> result <code or "-">`;
+    - each message received: `board got <route> <type> from <sender>`;
+    - each one dropped: `board drop <route> <reason>`, where `<reason>` is a short word such as
+      `prefix`, `parse`, `client`, `own`, `stranger`, `limits` or `off`.
+
+    Real games are checked by reading these lines from a read-only copy of the save afterwards.
+
 - [ ] **Step 1: Write the failing tests** in `tests/test_comm.lua`, with two or three worlds on the bus.
   - `comm: nothing is sent with sharing off`.
     - Setup: A and B share a guild, A has a character friend and a Battle.net friend, and A's sharing
@@ -390,6 +420,11 @@ name    := "I" digits "=" escaped                  -- the name of the instance w
     - A same-version Battle.net friend gets Battle.net game data; one on another project, one in another
       game, and one whose character is in the guild get nothing.
     - Every `chatType` is `GUILD` or `WHISPER`. `bnLegacy` uses `BNSendGameData`.
+  - `comm: a long lockdown drops the rest of an update and sends it again`. A 3-part update has part 1
+    sent; a lockdown then lasts 90 s. Parts 2 and 3 are dropped, and the next tick after the lockdown
+    sends all 3 parts again.
+  - `comm: the probe logs sends and drops`. With the probe on, a send writes `board send guild H`, and a
+    whisper from a stranger writes `board drop whisper stranger`. With it off, nothing is written.
   - `comm: turning sharing off sends only stops` (Review Focus 3).
     - Setup: sharing is on, and `Comm.Broadcast()` queues a 3-part update.
     - `SetSharing(false)` before the queue drains: after `bus:wait(60)`, every message sent after the
@@ -434,9 +469,13 @@ name    := "I" digits "=" escaped                  -- the name of the instance w
   - **A stop** goes to `Share.Stop`, then the refresh.
   - **`Comm.Entered(initial, reload)`.**
     - It asks for the guild roster (`C_GuildInfo.GuildRoster`, else `GuildRoster`).
-    - On an initial login or a reload, with sharing on: after `HELLO_DELAY`, `Comm.Hello()`, a snapshot
-      of the online friends, and `state.nextUpdate = now + FIRST_UPDATE`.
+    - On an initial login or a reload, with sharing on: the hello waits at least `HELLO_DELAY` and, in a
+      guild, for the first `GUILD_ROSTER_UPDATE` after the request (or `ROSTER_WAIT` at most). Then come
+      `Comm.Hello()`, a snapshot of the online friends, and `state.nextUpdate = now + FIRST_UPDATE`.
     - After a loading screen: nothing.
+  - **Whispers from someone not yet known.** A whisper whose sender is neither on the roster nor a
+    friend yet is kept (at most `MAX_UNKNOWN`, each for at most 60 s), and checked again at each
+    `GUILD_ROSTER_UPDATE` and `FRIENDLIST_UPDATE`. One that's still unknown after 60 s is dropped.
   - **`Comm.SetSharing(true)`** now also sets the snapshot and `nextUpdate = now + FIRST_UPDATE`.
   - **`Comm.FriendsChanged()`:** with sharing on, once the login hello has gone, a hello to each friend
     who wasn't online in the last snapshot.
@@ -454,6 +493,10 @@ name    := "I" digits "=" escaped                  -- the name of the instance w
   - `comm: each hello is answered on its own route`. Guild → whisper; whisper → whisper; Battle.net →
     Battle.net.
   - `comm: hellos go out at login and reload, not after a loading screen`.
+  - `comm: answers that come before the guild roster still count`. With `rosterDelay = 12`, A's hello
+    waits for the roster. Then, with the roster held back again, B's whispered answer arrives before it:
+    A keeps the whisper, and B's lines are saved once `GUILD_ROSTER_UPDATE` fires. A whisper from a
+    stranger is still dropped after 60 s.
   - `comm: a friend coming online gets a hello`.
   - `comm: your update goes out a minute after login, then at most every 5 minutes when it changes`.
     Over 20 minutes of ticks with farming in between: the first update comes at 60 s or later; none
@@ -640,7 +683,10 @@ name    := "I" digits "=" escaped                  -- the name of the instance w
     - the client letter in every message;
     - activity totals plus trimmed zones, and the fit rule;
     - instance names as `I` records, cleaned on receipt and kept with the player;
-    - the first update to everyone a minute after the login hello;
+    - the first update to everyone a minute after the login hello, which waits for the guild roster;
+    - whispers from senders not yet on the roster are held up to a minute and checked again;
+    - the sender caps names at 30 and sends an unknown class or level as blank;
+    - a lockdown that splits an update drops the rest and sends it again later;
     - echo also whispers yourself, since your own guild messages may not come back;
     - Hide works on echo and made-up lines too;
     - check's result words;
