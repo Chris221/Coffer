@@ -17,6 +17,18 @@ end
 -- bags as last seen are never lowered; its timer reads the bags again once it is over.
 local function settle(w) w:wait(w.ns.Bags.SETTLE + 1) end
 
+test("events: the log drops old entries at login, not on a reload", function()
+  local w = new_world({ money = 1000 })
+  w:login()
+  local db = w:db()
+  db.events[#db.events + 1] = { t = w.api.time() - 31 * 86400, d = 5, cat = "other" }
+  local n = #db.events
+  w:fire("PLAYER_ENTERING_WORLD", false, true)
+  eq(#w:db().events, n)
+  w:login()
+  eq(#w:db().events, n - 1)
+end)
+
 test("events: vendor visit records sale and buy", function()
   local w = new_world({ money = 1000 })
   w:login()

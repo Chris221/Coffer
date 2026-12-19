@@ -624,6 +624,7 @@ function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
   state.session = ns.Sessions.Begin(d, key, t, isInitialLogin == true, isReloadingUi == true)
   if isInitialLogin then
     ns.Sessions.Compact(d, t)
+    ns.Sessions.PruneLog(d, t)
     ns.Bags.PruneTransit(d, t)
     ns.Bags.PruneLots(char, t)
   end

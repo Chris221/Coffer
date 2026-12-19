@@ -15,6 +15,11 @@ local function lines(s)
   return out
 end
 
+test("report: a folded coin entry shows its count", function()
+  local db = { events = { { t = 10, d = 120, cat = "loot", ch = "coin", o = "mob", coins = 3 } } }
+  truthy(Report.Context(db, opts()):find("T10 gold 120 loot mob x3", 1, true))
+end)
+
 test("report: client names by interface", function()
   eq(Report.Client(16001), "forever")
   eq(Report.Client(11509), "era")
