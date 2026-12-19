@@ -265,6 +265,41 @@ test("wealth: Session has the session's hours", function()
   ns.Sessions.Touch(s2, at("20261218", 14, 50))
   close(db, s2)
   eq(totals(ns.Wealth.Series(db, { sessionID = 2, now = NOW })), { 10050, 10000 })
+  -- an earlier session of the date: the date's later entries (-50 at 14:10) still count
+  eq(totals(ns.Wealth.Series(db, { sessionID = 1, now = NOW })), { 9850, 10050, 10050 })
+end)
+
+test("wealth: Today reads today's entries only, from a long log", function()
+  local db = newdb()
+  local MONEY = 10000000
+  char(db, Ann, MONEY)
+  local written = {}
+  local function play(start, n)
+    local s = begin(db, Ann, start)
+    for k = 1, n do
+      local t, d = start + k * 120 + 30, (k % 2 == 0) and 37 or -11
+      rec(db, s, t, d, d > 0 and "other" or "repair")
+      written[#written + 1] = { t = t, d = d }
+    end
+  end
+  for n = 30, 1, -1 do play(at("20261218", 21) - n * 86400, 150) end  -- 21:00 to 02:00, every date
+  play(at("20261218", 9), 150)
+  truthy(#db.events > 4000, "a long log: " .. #db.events)
+  local series = ns.Wealth.Series(db, { range = "today", now = NOW })
+  local want, today = {}, 0
+  for h = 0, 15 do
+    local stop = math.min(at("20261218", h + 1, 0), NOW)
+    local g = MONEY
+    for _, e in ipairs(written) do
+      if os.date("%Y%m%d", e.t) == "20261218" and e.t > stop then g = g - e.d end
+    end
+    want[#want + 1] = g
+  end
+  for _, e in ipairs(written) do
+    if os.date("%Y%m%d", e.t) == "20261218" then today = today + e.d end
+  end
+  eq(totals(series), want)
+  eq(series.change, today)
 end)
 
 -- Coffer closes a session only when its character logs in again, so an alt's last one stays open.

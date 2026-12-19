@@ -173,17 +173,29 @@ local function hourStart(t)
   return timeFn()({ year = x.year, month = x.month, day = x.day, hour = x.hour, min = 0, sec = 0 })
 end
 
--- The log's entries by date, each with the character it belongs to. Entries whose session is gone are
--- left out.
-local function logByDate(db)
+-- Local midnight starting t's date, or the date `days` later.
+local function midnight(t, days)
+  local x = dateFn()("*t", t)
+  return timeFn()({ year = x.year, month = x.month, day = x.day + (days or 0), hour = 0, min = 0, sec = 0 })
+end
+
+-- The log's entries of the dates from first's to stop's, by date, each with the character it belongs
+-- to. Entries whose session is gone are left out. The times are compared first, so only the entries
+-- of those dates have their date worked out.
+local function logByDate(db, first, stop)
+  local lo, hi = midnight(first), midnight(stop, 1)
+  local sessions = db.sessions or {}
   local by = {}
   for _, ev in ipairs(db.events or {}) do
-    local s = db.sessions and db.sessions[ev.sid]
-    if s and s.char and type(ev.t) == "number" and type(ev.d) == "number" then
-      local day = ns.DayKey(ev.t)
-      local list = by[day]
-      if not list then list = {}; by[day] = list end
-      list[#list + 1] = { t = ev.t, d = ev.d, char = s.char, warband = ev.cat == "transfer" and ev.ch == "warband" }
+    local t = ev.t
+    if type(t) == "number" and t >= lo and t < hi and type(ev.d) == "number" then
+      local s = sessions[ev.sid]
+      if s and s.char then
+        local day = ns.DayKey(t)
+        local list = by[day]
+        if not list then list = {}; by[day] = list end
+        list[#list + 1] = { t = t, d = ev.d, char = s.char, warband = ev.cat == "transfer" and ev.ch == "warband" }
+      end
     end
   end
   return by
@@ -301,16 +313,14 @@ function Wealth.Series(db, opts)
   if range == "today" or range == "session" then
     local first, stop
     if range == "today" then
-      local x = dateFn()("*t", now)
-      first = timeFn()({ year = x.year, month = x.month, day = x.day, hour = 0, min = 0, sec = 0 })
-      stop = now
+      first, stop = midnight(now), now
     else
       local s
       s, stop = newestSession(db, opts, now)
       first = s and s.start
     end
     if first then
-      local log = logByDate(db)
+      local log = logByDate(db, first, stop)
       points = hourPoints(m, log, first, stop)
       local p = hourPoint(m, log, first, first)
       start = p and p.total
