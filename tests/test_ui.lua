@@ -196,13 +196,14 @@ test("slash: alt add with no name prints usage", function()
 end)
 
 test("slash: reset ui clears saved window state", function()
-  local w = slashWorld()
+  local w, said = slashWorld()
   w:db().ui = { point = "LEFT", x = 5, y = 5 }
   local reset = false
   w.ns.UI = { Reset = function() reset = true end }
   w.ns.Events.Slash("reset ui")
   eq(w:db().ui, nil)
   eq(reset, true)
+  eq(said[#said], "Coffer: window size and position reset.")
 end)
 
 test("slash: help and unknown print the command list", function()
@@ -210,7 +211,7 @@ test("slash: help and unknown print the command list", function()
   w.ns.Events.Slash("help")
   local help = joined(said)
   for _, c in ipairs({ "/coffer alt add", "/coffer alt remove", "/coffer alt list", "/coffer reset ui",
-                       "/coffer probe", "/coffer bug" }) do
+                       "/coffer probe", "/coffer bug", "/coffer settings" }) do
     truthy(help:find(c, 1, true), "help lists " .. c)
   end
   for i = #said, 1, -1 do said[i] = nil end

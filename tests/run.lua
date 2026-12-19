@@ -14,6 +14,7 @@ local FILES = {
   "test_events",
   "test_report",
   "test_ui",
+  "test_options",
   "test_clients",
 }
 
