@@ -60,7 +60,10 @@ local function rankedLine(n, row)
            tip = zoneTip(row) }
 end
 
--- The line at the top: the activity shown, and a click that picks another.
+-- The down arrow the game's own dropdown button shows, at the font's height.
+local ARROW = "|TInterface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up:0|t"
+
+-- The line at the top: the activity shown with a dropdown's arrow, and a click that picks another.
 local function pickerLine(db, o)
   local items = {}
   for i, key in ipairs(Farm.ORDER) do
@@ -70,7 +73,7 @@ local function pickerLine(db, o)
     end }
   end
   return {
-    kind = "row", text = Labels.origins[o] .. " v", right = "last 30 days",
+    kind = "row", text = "Activity: " .. Labels.origins[o] .. " " .. ARROW, right = "last 30 days",
     click = function(_, row) UI.OpenMenu(row, "Activity", items) end,
     tip = function(tooltip)
       tooltip:SetText(Labels.origins[o])

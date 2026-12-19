@@ -1522,6 +1522,12 @@ local function plainOf(text)
   return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
 end
 
+-- The words a line shows: colour codes and inline textures (|T...|t) aside.
+local function visibleText(line)
+  return (plainText(line):gsub("|T.-|t", ""):gsub("%s+$", ""))
+end
+local ARROW = "|TInterface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up:0|t"
+
 test("frame: the Board tab ranks your characters", function()
   boardWorld(function(w, UI, d)
     local Board = w.ns.Board
@@ -1529,7 +1535,8 @@ test("frame: the Board tab ranks your characters", function()
     local rows = logRows(UI)
     eq(#rows, 3, "the picker, Mainy and Bob")
     local picker = rows[1]
-    eq(plainText(picker.line):sub(1, 7), "Herbing")
+    eq(visibleText(picker.line), "Activity: Herbing")
+    eq(picker.line.text, "Activity: Herbing " .. ARROW, "a dropdown's down arrow after the activity")
     eq(picker.money:GetText(), "last 30 days")
     local ranked = Board.Rows(Board.Own(d, w.api.time(), w:key()), "herbing")
     local top = ranked[1]
@@ -1576,7 +1583,7 @@ test("frame: the activity picker switches the board", function()
     eq(UI.FixMenu:IsShown(), false)
     local rows = logRows(UI)
     eq(#rows, 2)
-    eq(plainText(rows[1].line):sub(1, 6), "Mining")
+    eq(visibleText(rows[1].line), "Activity: Mining")
     eq(rows[2].line.kind, nil)
     eq(rows[2].line.text, "No one on the board for Mining yet.")
     -- Reopened, Mining is the one marked; an unknown saved activity falls back to Herbing.
@@ -1585,7 +1592,7 @@ test("frame: the activity picker switches the board", function()
     UI.FixMenu.catcher.scripts.OnClick()
     d.ui.boardActivity = "questing"
     UI.Refresh()
-    eq(plainText(logRows(UI)[1].line):sub(1, 7), "Herbing")
+    eq(visibleText(logRows(UI)[1].line), "Activity: Herbing")
     eq(#logRows(UI), 3)
   end)
 end)
@@ -1830,7 +1837,7 @@ test("frame: an empty board says how to get on it", function()
   boardWorld(function(w, UI)
     local rows = logRows(UI)
     eq(#rows, 2)
-    eq(plainText(rows[1].line):sub(1, 7), "Herbing")
+    eq(visibleText(rows[1].line), "Activity: Herbing")
     eq(rows[2].line.kind, nil)
     eq(rows[2].line.text, "No one on the board yet. Farm herbs, ore, leather, fish or mobs for 30 minutes to get on it.")
   end, { empty = true })
