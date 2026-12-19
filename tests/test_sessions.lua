@@ -140,15 +140,71 @@ test("sessions: late sale after compaction lands in day bucket", function()
   eq(db.sessions[cur.id], cur)
 end)
 
-test("sessions: event log capped at 2000", function()
+test("sessions: event log capped at 20000", function()
   local db = newdb()
   local s = S.Begin(db, "Me-R", 1000, true, false)
   local recs = {}
-  for i = 1, 2005 do recs[i] = { t = i, d = 1, cat = "other" } end
+  for i = 1, 20005 do recs[i] = { t = i, d = 1, cat = "other" } end
   S.Record(db, s, recs)
-  eq(#db.events, 2000)
+  eq(#db.events, 20000)
   eq(db.events[1].t, 6)
-  eq(db.events[2000].t, 2005)
+  eq(db.events[20000].t, 20005)
+end)
+
+local function coin(t, d, o, extra)
+  local r = { t = t, d = d, cat = "loot", ch = "coin", o = o or "mob" }
+  for k, v in pairs(extra or {}) do r[k] = v end
+  return r
+end
+local T0 = os.time({ year = 2026, month = 12, day = 18, hour = 19, min = 0 })
+
+test("sessions: coins within 5 minutes in one session fold into one log entry", function()
+  local db = newdb()
+  local s = S.Begin(db, "Me-R", T0, true, false)
+  S.Record(db, s, { coin(T0 + 10, 30) })
+  S.Record(db, s, { { t = T0 + 20, d = -5, cat = "repair" } })   -- an entry in between
+  S.Record(db, s, { coin(T0 + 200, 40) })
+  S.Record(db, s, { coin(T0 + 450, 50) })                         -- 250s after the last coin
+  eq(#db.events, 2)
+  local e = db.events[1]
+  eq(e.d, 120); eq(e.coins, 3); eq(e.t, T0 + 10); eq(e.tLast, T0 + 450)
+  eq(s.activity.mob.coin[0], { 120, 0 })                          -- totals as before
+end)
+
+test("sessions: a coin starts a new entry after 5 minutes, another activity, guess or session", function()
+  local db = newdb()
+  local s = S.Begin(db, "Me-R", T0, true, false)
+  S.Record(db, s, { coin(T0 + 10, 1) })
+  S.Record(db, s, { coin(T0 + 311, 1) })                          -- 301s later
+  S.Record(db, s, { coin(T0 + 320, 1, "container") })
+  S.Record(db, s, { coin(T0 + 330, 1, "container", { est = true }) })
+  local s2 = S.Begin(db, "Alt-R", T0 + 340, true, false)
+  S.Record(db, s2, { coin(T0 + 341, 1, "container", { est = true }) })
+  eq(#db.events, 5)
+end)
+
+test("sessions: a coin run ends at the top of the hour", function()
+  local db = newdb()
+  local s = S.Begin(db, "Me-R", T0 - 600, true, false)
+  S.Record(db, s, { coin(T0 - 100, 1) })
+  S.Record(db, s, { coin(T0 + 100, 1) })                          -- 200s later, next hour
+  eq(#db.events, 2)
+end)
+
+test("sessions: a coin never folds into a fixed entry", function()
+  local db = newdb()
+  local s = S.Begin(db, "Me-R", T0, true, false)
+  S.Record(db, s, { coin(T0 + 10, 30) })
+  db.events[1].fx = { o = "container", cat = "loot", ch = "coin" } -- as Log.Fix leaves it
+  S.Record(db, s, { coin(T0 + 20, 30) })
+  eq(#db.events, 2)
+end)
+
+test("sessions: the log keeps 30 days", function()
+  local db = newdb()
+  db.events = { { t = 100, d = 1, cat = "other" }, { t = 100 + 30 * 86400, d = 2, cat = "other" } }
+  S.PruneLog(db, 101 + 30 * 86400)
+  eq(#db.events, 1); eq(db.events[1].d, 2)
 end)
 
 test("sessions: estimated records roll up under a starred origin key", function()
