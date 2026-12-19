@@ -412,15 +412,21 @@ end
 
 -- A loss with the AH open: a purchase under way whose total is exactly the loss, else a deposit
 -- when one is owed, else the purchase under way, else a purchase of nothing known.
+-- A charge this close to a purchase's quote (a tenth of it) is the purchase, even with a deposit
+-- owed: a commodity's price can move between the quote and the buy.
+local function nearQuote(total, loss)
+  return total ~= nil and math.abs(total - loss) <= math.max(1, math.floor(total / 10))
+end
 function E.ahLoss(ctx, delta)
   local b = state.ahBuy
   if b and now() - b.at > E.BUY_WINDOW then b = nil end
-  if b and b.total == -delta then
-    ctx.ahAction, ctx.buy = "buy", { id = b.id, n = b.n }
+  local buy = b and { id = b.id, n = b.n, arrived = b.arrived }
+  if b and (b.total == -delta or nearQuote(b.total, -delta)) then
+    ctx.ahAction, ctx.buy = "buy", buy
   elseif E.depositOwed() then
     ctx.ahAction, ctx.depositItem = "post", E.nextDepositItem()
   elseif b then
-    ctx.ahAction, ctx.buy = "buy", { id = b.id, n = b.n }
+    ctx.ahAction, ctx.buy = "buy", buy
   end
 end
 
@@ -486,14 +492,27 @@ local function onMoney()
       if ctx.ahAction == "post" and E.chargeDeposit() then
         probe(string.format("deposit charged for item %s", tostring(ctx.depositItem)))
       else
+        local left = true
         if ctx.ahAction == "buy" then
           state.ahBuy = nil
-          ns.Bags.AddLot(char, ctx.buy.id, ctx.buy.n, -delta, epoch())
+          -- Units that already arrived (Bags.Pickup, before this money) need no lot.
+          local buy, n, total = ctx.buy, ctx.buy.n, -delta
+          if n and buy.arrived then
+            local rest = n - buy.arrived
+            total, n, left = rest > 0 and math.floor(total * rest / buy.n) or 0, rest, rest > 0
+          end
+          if left then ns.Bags.AddLot(char, buy.id, n, total, epoch()) end
         end
-        state.lastSpend = { at = now(), delta = delta }
+        if left then state.lastSpend = { at = now(), delta = delta } end
       end
     end
     if delta < 0 and ctx.kind == "merchant" then state.repair = false end
+    if delta > 0 and ctx.kind == "mail" then
+      if ctx.ahRefund then ns.Bags.DropLot(char, delta) end
+      for _, m in ipairs(ctx.mails or {}) do
+        if m.ahRefund then ns.Bags.DropLot(char, m.money) end
+      end
+    end
     if delta < 0 and ctx.kind == "taxi" then state.taxiAt, state.taxiTo = nil, nil end
     if delta < 0 and ctx.kind == "token" then state.tokenBuy = nil end
     if delta < 0 and ctx.kind == "craftorder" then state.orderAt = nil end
