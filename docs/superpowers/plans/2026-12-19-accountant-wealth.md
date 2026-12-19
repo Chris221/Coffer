@@ -31,7 +31,7 @@
 4. **A character is counted from its first date** (its earliest session or own daily total). All characters starts at the earliest of those.
 5. **Hourly points** show the gold at the end of each hour; the last one shows it now, or at the session's end. Within a date, the log's entries give the hours: `gold(T) = gold at the end of T's date − Σ d of that date's log entries after T`. A date older than the log shows its end-of-day gold for every hour. An hour belongs to the date it starts on.
 6. **Session on All characters** shows the hours of the newest picked session (the one that started last), with every character's gold summed. An opened past session shows its own hours.
-7. **The change in the sub line** is the last bar's total minus the first bar's.
+7. **The change in the sub line** is the last bar's total minus the first bar's. *Amended in the build: it runs from the gold at the start of the range (before the first date, or at the first hour's start), since the first bar is the gold at the end of its hour or date and its own change was left out.*
 8. **Scale:** `low`/`high` are the bars' lowest and highest totals. `pad = floor((high − low) / 5)`, or `floor(high / 20)` when they're equal. The axis runs from `max(0, low − pad)` to `high`, and the top is always at least one copper above the bottom.
 9. **Week** starts at the later of today − 6 and the first date with data, so a new character has fewer than 7 bars.
 10. **Labels:** a date point `Dec 16`; a weekly point `Dec 18` with the hover title `Week to Dec 18`; an hourly point `14:00` with the hover title `Dec 18 14:00`.
