@@ -1061,3 +1061,132 @@ test("frame: sixty bars fit the smallest window and follow a resize", function()
     truthy(bars[1]:GetWidth() > narrow, "wider after the resize")
   end, { time = worldTime(function() return w end) })
 end)
+
+-- The Records tab.
+local function loadRecords(w)
+  local UI = loadWealth(w)
+  load_addon(w.ns, "Coffer/Records.lua")
+  load_addon(w.ns, "Coffer/RecordsTab.lua")
+  return UI
+end
+
+-- A world with this character (today's session) and Bob (an older one), the Records tab open on
+-- All characters, the range on Session.
+local function recordsWorld(fn)
+  local w
+  withFrameApi(function()
+    w = new_world({ money = 5000 })
+    w:login()
+    local UI = loadRecords(w)
+    local ns = w.ns
+    local d, s = ns.Events.db(), ns.state.session
+    ns.Sessions.Record(d, s, { { t = s.start + 60, d = 800, cat = "loot", ch = "coin", o = "mining" } })
+    d.chars["Bob-Realm"] = { lastMoney = 3000 }
+    local b = ns.Sessions.Begin(d, "Bob-Realm", s.start - 2 * 86400, true)
+    ns.Sessions.Record(d, b, { { t = b.start + 60, d = 200, cat = "loot", ch = "coin", o = "mining" } })
+    ns.Sessions.Touch(b, b.start + 3600)
+    UI.Toggle()
+    UI.state.tab, UI.state.range, UI.state.who = "records", "session", "all"
+    UI.Refresh()
+    fn(w, UI, d, s)
+  end, { time = worldTime(function() return w end) })
+end
+
+-- The shown line whose text starts with `text` (colour codes aside).
+local function recordLine(UI, text)
+  for _, r in ipairs(logRows(UI)) do
+    local plain = (r.line.text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    if plain:sub(1, #text) == text then return r.line end
+  end
+end
+
+local function tipText(line)
+  local said = {}
+  local tooltip = setmetatable({
+    SetText = function(_, t) said[#said + 1] = t end,
+    AddLine = function(_, t) said[#said + 1] = t end,
+  }, { __index = function() return function() end end })
+  line.tip(tooltip, line)
+  return table.concat(said, "\n")
+end
+
+test("frame: the Records tab lists the records and streaks", function()
+  recordsWorld(function(w, UI, d)
+    eq(UI.frame.tabBar[7]:GetText(), "Records")
+    local rows = logRows(UI)
+    eq(rows[1].line.text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""), "All time · All characters")
+    for _, label in ipairs({ "Records", "Best session", "Best day", "Best week", "Best gold/hour", "Most gold",
+                             "Biggest AH sale", "Streaks", "Profitable days", "Profitable weeks" }) do
+      truthy(recordLine(UI, label), "a " .. label .. " line")
+    end
+    local best = w.ns.Records.View(d, {}).day
+    eq(recordLine(UI, "Best day").right, UI.Coin(best.earned))
+    eq(recordLine(UI, "Biggest AH sale").right, "-")
+    eq(recordLine(UI, "Best gold/hour").right, "-")
+    eq(recordLine(UI, "Profitable days").right:sub(1, 8), "current ")
+  end)
+end)
+
+test("frame: records ignore the range buttons", function()
+  recordsWorld(function(w, UI)
+    UI.state.range = "session"
+    UI.Refresh()
+    local first = recordLine(UI, "Best day").right
+    UI.state.range = "all"
+    UI.Refresh()
+    eq(recordLine(UI, "Best day").right, first)
+  end)
+end)
+
+test("frame: the tabs fit the window at its smallest", function()
+  recordsWorld(function(w, UI)
+    local f = UI.frame
+    local function rightEdge()
+      local x = f.tabBar[1].anchor.x
+      for i, b in ipairs(f.tabBar) do x = x + b:GetWidth() + (i > 1 and 4 or 0) end
+      return x
+    end
+    f:SetSize(UI.SIZE.minW, 400)
+    f.scripts.OnSizeChanged(f, UI.SIZE.minW, 400)
+    truthy(rightEdge() <= UI.SIZE.minW - 12, "last tab ends at " .. rightEdge())
+    f:SetSize(900, 400)
+    f.scripts.OnSizeChanged(f, 900, 400)
+    for _, b in ipairs(f.tabBar) do eq(b:GetWidth(), 90) end
+  end)
+end)
+
+test("frame: clicking the best session opens it, and Back returns to Records", function()
+  recordsWorld(function(w, UI, d, s)
+    local line = recordLine(UI, "Best session")
+    truthy(line.click, "a click on a kept session")
+    line.click(line)
+    eq(UI.state.sessionID, s.id)
+    eq(UI.state.tab, "earned")
+    UI.frame.back.scripts.OnClick()
+    eq(UI.state.tab, "records")
+    eq(UI.state.sessionID, nil)
+    UI.state.tab = "history"
+    UI.Refresh()
+    local row = logRows(UI)[1]
+    row.scripts.OnMouseUp(row)
+    truthy(UI.state.sessionID, "a session opened from History")
+    UI.frame.back.scripts.OnClick()
+    eq(UI.state.tab, "history")
+    eq(UI.state.sessionID, nil)
+  end)
+end)
+
+test("frame: the reset weekday comes from the game's countdown, else the region", function()
+  local names = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" }
+  recordsWorld(function(w, UI)
+    w.api.C_DateAndTime = { GetSecondsUntilWeeklyReset = function() return 2 * 86400 end }
+    UI.Refresh()
+    local want = names[os.date("*t", w.api.time() + 2 * 86400).wday]
+    truthy(tipText(recordLine(UI, "Best week")):find("Weeks start on " .. want, 1, true), want)
+    w.api.C_DateAndTime = nil
+    w.api.GetCurrentRegion = nil
+    UI.Refresh()
+    want = names[os.date("*t", 1797346800).wday]
+    truthy(tipText(recordLine(UI, "Best week")):find("Weeks start on " .. want, 1, true), want)
+  end)
+end)

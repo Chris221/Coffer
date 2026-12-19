@@ -472,6 +472,7 @@ local function whoLabel(who)
   if who == "all" then return "All characters" end
   return who
 end
+UI.WhoLabel = whoLabel
 
 local requested = {}  -- itemIDs asked for once; GET_ITEM_INFO_RECEIVED then refreshes the window
 
@@ -558,9 +559,7 @@ local function makeList(parent, name, x, y, right, bottom)
     r:SetScript("OnMouseUp", function(row)
       local line = row.line
       if line and line.kind == "history" then
-        cur.sessionID, cur.tab, cur.expanded, cur.logLimit = line.id, "earned", {}, nil
-        scroll:SetVerticalScroll(0)
-        UI.Refresh()
+        UI.OpenSession(line.id, "history")
       elseif line and (line.kind == "origin" or line.kind == "spent") and line.hasItems then
         cur.expanded[line.key] = not cur.expanded[line.key] or nil
         UI.Refresh()
@@ -800,6 +799,13 @@ local function makeCard(parent, key, label, x, y, w, h)
   return c
 end
 
+-- Opens a past session on the Earned tab; Back returns to the tab it was opened from.
+function UI.OpenSession(id, from)
+  cur.sessionID, cur.tab, cur.expanded, cur.logLimit, cur.from = id, "earned", {}, nil, from
+  UI.frame.list.scroll:SetVerticalScroll(0)
+  UI.Refresh()
+end
+
 local function saveChoice(field, value)
   cur.logLimit = nil
   if field == "range" or value == "history" then
@@ -858,13 +864,33 @@ local function buildTabBar(f)
   end
   -- The PanelTemplates_* functions work on the tab templates' textures; plain buttons have none.
   f.tabTemplated = not plain
+  f.tabGap = plain and 4 or (template == "PanelTabButtonTemplate" and -5 or -16)
   if not plain and _G.PanelTemplates_SetNumTabs then _G.PanelTemplates_SetNumTabs(f, #out) end
   if not plain and _G.PanelTemplates_TabResize then
     for _, b in ipairs(out) do _G.PanelTemplates_TabResize(b, 0) end
   end
+  for _, b in ipairs(out) do b.natural = b:GetWidth() end
   -- Keep the tabs on screen with the window.
   if f.SetClampRectInsets then f:SetClampRectInsets(0, 0, 0, plain and -22 or -32) end
   return out
+end
+
+-- When the tabs and the gaps between them are wider than the window less 24 px, every tab is
+-- capped at an equal share; at a width where they fit again they go back to their own size.
+local function fitTabs(f, width)
+  local tabs, gap = f.tabBar, f.tabGap
+  local n = #tabs
+  local natural = gap * (n - 1)
+  for _, b in ipairs(tabs) do natural = natural + b.natural end
+  local available = width - 24
+  local share = natural > available and math.floor((available - gap * (n - 1)) / n) or nil
+  for _, b in ipairs(tabs) do
+    if f.tabTemplated then
+      if _G.PanelTemplates_TabResize then _G.PanelTemplates_TabResize(b, 0, nil, nil, share) end
+    else
+      b:SetWidth(share or b.natural)
+    end
+  end
 end
 
 local function placeCards(f, width)
@@ -997,7 +1023,12 @@ local function build()
   f.back:SetSize(72, 22)
   f.back:SetPoint("TOPLEFT", 12, -28)
   f.back:SetText("< Back")
-  f.back:SetScript("OnClick", function() saveChoice("tab", "history") end)
+  f.back:SetScript("OnClick", function()
+    local from = cur.from or "history"
+    cur.sessionID, cur.from = nil, nil
+    UI.frame.list.scroll:SetVerticalScroll(0)
+    saveChoice("tab", from)
+  end)
 
   -- Content sits on its own frame above the template's Inset: a child frame (the Inset) draws over
   -- every region of its parent, so text created on f itself would be hidden behind the Inset's Bg.
@@ -1024,6 +1055,7 @@ local function build()
 
   -- The tabs sit along the bottom edge; they all share the one list.
   f.tabBar = buildTabBar(f)
+  fitTabs(f, f:GetWidth())
   local line = body:CreateTexture(nil, "ARTWORK")
   line:SetPoint("TOPLEFT", 12, -122)
   line:SetPoint("TOPRIGHT", -12, -122)
@@ -1055,6 +1087,7 @@ local function build()
   f.grip = grip
   f:SetScript("OnSizeChanged", function(self, width)
     placeCards(self, width)
+    fitTabs(self, width)
     self.list:Relayout(width - 48)
   end)
   f.list:Relayout(f:GetWidth() - 48)

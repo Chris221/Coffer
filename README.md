@@ -27,6 +27,11 @@ Type `/coffer`, click the chest on the minimap, or (on Retail and Forever) click
   - Gold mailed to one of your characters is missing until that character takes it.
   - Gold put in the guild bank counts as a drop.
   - Gold from before Coffer was installed isn't known.
+- **Records** shows your best over all time: your best session, day and reset week by gold earned, your best gold per hour (needs at least 30 minutes of active time), the most gold you have had at once (characters plus the warband bank, where the game reports it) and your biggest single auction sale. Under them are your streaks: how many profitable days, and profitable reset weeks, you have in a row now, and the longest run. The range buttons don't change it; the character picker does.
+  - Earned is the same number as the Earned tab, without Other income or Gear resold. Ties keep the earlier record.
+  - Click the best session or best gold per hour to open it, and Back returns to Records. Coffer archives old sessions as daily totals, but keeps your best session and best gold per hour with its date, so those records survive; an archived one can't be opened.
+  - A reset week runs from one weekly reset day to the day before the next. Coffer asks the game when the reset is; where it can't (Classic Era and Burning Crusade Anniversary), it uses the usual day for your region: Tuesday in the Americas, Wednesday in Europe, Thursday in Korea, Taiwan and China, as read in your local time.
+  - A profitable day or week is one where the cash you made was more than you spent. Days or weeks you didn't play are skipped and don't break a streak; a day you played without profit does. Today doesn't count against your current streak until it ends, unless it is already profitable.
 
 **Today** follows your computer's local calendar. **Week** includes today and the six previous dates. A run that crosses midnight stays together in Session and History. Daily totals split active time and cash at midnight, and sales credit the day you picked up each item. New records keep their original local dates when you travel.
 
