@@ -16,9 +16,9 @@ It is the next item on the pre-release roadmap (then the leaderboard, translatio
 screenshots). Nothing is released until the whole roadmap is built, so there is no version bump and
 no release prep; user-visible changes go under `### Unreleased` in `CHANGELOG.md`.
 
-Idea sources, ideas only and never code (both are GPL and someone else's work): GoldCoffer and the
-Coffers addon. Coffers has a log with a hand-fix marker, an AH Sales tab of per-item rows, a graph
-and a records tab with streaks; this design borrows those ideas, not their look or code.
+Other gold addons were looked at for ideas only, never code: a log with a hand-fix marker, an AH
+Sales tab of per-item rows, a graph and a records tab with streaks. This design takes those ideas,
+not anyone's look or code.
 
 ## What Chris decided (2026-12-18)
 
@@ -69,7 +69,7 @@ and a records tab with streaks; this design borrows those ideas, not their look 
 - A deleted character's data surviving in any new store (sales list, saved records).
 - Losing any recorded total. Only the log's individual entries age out; daily totals never do.
 - A noticeably slow window. Tabs that compute on open must stay quick with a year of data.
-- Copying GoldCoffer's or Coffers' code.
+- Copying another addon's code.
 
 ## Constraints
 

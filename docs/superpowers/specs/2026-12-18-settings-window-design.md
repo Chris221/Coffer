@@ -15,14 +15,14 @@ This is the next item on the pre-release roadmap. It ships in the same release a
 support, `/coffer bug` and the rest of the roadmap: accountant pack, leaderboard, translations and
 gallery screenshots.
 
-The panel holds what Chris chose, from his own request and from ideas seen in GoldCoffer:
+The panel holds what Chris chose, from his own request and from ideas seen in other gold addons:
 
 - **Show minimap button** (Chris's own ask), ticked by default.
 - **Thousands separator** for gold amounts.
 - **Delete a character's data**, for characters that were renamed or deleted.
 - **Reset window size and position**, which Claude added and Chris did not object to.
 
-Chris dropped GoldCoffer's "how much history to keep" idea. Coffer can only keep less than it
+Chris dropped the "how much history to keep" idea. Coffer can only keep less than it
 does today, space is not a problem (Forever's saved data is 342 KB after 49 sessions), and the
 records, streaks and wealth graph planned next need old days.
 
@@ -58,7 +58,7 @@ records, streaks and wealth graph planned next need old days.
   range, character and tab picked in it) is reset.
 - Changing how Coffer tracks money. Nothing here touches tracking, except removing a deleted
   character's records.
-- Copying GoldCoffer's code. Its ideas only (GoldCoffer is GPL-3 and someone else's work).
+- Copying another addon's code. Ideas only.
 
 ## Constraints
 
@@ -77,7 +77,7 @@ Three ways to build the panel were considered. All three put it under Options â†
 
 1. **Coffer's own page (picked).** Coffer draws the checkbox, the separator dropdown and the
    character list itself, on a frame it registers with
-   `Settings.RegisterCanvasLayoutCategory`. GoldCoffer does it this way on all five clients.
+   `Settings.RegisterCanvasLayoutCategory`. Other gold addons do it this way on all five clients.
    - Good: everything is on one page and behaves the same everywhere. A deleted character's row
      disappears at once, and the logged-in character is marked.
    - Cost: more code, it looks close to the game's own options but not identical, and there is no
@@ -92,8 +92,8 @@ Three ways to build the panel were considered. All three put it under Options â†
    "Coffer â†’ Characters" sub-page that Coffer draws.
    - Cost: two mechanisms to keep working on five clients, for one small panel.
 
-**Chris picked 1**: it is the only one where the character list behaves properly, and GoldCoffer
-already shows it working on all five clients.
+**Chris picked 1**: it is the only one where the character list behaves properly, and another
+gold addon already shows it working on all five clients.
 
 Putting the settings only inside Coffer's own window was ruled out: they would not be in
 Options â†’ AddOns, where players look.

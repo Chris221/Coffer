@@ -4,8 +4,8 @@ Date: 2026-12-18. Status: for Chris's approval.
 
 ## Intent
 
-Coffer runs only on WoW Forever today. Chris wants it on every client he plays or that Coffer's
-look-alike competitor (Coffers) covers: **Retail (Midnight), Mists of Pandaria Classic, Classic
+Coffer runs only on WoW Forever today. Chris wants it on every client he plays or that similar
+gold addons cover: **Retail (Midnight), Mists of Pandaria Classic, Classic
 Era and Burning Crusade Anniversary**, alongside Forever. (TBC Anniversary was added on
 2026-12-18 after Chris installed it; Classic Era's client also runs Hardcore and Season of
 Discovery, which come along for free.) The point is for Coffer to be as accurate on each client as it is on
