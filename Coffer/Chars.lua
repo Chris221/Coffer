@@ -51,6 +51,13 @@ function Chars.Delete(db, key, currentKey)
     if not gone[ev.sid] then kept[#kept + 1] = ev end
   end
   db.events = kept
+  if db.sales then
+    local keptSales = {}
+    for _, s in ipairs(db.sales) do
+      if s.c ~= key then keptSales[#keptSales + 1] = s end
+    end
+    db.sales = keptSales
+  end
   db.chars[key] = nil
   if db.alts then db.alts[key] = nil end
   if db.open then db.open[key] = nil end

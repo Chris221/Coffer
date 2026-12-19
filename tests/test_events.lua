@@ -3126,3 +3126,23 @@ test("bank: inside the settling window, after a move shown in two reads, later m
   eq(w:char().tally.bags[2589], cloth, "the cloth keeps its origin")
   eq(w:db().warband[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } })
 end)
+
+test("events: the first load seeds the sales list from the log once", function()
+  local function saved(seeded)
+    return { v = 1, chars = {}, alts = {}, days = {}, nextSession = 2, salesSeeded = seeded,
+             sessions = { [1] = { id = 1, char = "Tester-Realm", start = 50 } },
+             events = {
+               { t = 100, d = 285, cat = "ah", ch = "ah", item = 7, n = 3, o = "mining", sid = 1 },
+               { t = 100, d = 95, cat = "ah", ch = "ah", item = 7, n = 1, o = "mining", sid = 1 },
+             } }
+  end
+  local w = new_world({ db = saved() })
+  w:login()
+  eq(#w:db().sales, 1)
+  eq(w:db().salesSeeded, true)
+  w:fire("ADDON_LOADED", "Coffer")
+  eq(#w:db().sales, 1)
+  local w2 = new_world({ db = saved(true) })
+  w2:login()
+  eq(w2:db().sales, nil)
+end)
