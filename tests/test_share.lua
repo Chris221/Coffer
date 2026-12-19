@@ -140,6 +140,31 @@ test("share: the sender stays inside the receiver's limits", function()
   eq(zones, 30)
 end)
 
+test("share: of more than 30 instances the 30 with the most seconds keep their names", function()
+  local db = newdb({ "Ann-R", "Bob-R" })
+  db.instances = {}
+  for i = 1, 35 do
+    -- 18 dungeons on one character and 17 on the other: no activity holds more than 30 zones.
+    farm(db, i <= 18 and "Ann-R" or "Bob-R", "mob", -i, 300 + i * 10, 5)
+    db.instances[i] = "Dungeon " .. i .. " " .. string.rep("x", 70)
+  end
+  local back = Share.Decode(Share.Encode(payload(db, "Ann-R")))
+  local zones = 0
+  for _, ch in ipairs(back.chars) do
+    for _ in pairs(ch.acts.mob.zones) do zones = zones + 1 end
+  end
+  eq(zones, 35, "every zone goes; only the names are capped")
+  local ids = {}
+  for id, name in pairs(back.names) do
+    ids[#ids + 1] = id
+    truthy(#name <= 64, "a name over 64 bytes")
+  end
+  table.sort(ids)
+  local want = {}
+  for i = 6, 35 do want[#want + 1] = i end
+  eq(ids, want)
+end)
+
 test("share: an update holds no names, realms or gold", function()
   local db = newdb({ "Mainy-Realm", "Alty-Realm" })
   db.instances = { [36] = "The Deadmines" }
