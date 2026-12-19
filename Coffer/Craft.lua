@@ -80,8 +80,9 @@ end
 -- One craft made several kinds of item, products = { { id, n }, ... }: each gets a share of the
 -- cost, by auction value when every one has a price (price(itemID) -> copper|nil), else by count.
 -- The last share takes what rounding left, so the shares add up to the cost. How the cost divides
--- is a guess, so every share is estimated. Returns { { extra, breakdown } } in products' order,
--- each breakdown with the whole craft's materials and `others`, how many other kinds it made.
+-- between kinds is a guess, so with several kinds every share is estimated. Returns { { extra, breakdown } } in products' order,
+-- each breakdown with the whole craft's materials and `others`, how many other kinds it made
+-- (an item can be listed twice: some waiting for their cost, more arriving now).
 -- Empties the pool.
 function Craft.Split(pool, products, price)
   local list = matList(pool)
@@ -96,8 +97,12 @@ function Craft.Split(pool, products, price)
   if not priced then
     for i, p in ipairs(products) do weights[i] = p.n end
   end
-  for i = 1, #products do total = total + weights[i] end
-  local out, given = {}, 0
+  local kinds, seen = 0, {}
+  for i, p in ipairs(products) do
+    total = total + weights[i]
+    if not seen[p.id] then seen[p.id], kinds = true, kinds + 1 end
+  end
+  local out, given, guessed = {}, 0, kinds > 1 or pool.est
   for i, p in ipairs(products) do
     local cost = i == #products and (pool.cost - given)
       or math.floor(pool.cost * weights[i] / math.max(total, 1))
@@ -105,9 +110,9 @@ function Craft.Split(pool, products, price)
     local mats = {}
     for k, m in ipairs(list) do mats[k] = { id = m.id, n = m.n, copper = m.copper, how = m.how } end
     out[i] = {
-      extra = { mc = math.floor(cost / math.max(p.n, 1)), mest = true, mun = pool.unpriced or nil },
-      breakdown = { n = p.n, cost = cost, est = true, unpriced = pool.unpriced, mats = mats,
-                    others = #products - 1 },
+      extra = { mc = math.floor(cost / math.max(p.n, 1)), mest = guessed or nil, mun = pool.unpriced or nil },
+      breakdown = { n = p.n, cost = cost, est = guessed, unpriced = pool.unpriced, mats = mats,
+                    others = kinds - 1 },
     }
   end
   empty(pool)

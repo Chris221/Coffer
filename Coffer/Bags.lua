@@ -596,28 +596,12 @@ function Bags.Busy()
   return ids
 end
 
--- Give products tallied with their cost pending (mp) their share: made = { { id, n }, ... }.
-local function fillPending(char, pool, made, price)
-  local shares
-  if #made == 1 then
-    local extra, breakdown = ns.Craft.Fill(pool, made[1].n)
-    shares = { { extra = extra, breakdown = breakdown } }
-  else
-    shares = ns.Craft.Split(pool, made, price)
-  end
-  for i, m in ipairs(made) do
-    local extra = shares[i].extra
-    for _, e in ipairs(char.tally and char.tally.bags[m.id] or {}) do
-      if e.mp then e.mc, e.mest, e.mun, e.mp = extra.mc, extra.mest, extra.mun, nil end
-    end
-    saveCraft(m.id, shares[i].breakdown, m.n)
-  end
-end
-
 -- What went down in the bags within the craft window is what the craft used (less what is busy
 -- elsewhere, Bags.Busy): taken from the tally (oldest first) into the craft under way. Products
--- already tallied with their cost pending (they showed before their materials) get it now.
-function Bags.CraftUse(char, decreases, busy)
+-- already tallied with their cost pending (they showed before their materials) get it now, sharing
+-- it with this update's new products, incoming = { { id, n } } (not yet picked up). Returns the
+-- new products' shares by item ID when it shared, for Bags.Pickup (state.craftShares).
+function Bags.CraftUse(char, decreases, busy, incoming)
   local st = ns.Events.state
   local pool = st.craft
   if not pool then return end
@@ -631,10 +615,28 @@ function Bags.CraftUse(char, decreases, busy)
   end
   if not used then return end
   local made = st.craftMade
-  if made and #made > 0 and not ns.Craft.Empty(pool) then
-    st.craftMade = nil
-    fillPending(char, pool, made, price)
+  if not (made and #made > 0) or ns.Craft.Empty(pool) then return end
+  st.craftMade = nil
+  local all = {}
+  for _, m in ipairs(made) do all[#all + 1] = m end
+  for _, p in ipairs(incoming or {}) do all[#all + 1] = p end
+  local shares
+  if #all == 1 then
+    local extra, breakdown = ns.Craft.Fill(pool, all[1].n)
+    shares = { { extra = extra, breakdown = breakdown } }
+  else
+    shares = ns.Craft.Split(pool, all, price)
   end
+  for i, m in ipairs(made) do
+    local extra = shares[i].extra
+    for _, e in ipairs(char.tally and char.tally.bags[m.id] or {}) do
+      if e.mp then e.mc, e.mest, e.mun, e.mp = extra.mc, extra.mest, extra.mun, nil end
+    end
+    saveCraft(m.id, shares[i].breakdown, m.n)
+  end
+  local out = {}
+  for i = #made + 1, #all do out[all[i].id] = shares[i] end
+  return out
 end
 
 -- A new craft starts: products still waiting for their materials never saw them (taken from the
@@ -827,14 +829,15 @@ function Bags.Update(char)
     local increases = Bags.Increases(char.bagCounts, bags)
     local t = E.now()
     if st.craftAt and t - st.craftAt <= Bags.CAST_WINDOW then
-      Bags.CraftUse(char, Bags.Decreases(char.bagCounts, bags), Bags.Busy())
-      -- Several kinds of item from one craft (mass milling, a bonus item): they share its cost.
+      -- Several kinds of item from one craft (mass milling, a bonus item) share its cost, with any
+      -- product of it still waiting for its materials.
       local products = {}
       for id, n in pairs(increases) do
         if not lootFor(st, id, t) then products[#products + 1] = { id = id, n = n } end
       end
-      if #products > 1 and st.craft and not ns.Craft.Empty(st.craft) then
-        table.sort(products, function(a, b) return a.id < b.id end)
+      table.sort(products, function(a, b) return a.id < b.id end)
+      st.craftShares = Bags.CraftUse(char, Bags.Decreases(char.bagCounts, bags), Bags.Busy(), products)
+      if not st.craftShares and #products > 1 and st.craft and not ns.Craft.Empty(st.craft) then
         local shares = ns.Craft.Split(st.craft, products, ns.Prices and ns.Prices.Value)
         st.craftShares = {}
         for i, p in ipairs(products) do st.craftShares[p.id] = shares[i] end
