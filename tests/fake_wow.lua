@@ -6,7 +6,7 @@
 -- would call them via hooksecurefunc, i.e. right after the real function ran and before the
 -- server answered).
 
-local FILES = { "Core", "Origin", "Tally", "Craft", "Money", "Sessions", "Alts", "Chars", "Query", "Log", "Sales", "Bags", "Report", "Events", "Hooks" }
+local FILES = { "Core", "Origin", "Tally", "Craft", "Money", "Sessions", "Alts", "Chars", "Query", "Log", "Sales", "Wealth", "Bags", "Report", "Events", "Hooks" }
 
 local ITEMS = {
   [765] = { name = "Silverleaf", class = 7, sub = 9, quality = 1, sell = 5 },
@@ -250,6 +250,14 @@ function new_world(opts)
       local b = list == "list" and w.browse[i]
       if not b then return nil end
       return ITEMS[b.id].name, 0, b.count, 1, true, 1, "", 0, 0, 0, 0, false, nil, "Seller", nil, 0, b.id, true
+    end
+  end
+
+  -- The warband bank's gold (Retail and Forever): w.warbandMoney, nil unless a test sets it. Only
+  -- the account bank type answers, as in the game.
+  if api.C_Bank then
+    api.C_Bank.FetchDepositedMoney = function(kind)
+      if kind == api.Enum.BankType.Account then return w.warbandMoney end
     end
   end
 

@@ -5,6 +5,7 @@
 - The window's tabs now sit along its bottom edge, and a Back button returns from a past session
 - A Log tab lists every gold change of the last 30 days (looted coin from one run of kills is one line). Click an entry to file it under the right activity or category; a sale takes the rest of its batch with it, the same item from the same pickup, held or already sold, and picking Coffer's choice again puts it back
 - An AH Sales tab lists what you sold on the auction house, one line per item: units, average price, the range of prices and profit each where known, and each sale's date and price a click away
+- A Wealth tab graphs your gold over time, one bar per hour, date or week: your characters' gold with the warband bank on top where the game reports it, and the change over the range
 - A settings page under Options → AddOns → Coffer (also `/coffer settings`, the gear on the window, or right-click the minimap button): show or hide the minimap button, the thousands separator for gold (the game's own by default, or none, comma, period, space or apostrophe), delete a renamed or deleted character's data, reset the window
 - The window can be resized from its bottom-right corner
 - Report a problem from the window or with `/coffer bug`: Snag makes a report with Coffer's recent activity to paste at bugs.chrissiena.com. Retail, Mists, Classic Era and TBC Anniversary are new, so please report anything odd there

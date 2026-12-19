@@ -3,6 +3,7 @@ load_addon(ns, "Coffer/Tally.lua")
 load_addon(ns, "Coffer/Sessions.lua")
 load_addon(ns, "Coffer/Query.lua")
 load_addon(ns, "Coffer/Chars.lua")
+load_addon(ns, "Coffer/Wealth.lua")
 local S, Q, C = ns.Sessions, ns.Query, ns.Chars
 
 local DAY = 86400
@@ -49,6 +50,19 @@ test("chars: delete removes sessions, own days, events, alt, open and transit; k
   eq(#db.events, 1)
   eq(db.events[1].sid, altOld.id)
   eq(Q.View(db, {}).net, 30)
+end)
+
+-- The warband bank's readings belong to the account, not to the character that read them.
+test("chars: deleting a character keeps the warband bank's readings", function()
+  local db = ns.InitDB({})
+  local alt = S.Begin(db, "Alt", NOW, true, false)
+  S.Record(db, alt, { { t = NOW + 10, d = -500, cat = "transfer", ch = "warband" } })
+  ns.Wealth.Reading(db, 50000, NOW + 20)
+  S.Begin(db, "Main", NOW + DAY, true, false)
+  ns.Wealth.Reading(db, 60000, NOW + DAY)
+  db.chars.Main, db.chars.Alt = {}, {}
+  eq(C.Delete(db, "Alt", "Main"), true)
+  eq(db.warbandGold, { [DAYKEY] = 50000, [ns.DayKey(NOW + DAY)] = 60000 })
 end)
 
 test("chars: credit for its pickups another character sold goes with it; the seller keeps its cash", function()

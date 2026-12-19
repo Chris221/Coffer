@@ -652,6 +652,17 @@ end
 -- Windows a loading screen always ends; a lost close event must not file later spending there.
 local ENDED_BY_LOADING = { "transmog", "barber", "reforge", "blackmarket" }
 
+-- The warband bank's gold, saved one number a day (Wealth.Reading). Clients without the API save
+-- nothing; so does a read that gives no number. Entering the world (`entering`: login, reload or a
+-- loading screen) the account's data may not have loaded yet, so a 0 read then is not saved.
+local function readWarband(d, entering)
+  local api = E.api
+  if not (api.C_Bank and api.C_Bank.FetchDepositedMoney and api.Enum and api.Enum.BankType
+    and api.Enum.BankType.Account ~= nil) then return end
+  local copper = tonumber((ask(api.C_Bank.FetchDepositedMoney, api.Enum.BankType.Account)))
+  if copper and (copper > 0 or not entering) then ns.Wealth.Reading(d, copper, epoch()) end
+end
+
 -- PLAYER_ENTERING_WORLD: who we are, the session, the login money check, the bag baseline.
 function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
   -- The bags may still be loading: the settling window (Bags.Settle) ends SETTLE seconds from now,
@@ -688,6 +699,7 @@ function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
     end
     char.lastMoney = money
   end
+  readWarband(d, true)
 
   local bags, _, slots, units = ns.Bags.Carried()
   ns.Bags.ProbeContainers("entering world", units)
@@ -802,6 +814,15 @@ function handlers.BANKFRAME_OPENED()
   ns.Bags.ProbeContainers("bank opened")
   state.bankMoves = nil -- the first read compares with the last visit: no half moves from it
   bankChanged()
+  local d = db()
+  if d then readWarband(d) end
+end
+-- The warband bank's gold changed (a deposit or withdrawal anywhere): read it, and redraw the
+-- window if it is up (never building it).
+function handlers.ACCOUNT_MONEY()
+  local d = db()
+  if d then readWarband(d) end
+  if ns.UI and ns.UI.frame and ns.UI.frame:IsShown() then ns.UI.Refresh() end
 end
 function handlers.BANKFRAME_CLOSED() ns.Bags.BankClosed() end
 -- The world is about to be rebuilt; the bags may read with items missing until well after it is

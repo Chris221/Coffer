@@ -3261,3 +3261,52 @@ test("events: the first load seeds the sales list from the log once", function()
   w2:login()
   eq(w2:db().sales, nil)
 end)
+
+test("events: the warband bank is read at login, on ACCOUNT_MONEY and at the bank", function()
+  for _, client in ipairs({ "retail", "forever" }) do
+    local w = new_world({ money = 1000, client = client })
+    w.warbandMoney = 123456
+    w:login()
+    local today = w.ns.DayKey(w.api.time())
+    eq(w:db().warbandGold[today], 123456, client .. ": read at login")
+    w.warbandMoney = 200000
+    w:fire("ACCOUNT_MONEY")
+    eq(w:db().warbandGold[today], 200000, client .. ": read on ACCOUNT_MONEY")
+    w.warbandMoney = 210000
+    w:fire("BANKFRAME_OPENED")
+    eq(w:db().warbandGold[today], 210000, client .. ": read at the bank")
+  end
+end)
+
+test("events: no warband bank, no reading", function()
+  for _, client in ipairs({ "era", "tbc", "mists" }) do
+    local w = new_world({ money = 1000, client = client })
+    w:login()
+    w:fire("ACCOUNT_MONEY")
+    eq(w:db().warbandGold, nil, client)
+  end
+end)
+
+-- At login the account's data may not have loaded yet, so a 0 there is not saved; once the game
+-- says the balance changed, or at the bank, 0 is a real balance.
+test("events: a 0 at login is not saved, a 0 on ACCOUNT_MONEY is", function()
+  local w = new_world({ money = 1000, client = "retail" })
+  w.warbandMoney = 0
+  w:login()
+  eq(w:db().warbandGold, nil)
+  w:fire("ACCOUNT_MONEY")
+  eq(w:db().warbandGold[w.ns.DayKey(w.api.time())], 0)
+  local b = new_world({ money = 1000, client = "forever" })
+  b.warbandMoney = 0
+  b:login()
+  eq(b:db().warbandGold, nil)
+  b:fire("BANKFRAME_OPENED")
+  eq(b:db().warbandGold[b.ns.DayKey(b.api.time())], 0)
+end)
+
+test("events: a missing balance is not saved", function()
+  local w = new_world({ money = 1000, client = "retail" })
+  w.warbandMoney = nil
+  w:login()
+  eq(w:db().warbandGold, nil)
+end)

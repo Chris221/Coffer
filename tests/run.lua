@@ -12,6 +12,7 @@ local FILES = {
   "test_query",
   "test_log",
   "test_sales",
+  "test_wealth",
   "test_alts",
   "test_chars",
   "test_events",
