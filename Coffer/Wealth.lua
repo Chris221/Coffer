@@ -131,27 +131,27 @@ function Wealth.Model(db, char)
   function m.before(day) return sum(day, "from") end
 
   -- The warband bank: the reading nearest after the day (else the last before it), carried to the day
-  -- over the warband transfers in between. W(D) = W(R) + net(<= R) - net(<= D) either way.
+  -- over the warband transfers in between. W(D) = W(R) + net(<= R) - net(<= D) either way. `plus`
+  -- (that date's transfers after some time, for an hour) is added before the floor: never below 0,
+  -- as a value under 0 only means some transfers were missed.
   local readings = {}
   for d in pairs(db.warbandGold or {}) do readings[#readings + 1] = d end
   table.sort(readings)
   m.hasWarband = #readings > 0
   local wS = series(wnet)
-  function m.warband(day)
+  function m.warband(day, plus)
     if not m.hasWarband then return nil end
     local r = readings[#readings]
     for _, d in ipairs(readings) do
       if d >= day then r = d; break end
     end
-    return db.warbandGold[r] + wS.upTo(r) - wS.upTo(day)
+    local w = db.warbandGold[r] + wS.upTo(r) - wS.upTo(day) + (plus or 0)
+    if w < 0 then w = 0 end
+    return w
   end
 
   -- The warband bank at the start of day: its end-of-day balance with that date's transfers undone.
-  function m.warbandBefore(day)
-    local w = m.warband(day)
-    if w == nil then return nil end
-    return w + (wnet[day] or 0)
-  end
+  function m.warbandBefore(day) return m.warband(day, wnet[day] or 0) end
 
   return m
 end
@@ -217,11 +217,10 @@ local function hourPoint(m, log, h, stop)
   local day = ns.DayKey(h)
   local total, by = m.gold(day)
   if not total then return nil end
-  local wb = m.warband(day)
-  local after = {}
+  local wbAfter, after = 0, {}
   for _, e in ipairs(log[day] or {}) do
     if e.t > stop then
-      if e.warband and wb then wb = wb + e.d end
+      if e.warband then wbAfter = wbAfter + e.d end
       if by[e.char] then
         total = total - e.d
         after[e.char] = (after[e.char] or 0) + e.d
@@ -231,6 +230,7 @@ local function hourPoint(m, log, h, stop)
   local byChar = {}
   for key, g in pairs(by) do byChar[key] = math.max(0, g - (after[key] or 0)) end
   total = math.max(0, total)
+  local wb = m.warband(day, wbAfter)
   local fmt = dateFn()
   return { label = fmt("%H:00", h), title = fmt(DAY_FORMAT .. " %H:00", h), chars = total, warband = wb,
            total = total + (wb or 0), byChar = byChar }

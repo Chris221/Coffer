@@ -371,6 +371,26 @@ test("wealth: the warband by the hour follows the transfers after it", function(
   eq(series.points[10].chars, 1400)
 end)
 
+test("wealth: the warband bank never shows below zero", function()
+  local db = newdb()
+  char(db, Ann, 1000)
+  local a = begin(db, Ann, at("20261217", 12))
+  rec(db, a, at("20261217", 12, 30), 200, "other")
+  local b = begin(db, Ann, at("20261218", 9))
+  rec(db, b, at("20261218", 10, 30), -500, "transfer", "warband")
+  ns.Wealth.Reading(db, 100, NOW)
+  local m = ns.Wealth.Model(db, nil)
+  eq(m.warband("20261218"), 100)
+  eq(m.warband("20261217"), 0)  -- worked back: 100 - 500
+  local week = ns.Wealth.Series(db, { range = "week", now = NOW })
+  eq(week.points[1].warband, 0)
+  eq(week.points[1].total, week.points[1].chars)
+  local today = ns.Wealth.Series(db, { range = "today", live = b.id, now = NOW })
+  eq(today.points[10].warband, 0)  -- 09:00 ends before the deposit
+  eq(today.points[10].total, today.points[10].chars)
+  eq(today.points[11].warband, 100)
+end)
+
 test("wealth: All characters points carry each character's gold", function()
   local db = newdb()
   char(db, Ann, 4000)
