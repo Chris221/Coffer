@@ -49,3 +49,34 @@ test("craft: a market-priced material makes the product estimated; several units
   eq(extra, { mc = 60, mest = true })
   eq(b.mats[1], { id = 2592, n = 3, copper = 120, how = "market" })
 end)
+
+-- One craft that makes several kinds of item (mass milling, a transmute with a bonus): the cost is
+-- shared by auction value when every item has a price, else by count. The split is a guess (mest).
+test("craft: one craft making several items splits its cost by auction value", function()
+  local p = C.New(10)
+  C.Use(p, 2320, { { o = "bought", n = 5, cost = 100 } }, price)        -- 500c
+  local shares = C.Split(p, { { id = 1, n = 3 }, { id = 2, n = 2 } },
+    function(id) return ({ [1] = 10, [2] = 60 })[id] end)               -- worth 30 and 120 of 150
+  eq({ shares[1].breakdown.cost, shares[2].breakdown.cost }, { 100, 400 })
+  eq(shares[1].extra, { mc = 33, mest = true })
+  eq(shares[2].extra, { mc = 200, mest = true })
+  eq({ shares[1].breakdown.n, shares[1].breakdown.others }, { 3, 1 })
+  eq(shares[2].breakdown.mats[1], { id = 2320, n = 5, copper = 500, how = "bought" })
+  truthy(C.Empty(p))
+end)
+
+test("craft: without a price for every item the cost splits by count, and rounding loses nothing", function()
+  local p = C.New(10)
+  C.Use(p, 2320, { { o = "bought", n = 1, cost = 100 } }, price)
+  local shares = C.Split(p, { { id = 1, n = 1 }, { id = 2, n = 1 }, { id = 3, n = 1 } },
+    function(id) return id == 1 and 50 or nil end)
+  eq({ shares[1].breakdown.cost, shares[2].breakdown.cost, shares[3].breakdown.cost }, { 33, 33, 34 })
+  eq(shares[3].extra, { mc = 34, mest = true })
+end)
+
+test("craft: an unpriced material still marks every share", function()
+  local p = C.New(10)
+  C.Use(p, 2318, { { o = "unknown", n = 1, est = true } }, nil)
+  local shares = C.Split(p, { { id = 1, n = 1 }, { id = 2, n = 1 } }, nil)
+  eq(shares[1].extra, { mc = 0, mest = true, mun = true })
+end)

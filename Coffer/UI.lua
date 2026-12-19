@@ -253,7 +253,13 @@ function UI.ItemTip(line, db, char, nameOf)
   end
   local craft = db and db.crafts and db.crafts[line.itemID]
   if craft and #(craft.mats or {}) > 0 then
-    add((craft.n or 1) > 1 and ("One craft (made " .. craft.n .. ") used:") or "One craft used:", 1, 0.82, 0)
+    local about = {}
+    if (craft.n or 1) > 1 then about[#about + 1] = "made " .. craft.n end
+    local others = craft.others or 0  -- other kinds of item the same craft made (Craft.Split)
+    if others > 0 then
+      about[#about + 1] = "along with " .. others .. (others == 1 and " other item" or " other items")
+    end
+    add("One craft" .. (#about > 0 and (" (" .. table.concat(about, ", ") .. ")") or "") .. " used:", 1, 0.82, 0)
     for _, m in ipairs(craft.mats) do
       add("  " .. m.n .. "× " .. (nameOf(m.id) or ("item:" .. m.id)) .. " "
         .. Money(math.floor(m.copper / math.max(m.n, 1))) .. " each (" .. (HOW[m.how] or tostring(m.how)) .. ")")
