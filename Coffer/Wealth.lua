@@ -222,7 +222,9 @@ local function hourPoints(m, log, first, stop)
   return points
 end
 
--- The picked session that started last, and the time it stopped.
+-- The picked session that started last, and the time it stopped. Only the session running on the
+-- logged-in character (opts.live) runs to now: Coffer closes a session only when its character logs
+-- in again, so an alt's last session stays open, and it stopped at its last activity.
 local function newestSession(db, opts, now)
   local sel = ns.Query.Select(db, { range = "session", char = opts.char, sessionID = opts.sessionID, now = now })
   local best
@@ -233,11 +235,9 @@ local function newestSession(db, opts, now)
     end
   end
   if not best then return nil end
-  local stop = best["end"]
-  if not stop then
-    if db.open and db.open[best.char] == best.id then stop = now else stop = best.last or best.start end
-  end
-  return best, math.max(stop, best.start)
+  local stop
+  if opts.live ~= nil and best.id == opts.live then stop = now else stop = best["end"] or best.last or best.start end
+  return best, math.max(math.min(stop, now), best.start)
 end
 
 -- The dates the range shows, oldest first, as { day, t, weekly }.
@@ -270,7 +270,8 @@ local function datePlan(m, range, now)
   return plan
 end
 
--- The points for the window's range: `opts = { range, char, sessionID, now }`.
+-- The points for the window's range: `opts = { range, char, sessionID, now, live }`, live being the
+-- id of the session running on the logged-in character (nil when there is none).
 function Wealth.Series(db, opts)
   opts = opts or {}
   local now = opts.now or timeFn()()

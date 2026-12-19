@@ -9,6 +9,7 @@ local UI, Wealth = ns.UI, ns.Wealth
 local GOLD = { 1, 0.82, 0 }
 local BLUE = { 0.25, 0.55, 1 }
 local LEFT = 64      -- room on the left for the high and low labels
+local RIGHT = 6      -- room after the last bar
 local BELOW = 18     -- room under the bars for the date labels
 local ABOVE = 4
 local GAP = 2        -- between bars
@@ -88,15 +89,17 @@ local function parts(panel)
     width = (width and width > 0) and width or self:GetWidth()
     height = (height and height > 0) and height or self:GetHeight()
     local plotH = math.max(1, height - BELOW - ABOVE)
-    local step = math.max(1, math.floor((width - 70) / n))
-    local bw = math.max(1, step - GAP)
+    -- The bars share the width right of the labels, however many there are: a step can be a
+    -- fraction of a pixel, and a bar is at least 1 px wide.
+    local step = math.max(1, width - LEFT - RIGHT) / n
+    local bw = math.max(1, math.floor(step) - GAP)
     local bottom, top, low, high = Wealth.Scale(points)
     local span = top - bottom
     for i, p in ipairs(points) do
       local bar = self.bars[i]
       if not bar then bar = newBar(self); self.bars[i] = bar end
       bar.point = p
-      local x = LEFT + (i - 1) * (bw + GAP)
+      local x = LEFT + (i - 1) * step
       bar:ClearAllPoints()
       bar:SetPoint("BOTTOMLEFT", self, "BOTTOMLEFT", x, BELOW)
       bar:SetSize(bw, plotH)
@@ -128,7 +131,7 @@ local function parts(panel)
     self.first:Show()
     if n > 1 then
       self.last:ClearAllPoints()
-      self.last:SetPoint("BOTTOMRIGHT", self, "BOTTOMLEFT", LEFT + n * (bw + GAP) - GAP, 0)
+      self.last:SetPoint("BOTTOMRIGHT", self, "BOTTOMLEFT", LEFT + (n - 1) * step + bw, 0)
       self.last:SetText(points[n].label or "")
       self.last:Show()
     else
@@ -139,7 +142,9 @@ end
 
 local function draw(ctx, panel)
   parts(panel)
-  panel.series = Wealth.Series(ctx.db, { range = ctx.range, char = ctx.char, sessionID = ctx.sessionID })
+  local live = ns.state and ns.state.session
+  panel.series = Wealth.Series(ctx.db, { range = ctx.range, char = ctx.char, sessionID = ctx.sessionID,
+                                         live = live and live.id })
   panel.allChars = ctx.char == nil
   panel:Layout()
   if #panel.series.points == 0 then return nil end

@@ -7,6 +7,15 @@ local M = { made = {} }  -- made: every stub created since withFrameApi began, t
 
 local function stub(kind)
   local o = { kind = kind, shown = kind ~= "frame-hidden", scripts = {}, text = nil }
+  -- The last SetPoint call as o.anchor = { point, x, y } (no frame kept, so eq on frames still ends).
+  o.SetPoint = function(self, point, ...)
+    local nums = {}
+    for i = 1, select("#", ...) do
+      local v = select(i, ...)
+      if type(v) == "number" then nums[#nums + 1] = v end
+    end
+    self.anchor = { point = point, x = nums[1] or 0, y = nums[2] or 0 }
+  end
   M.made[#M.made + 1] = o
   return setmetatable(o, { __index = function(_, k)
     return function() return nil end  -- any other widget method: a no-op

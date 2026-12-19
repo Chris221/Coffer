@@ -921,6 +921,41 @@ test("frame: hovering a bar shows its date, total, warband and characters", func
   end)
 end)
 
+-- Every shown bar ends inside the panel: its left edge plus its width.
+local function barsInside(panel, bars)
+  local width = panel:GetWidth()
+  for i, b in ipairs(bars) do
+    local right = b.anchor.x + b:GetWidth()
+    truthy(b.anchor.x >= 0 and right <= width, "bar " .. i .. " of " .. #bars .. " ends at " .. right .. " in " .. width)
+  end
+end
+
+local function hourOf(t)
+  local x = os.date("*t", t)
+  return os.time({ year = x.year, month = x.month, day = x.day, hour = x.hour, min = 0, sec = 0 })
+end
+
+test("frame: Session with an alt picked shows that alt's last session only, inside the panel", function()
+  wealthWorld(function(w, UI, d, s)
+    local b = d.sessions[d.open["Bob-Realm"]]
+    truthy(b and b.id ~= s.id and b["end"] == nil, "Bob's last session is still open")
+    UI.state.range, UI.state.who = "session", "Bob-Realm"
+    UI.Refresh()
+    local panel = UI.frame.panels.wealth
+    local bars = shownBars(panel)
+    eq(#bars, math.floor((hourOf(b.last) - hourOf(b.start)) / 3600) + 1)
+    eq(bars[1].point.label, os.date("%H:00", b.start))
+    barsInside(panel, bars)
+    -- the session running now, ten days on: hundreds of hours, all inside the panel
+    UI.state.who = "me"
+    w:wait(10 * 86400)
+    UI.Refresh()
+    bars = shownBars(panel)
+    truthy(#bars > 200, "hours of the live session, got " .. #bars)
+    barsInside(panel, bars)
+  end)
+end)
+
 test("frame: Wealth with no gold history says so", function()
   wealthWorld(function(w, UI, d)
     for _, c in pairs(d.chars) do c.lastMoney = nil end
