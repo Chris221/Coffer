@@ -330,7 +330,8 @@ end
 
 -- Vendor purchases a loss paid for. The client can read two charges as one money change, and a
 -- pickup put back (or a refused buy) charges nothing, so the loss takes the earliest run of
--- queued clicks whose charges add up to it, and clicks before that run are dropped. Returns
+-- queued clicks whose charges add up to it (each between its lo and hi: a bulk buy can come in
+-- under the listed price, Hooks.lua captureBuy), and clicks before that run are dropped. Returns
 -- (purchase, parts): one item as { id, n }, or several as parts { { id, n, paid } } in order. No
 -- run adds up: the oldest click as before, its count from its unit cost.
 local function vendorPaid(loss)
@@ -339,27 +340,36 @@ local function vendorPaid(loss)
     if now() - e.at <= QUEUE_AGE then live[#live + 1] = e end
   end
   for i = 1, #live do
-    local sum = 0
+    local lo, hi = 0, 0
     for j = i, #live do
-      sum = sum + live[j].paid
-      if sum == loss then
+      lo, hi = lo + live[j].lo, hi + live[j].hi
+      if loss >= lo and loss <= hi then
         local parts, byID = {}, {}
         for k = i, j do
           local e = live[k]
           local p = byID[e.id]
           if not p then
-            p = { id = e.id, n = 0, paid = 0 }
+            p = { id = e.id, n = 0, lo = 0, hi = 0 }
             byID[e.id], parts[#parts + 1] = p, p
           end
-          p.n, p.paid = p.n + e.n, p.paid + e.paid
+          p.n, p.lo, p.hi = p.n + e.n, p.lo + e.lo, p.hi + e.hi
+        end
+        -- Each item at its listed price, less the discount the charge shows, taken first from the
+        -- items with the most room for it (the bulk buys).
+        local over, order = hi - loss, {}
+        for k, p in ipairs(parts) do order[k] = p end
+        table.sort(order, function(a, b) return a.hi - a.lo > b.hi - b.lo end)
+        for _, p in ipairs(order) do
+          local take = math.min(over, p.hi - p.lo)
+          p.paid, over = p.hi - take, over - take
         end
         state.vendorBuys = { unpack(live, j + 1) }
-        probe(string.format("vendor charge %d: %d clicks, %d items, %d clicks dropped", loss, j - i + 1,
-          #parts, i - 1))
+        probe(string.format("vendor charge %d (listed %d): %d clicks, %d items, %d clicks dropped", loss, hi,
+          j - i + 1, #parts, i - 1))
         if #parts == 1 then return { id = parts[1].id, n = parts[1].n } end
         return nil, parts
       end
-      if sum > loss then break end
+      if lo > loss then break end
     end
   end
   local e = table.remove(live, 1)
