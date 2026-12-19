@@ -438,7 +438,7 @@ local CMAP = {
 
 ## In-game checklist (for the PR)
 
-Load the branch: point the five `Interface\AddOns\Coffer` junctions at `C:\Users\Chris\Documents\GitHub\Coffer-leaderboard\Coffer`, then `/reload` each client. On each of the five clients:
+Load the branch: point the five `Interface\AddOns\Coffer` junctions at `C:\Users\Chris\Documents\GitHub\Coffer-leaderboard\Coffer`, then fully restart each client (exit and start the game again). The branch adds files to `Coffer.toc`, which the game reads only at startup, so a `/reload` would not load them. On each of the five clients:
 
 - [ ] **Tabs:** at the smallest window size, all eight tabs sit inside the window, Board is last, and every label reads whole. If one is cut short, say which client: the fix would be a wider minimum window.
 - [ ] **Farming puts you on the board:** farm one activity (herbs, ore, skins, fish or mobs) for at least 30 minutes.
