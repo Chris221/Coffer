@@ -1,0 +1,355 @@
+local _, ns = ...
+
+-- Coffer's page in the game's Options -> AddOns list: registration, opening, and the thousands
+-- separator. Registered at ADDON_LOADED (nothing is built when the file loads); the widgets are
+-- built on the page's first show. Reads the game through _G, like UI.lua.
+local Options = {}
+ns.Options = Options
+
+-- The dropdown's entries, in order. A nil sep (Game's own) follows LARGE_NUMBER_SEPARATOR.
+Options.SEPARATORS = {
+  { key = "game", label = "Game's own" },
+  { key = "none", sep = "", label = "None" },
+  { key = "comma", sep = ",", label = "Comma" },
+  { key = "period", sep = ".", label = "Period" },
+  { key = "space", sep = " ", label = "Space" },
+  { key = "apostrophe", sep = "'", label = "Apostrophe" },
+}
+
+-- What the game groups digits with; "" when the client has none.
+function Options.GameSeparator()
+  local sep = _G.LARGE_NUMBER_SEPARATOR
+  if type(sep) == "string" then return sep end
+  return ""
+end
+
+-- The separator in force: the saved choice, else the game's own.
+function Options.Separator(db)
+  local saved = db and db.settings and db.settings.separator
+  if saved ~= nil then return saved end
+  return Options.GameSeparator()
+end
+
+-- "Comma (12,345g)": the label, then 12345 grouped with that entry's separator.
+function Options.EntryText(entry)
+  local sep = entry.sep
+  if sep == nil then sep = Options.GameSeparator() end
+  return entry.label .. " (12" .. sep .. "345g)"
+end
+
+-- Save a choice (nil = Game's own), hand it to Format, and redraw the window if it is built.
+function Options.SetSeparator(db, sep)
+  db.settings.separator = sep
+  ns.Format.SetSeparator(Options.Separator(db))
+  if ns.UI and ns.UI.Refresh then ns.UI.Refresh() end
+end
+
+local function db() return ns.Events and ns.Events.db() end
+
+-- The dropdown entry the saved choice names (Game's own when none, or one no longer in the list).
+local function currentEntry(d)
+  local saved = d and d.settings and d.settings.separator
+  if saved ~= nil then
+    for _, entry in ipairs(Options.SEPARATORS) do
+      if entry.sep == saved then return entry end
+    end
+  end
+  return Options.SEPARATORS[1]
+end
+
+local function chooseEntry(entry)
+  local d = db()
+  if not d then return end
+  d.settings = d.settings or {}
+  Options.SetSeparator(d, entry.sep)
+  Options.RefreshPanel()
+end
+
+-- The six radios, for the template dropdown and for the MenuUtil menu.
+local function fillMenu(root)
+  for _, entry in ipairs(Options.SEPARATORS) do
+    root:CreateRadio(Options.EntryText(entry), function() return currentEntry(db()) == entry end,
+      function() chooseEntry(entry) end)
+  end
+end
+
+-- Delete one character's records, then put the window and the page right. False when it refuses
+-- (the logged-in or an unknown character).
+function Options.DeleteCharacter(key)
+  local d = db()
+  if not (d and ns.Chars) then return false end
+  -- Without the logged-in key nothing says which character must stay.
+  local current = ns.state and ns.state.charKey
+  if current == nil then return false end
+  if not ns.Chars.Delete(d, key, current) then return false end
+  if ns.UI and ns.UI.ForgetCharacter then ns.UI.ForgetCharacter(key) end
+  Options.RefreshPanel()
+  return true
+end
+
+local DELETE_TEXT = "Delete all of Coffer's data for %s?\nIts sessions and totals leave All characters too, "
+  .. "including what it gathered for your other characters to sell. This can't be undone."
+
+-- Ask before deleting. Without StaticPopup_Show nothing is deleted.
+function Options.ConfirmDelete(key)
+  local show, dialogs = _G.StaticPopup_Show, _G.StaticPopupDialogs
+  if not (show and dialogs) then return end
+  if not dialogs.COFFER_DELETE_CHARACTER then
+    dialogs.COFFER_DELETE_CHARACTER = {
+      text = DELETE_TEXT,
+      button1 = "Delete",
+      button2 = "Cancel",
+      OnAccept = function(_, data) Options.DeleteCharacter(data) end,
+      hideOnEscape = true,
+      timeout = 0,
+      whileDead = true,
+      showAlert = true,
+      preferredIndex = 3,  -- keeps the popup off the slots other addons' popups can taint
+    }
+  end
+  show("COFFER_DELETE_CHARACTER", key, nil, key)
+end
+
+local ROW_H = 24
+
+local function addonVersion()
+  local get = (_G.C_AddOns and _G.C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
+  return get and get("Coffer", "Version") or nil
+end
+
+local function buildCheck(panel)
+  local check = _G.CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+  check:SetPoint("TOPLEFT", 16, -52)
+  local label = check.Text or check.text
+  if not label then
+    label = check:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    label:SetPoint("LEFT", check, "RIGHT", 4, 0)
+  end
+  label:SetText("Show minimap button")
+  Options.checkLabel = label
+  check:SetScript("OnClick", function(self)
+    if ns.UI and ns.UI.SetMinimapShown then ns.UI.SetMinimapShown(self:GetChecked() and true or false) end
+    Options.RefreshPanel()
+  end)
+  return check
+end
+
+-- The dropdown, of the best kind the client has: template, MenuUtil menu, or stepping button.
+local function buildDropdown(panel)
+  local CreateFrame = _G.CreateFrame
+  local xml = _G.C_XMLUtil
+  if xml and xml.GetTemplateInfo and xml.GetTemplateInfo("WowStyle1DropdownTemplate") then
+    local dd = CreateFrame("DropdownButton", nil, panel, "WowStyle1DropdownTemplate")
+    dd:SetWidth(220)
+    dd:SetupMenu(function(_, root) fillMenu(root) end)
+    dd.kind = "template"
+    return dd
+  end
+  local btn = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+  btn:SetSize(220, 24)
+  local MenuUtil = _G.MenuUtil
+  if MenuUtil and MenuUtil.CreateContextMenu then
+    btn.kind = "menu"
+    btn:SetScript("OnClick", function(self)
+      MenuUtil.CreateContextMenu(self, function(_, root) fillMenu(root) end)
+    end)
+  else
+    btn.kind = "step"
+    btn:SetScript("OnClick", function()
+      local current = currentEntry(db())
+      for i, entry in ipairs(Options.SEPARATORS) do
+        if entry == current then
+          chooseEntry(Options.SEPARATORS[i % #Options.SEPARATORS + 1])
+          return
+        end
+      end
+    end)
+  end
+  return btn
+end
+
+-- Create the page's widgets, once (the first time the page is shown).
+function Options.Build()
+  local panel, CreateFrame = Options.panel, _G.CreateFrame
+  if not (panel and CreateFrame) then return end
+
+  local title = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+  title:SetPoint("TOPLEFT", 16, -16)
+  local version = addonVersion()
+  title:SetText(version and ("Coffer " .. version) or "Coffer")
+
+  Options.check = buildCheck(panel)
+
+  local sepLabel = panel:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+  sepLabel:SetPoint("TOPLEFT", Options.check, "BOTTOMLEFT", 4, -14)
+  sepLabel:SetText("Thousands separator")
+  Options.dropdown = buildDropdown(panel)
+  Options.dropdown:SetPoint("LEFT", sepLabel, "RIGHT", 12, 0)
+
+  Options.resetButton = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+  Options.resetButton:SetSize(220, 24)
+  Options.resetButton:SetPoint("TOPLEFT", sepLabel, "BOTTOMLEFT", 0, -16)
+  Options.resetButton:SetText("Reset window size and position")
+  Options.resetButton:SetScript("OnClick", function() ns.Events.ResetWindow() end)
+
+  local heading = panel:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+  heading:SetPoint("TOPLEFT", Options.resetButton, "BOTTOMLEFT", 0, -20)
+  heading:SetText("Characters")
+  local help = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+  help:SetPoint("TOPLEFT", heading, "BOTTOMLEFT", 0, -4)
+  help:SetText("Delete a character's Coffer data, for characters you renamed or deleted.")
+
+  Options.scroll = CreateFrame("ScrollFrame", nil, panel, "UIPanelScrollFrameTemplate")
+  Options.scroll:SetPoint("TOPLEFT", help, "BOTTOMLEFT", 0, -8)
+  Options.scroll:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -32, 12)
+  Options.content = CreateFrame("Frame", nil, Options.scroll)
+  Options.content:SetSize(400, ROW_H)
+  Options.scroll:SetScrollChild(Options.content)
+  -- The scroll frame says its own width once laid out, and again when the settings window resizes.
+  local function follow(_, width)
+    if width and width > 0 then Options.content:SetWidth(width) end
+  end
+  if Options.scroll.HookScript then
+    Options.scroll:HookScript("OnSizeChanged", follow)
+  else
+    Options.scroll:SetScript("OnSizeChanged", follow)
+  end
+  Options.rows = {}
+end
+
+local function makeRow(i)
+  local frame = _G.CreateFrame("Frame", nil, Options.content)
+  frame:SetHeight(ROW_H)
+  frame:SetPoint("TOPLEFT", Options.content, "TOPLEFT", 0, -(i - 1) * ROW_H)
+  frame:SetPoint("TOPRIGHT", Options.content, "TOPRIGHT", 0, -(i - 1) * ROW_H)
+  local label = frame:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+  label:SetPoint("LEFT", 4, 0)
+  local delete = _G.CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+  delete:SetSize(70, 22)
+  delete:SetPoint("RIGHT", -4, 0)
+  delete:SetText("Delete")
+  local row = { frame = frame, label = label, delete = delete }
+  delete:SetScript("OnClick", function() if row.key then Options.ConfirmDelete(row.key) end end)
+  return row
+end
+
+local function refreshRows(d)
+  local current = ns.state and ns.state.charKey
+  local list = ns.Chars.List(d, current)
+  local rows = Options.rows
+  for i, entry in ipairs(list) do
+    local row = rows[i] or makeRow(i)
+    rows[i] = row
+    row.key = entry.key
+    row.label:SetText(entry.current and (entry.key .. " (logged in)") or entry.key)
+    if entry.current or current == nil then row.delete:Hide() else row.delete:Show() end
+    row.frame:Show()
+  end
+  for i = #list + 1, #rows do
+    rows[i].key = nil
+    rows[i].frame:Hide()
+  end
+  local width = Options.scroll:GetWidth()
+  if width and width > 0 then Options.content:SetWidth(width) end
+  Options.content:SetHeight(math.max(#list, 1) * ROW_H)
+end
+
+-- Sync the widgets to the saved data: the minimap box, the dropdown's text, the character rows.
+function Options.RefreshPanel()
+  if not Options.check then return end
+  local shown = ns.UI and ns.UI.MinimapShown and ns.UI.MinimapShown()
+  if shown == nil then
+    Options.check:Disable()
+    Options.check:SetChecked(false)
+  else
+    Options.check:Enable()
+    Options.check:SetChecked(shown)
+  end
+  -- Disable() may leave the label's colour alone, so set it.
+  local label = Options.checkLabel
+  if label and label.SetTextColor then
+    if shown == nil then label:SetTextColor(0.5, 0.5, 0.5) else label:SetTextColor(1, 1, 1) end
+  end
+  local d = db()
+  if not d then return end
+  local dd = Options.dropdown
+  if dd.kind == "template" then
+    if dd.GenerateMenu then dd:GenerateMenu() end
+  else
+    dd:SetText(Options.EntryText(currentEntry(d)))
+  end
+  refreshRows(d)
+end
+
+local built = false
+local function onShow()
+  if not built then
+    built = true
+    Options.Build()
+  end
+  Options.RefreshPanel()
+end
+
+local registered = false
+
+-- Create the page and register it: "settings" (the Settings canvas layout), "legacy"
+-- (InterfaceOptions), or nil when the client has neither or no CreateFrame. Runs once.
+function Options.Register()
+  if registered then return Options.mode end
+  registered = true
+  local settings = _G.Settings
+  -- A mode needs every call it makes: a client with only part of an API gets the other mode or none.
+  local canvas = type(settings) == "table" and settings.RegisterCanvasLayoutCategory
+    and settings.RegisterAddOnCategory and settings.OpenToCategory and settings.RegisterCanvasLayoutCategory
+  local legacy = _G.InterfaceOptions_AddCategory and _G.InterfaceOptionsFrame_OpenToCategory
+    and _G.InterfaceOptions_AddCategory
+  if not _G.CreateFrame or not (canvas or legacy) then return nil end
+  local panel = _G.CreateFrame("Frame", "CofferOptionsPanel")
+  -- CreateFrame returns a shown frame; hidden, the game's Show fires OnShow on the first visit.
+  panel:Hide()
+  panel.name = "Coffer"
+  panel:SetScript("OnShow", onShow)
+  panel.OnRefresh = onShow  -- the settings window calls this on every display
+  Options.panel = panel
+  if canvas then
+    local category = canvas(panel, "Coffer")
+    settings.RegisterAddOnCategory(category)
+    Options.category = category
+    Options.mode = "settings"
+  else
+    legacy(panel)
+    Options.mode = "legacy"
+  end
+  return Options.mode
+end
+
+function Options.Available()
+  return Options.mode ~= nil
+end
+
+-- Open the page. Says why and returns false in combat or when the client has no settings page.
+function Options.Open()
+  local combat = _G.InCombatLockdown
+  if combat and combat() then
+    ns.Events.Say("Coffer: settings can't open in combat.")
+    return false
+  end
+  if not Options.Available() then
+    ns.Events.Say("Coffer: settings aren't available on this client.")
+    return false
+  end
+  if Options.mode == "settings" then
+    _G.Settings.OpenToCategory(Options.category:GetID())
+  else
+    -- The old frame opens to the wrong page the first time; calling twice is the usual cure.
+    _G.InterfaceOptionsFrame_OpenToCategory(Options.panel)
+    _G.InterfaceOptionsFrame_OpenToCategory(Options.panel)
+  end
+  return true
+end
+
+-- At ADDON_LOADED: apply the saved separator, then register the page.
+function Options.Setup(db)
+  ns.Format.SetSeparator(Options.Separator(db))
+  Options.Register()
+end

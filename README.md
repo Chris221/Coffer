@@ -11,7 +11,7 @@ Retail (Midnight), Mists of Pandaria Classic, Classic Era (also Hardcore and Sea
 
 ## The window
 
-Type `/coffer`, click the chest on the minimap, or (on Retail and Forever) click Coffer in the addon compartment to open it. Hover the minimap button for this session's earnings at a glance. Pick Session, Today, Week or All time along the top, and this character or all characters from the button at the top right.
+Type `/coffer`, click the chest on the minimap, or (on Retail and Forever) click Coffer in the addon compartment to open it. Hover the minimap button for this session's earnings at a glance. Pick Session, Today, Week or All time along the top, and this character or all characters from the button at the top right. Drag the bottom-right corner to resize the window; it remembers its size, and the cards and lists reflow to fit.
 
 - Four cards along the top show **Earned**, **Spent**, **Cash net** and gold **Per hour**, with active time, cash in and any transfers in a line underneath.
 - The **Earned** tab is a meter: one coloured bar per activity (herbing, mining, mob drops, quests, looted coin and so on) with its icon, its gold and its share of what you earned, longest bar first. Hover a bar to see where the gold came in (for example "AH 8g 10s, vendor 2g 15s") and how many of its items are still unsold or listed; click it to see its items. Money that no activity explains (gold mailed or traded to you by other players, auction deposits returned with a sale, outbid refunds) is its own **Other income** bar.
@@ -35,6 +35,15 @@ Gold you move between your own characters by mail or trade shows as a transfer u
 
 Time spent AFK, or more than 5 minutes after your last money change, loot or spellcast, is left out of a session's active time so gold per hour isn't dragged down by it.
 
+## Settings
+
+Open Options → AddOns → Coffer, type `/coffer settings`, click the gear on the window's title bar, or right-click the minimap button or the addon compartment entry. The page has:
+
+- **Show minimap button** to show or hide the minimap button.
+- **Thousands separator** to pick how gold is written: the game's own, none, comma, period, space or apostrophe. Each choice shows an example.
+- **Reset window size and position**, which puts the window back in the middle of the screen at its default size. `/coffer reset ui` does the same, and neither touches your totals or your other settings.
+- **Characters**, a list of every character Coffer knows. **Delete** removes one character's data, for characters you renamed or deleted. It asks first, and it can't be undone.
+
 ## Commands
 
 | Command | What it does |
@@ -43,7 +52,8 @@ Time spent AFK, or more than 5 minutes after your last money change, loot or spe
 | `/coffer alt add <Name[-Realm]>` | Count gold moved to this character as a transfer (no realm: your current realm) |
 | `/coffer alt remove <Name[-Realm]>` | Forget an alt |
 | `/coffer alt list` | List the alts Coffer knows |
-| `/coffer reset ui` | Put the window back in the middle of the screen |
+| `/coffer settings` | Open Coffer's settings (also `options`, `config`) |
+| `/coffer reset ui` | Put the window back in the middle of the screen at its default size |
 | `/coffer minimap` | Show or hide the minimap button |
 | `/coffer help` | List the commands |
 | `/coffer bug` | Open Snag's report box with Coffer's recent activity, to paste at bugs.chrissiena.com |

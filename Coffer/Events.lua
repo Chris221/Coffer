@@ -111,6 +111,7 @@ local function say(msg)
   local f = E.api.DEFAULT_CHAT_FRAME
   if f then f:AddMessage(msg) else print(msg) end
 end
+E.Say = say
 
 -- Print a probe line and keep it in CofferDB.probe (newest last, capped) for reading after logout.
 local function probe(text)
@@ -651,6 +652,7 @@ function handlers.ADDON_LOADED(addon)
   E.api.CofferDB = ns.InitDB(E.api.CofferDB or {})
   registerContext()
   if ns.UI and ns.UI.SetupMinimap then ns.UI.SetupMinimap() end
+  if ns.Options and ns.Options.Setup then ns.Options.Setup(E.api.CofferDB) end
 end
 
 handlers.LOOT_READY = handleLoot
@@ -803,6 +805,7 @@ local HELP = {
   "  /coffer alt list - list known alts",
   "  /coffer reset ui - put the window back in the middle",
   "  /coffer minimap - show or hide the minimap button",
+  "  /coffer settings - open Coffer's settings (also options, config)",
   "  /coffer bug - report something Coffer got wrong (needs Snag)",
   "  /coffer probe [dump] - debug output for loot and money events",
   "  /coffer help - this list",
@@ -817,6 +820,14 @@ function commands.minimap()
   if shown == nil then say("Coffer: the minimap button is not available.") return end
   say("Coffer: minimap button " .. (shown and "shown" or "hidden") .. ".")
 end
+
+local function openSettings()
+  if ns.Options and ns.Options.Open then ns.Options.Open()
+  else say("Coffer: settings aren't available on this client.") end
+end
+commands.settings = openSettings
+commands.options = openSettings
+commands.config = openSettings
 
 function commands.help()
   for _, line in ipairs(HELP) do say(line) end
@@ -854,12 +865,17 @@ function commands.alt(rest)
   end
 end
 
-function commands.reset(rest)
-  if (rest or ""):lower() ~= "ui" then return commands.help() end
+-- Forget the saved window size and position and put the window back (also the page's button).
+function E.ResetWindow()
   local d = db()
   if d then d.ui = nil end
   if ns.UI and ns.UI.Reset then ns.UI.Reset() end
-  say("Coffer: window position reset.")
+  say("Coffer: window size and position reset.")
+end
+
+function commands.reset(rest)
+  if (rest or ""):lower() ~= "ui" then return commands.help() end
+  E.ResetWindow()
 end
 
 local function slash(msg)
