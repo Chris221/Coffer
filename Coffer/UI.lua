@@ -848,7 +848,9 @@ local function buildTabBar(f)
     b.value = t.key
     out[i] = b
   end
-  if _G.PanelTemplates_SetNumTabs then _G.PanelTemplates_SetNumTabs(f, #out) end
+  -- The PanelTemplates_* functions work on the tab templates' textures; plain buttons have none.
+  f.tabTemplated = not plain
+  if not plain and _G.PanelTemplates_SetNumTabs then _G.PanelTemplates_SetNumTabs(f, #out) end
   if not plain and _G.PanelTemplates_TabResize then
     for _, b in ipairs(out) do _G.PanelTemplates_TabResize(b, 0) end
   end
@@ -1109,7 +1111,7 @@ function UI.Refresh()
     if run then b:Hide() else b:Show() end
     if b.value == cur.range then b:LockHighlight() else b:UnlockHighlight() end  -- lit = the current choice
   end
-  if _G.PanelTemplates_SetTab then
+  if f.tabTemplated and _G.PanelTemplates_SetTab then
     _G.PanelTemplates_SetTab(f, tabIndex(cur.tab))
   else
     for _, b in ipairs(f.tabBar) do

@@ -318,6 +318,7 @@ test("frame: PanelTemplates select the current tab where the client has them", f
     PanelTemplates_SetNumTabs = function(f, n) f.numTabs = n end,
     PanelTemplates_SetTab = function(f, i) sets[#sets + 1] = { f, i } end,
     PanelTemplates_TabResize = function() end,
+    GetBuildInfo = function() return "x", "1", "d", 120107 end,
   }
   openWindow(extra, nil, function(o)
     eq(sets[#sets][1], o.UI.frame)
@@ -388,5 +389,22 @@ test("frame: the clamp includes the tabs where the client can", function()
   end }
   openWindow(extra, nil, function()
     truthy(insets and insets[4] < 0, "negative bottom inset")
+  end)
+end)
+
+test("frame: plain tab buttons never get the PanelTemplates calls", function()
+  local calls = 0
+  local function count() calls = calls + 1 end
+  local extra = { PanelTemplates_SetNumTabs = count, PanelTemplates_SetTab = count, PanelTemplates_TabResize = count }
+  openWindow(extra, nil, function(o)
+    eq(calls, 0)
+    o.f.tabBar[2].scripts.OnClick()
+    eq(calls, 0)
+    local lit = {}
+    for _, b in ipairs(o.f.tabBar) do
+      b.LockHighlight = function() lit[b.value] = true end
+    end
+    o.UI.Refresh()
+    eq(lit, { spent = true })
   end)
 end)
