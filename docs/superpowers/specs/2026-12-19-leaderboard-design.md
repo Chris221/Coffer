@@ -1,6 +1,6 @@
 # Coffer leaderboard: design
 
-Date: 2026-12-19. Status: for Chris's review (builder check done; its three questions settled as
+Date: 2026-12-19. Status: approved by Chris on 2026-12-19 (builder check done; its three questions settled as
 Claude's calls, marked below).
 
 ## Intent
