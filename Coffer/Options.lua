@@ -111,6 +111,7 @@ function Options.ConfirmDelete(key)
 end
 
 local ROW_H = 24
+local LABEL_GOLD = { 1, 0.82, 0 }  -- GameFontNormal's gold, when the label's colour can't be read
 
 local function addonVersion()
   local get = (_G.C_AddOns and _G.C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
@@ -127,6 +128,10 @@ local function buildCheck(panel)
   end
   label:SetText("Show minimap button")
   Options.checkLabel = label
+  -- The label's own colour, to put back when the box is enabled again after being greyed.
+  local r, g, b
+  if label.GetTextColor then r, g, b = label:GetTextColor() end
+  Options.checkColor = r and { r, g, b } or LABEL_GOLD
   check:SetScript("OnClick", function(self)
     if ns.UI and ns.UI.SetMinimapShown then ns.UI.SetMinimapShown(self:GetChecked() and true or false) end
     Options.RefreshPanel()
@@ -265,10 +270,15 @@ function Options.RefreshPanel()
     Options.check:Enable()
     Options.check:SetChecked(shown)
   end
-  -- Disable() may leave the label's colour alone, so set it.
+  -- Disable() may leave the label's colour alone, so grey it, and give it its own colour back after.
   local label = Options.checkLabel
   if label and label.SetTextColor then
-    if shown == nil then label:SetTextColor(0.5, 0.5, 0.5) else label:SetTextColor(1, 1, 1) end
+    if shown == nil then
+      label:SetTextColor(0.5, 0.5, 0.5)
+    else
+      local c = Options.checkColor or LABEL_GOLD
+      label:SetTextColor(c[1], c[2], c[3])
+    end
   end
   local d = db()
   if not d then return end

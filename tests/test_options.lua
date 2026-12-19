@@ -450,20 +450,51 @@ test("panel: with no character key nothing can be deleted", function()
   end)
 end)
 
-test("panel: the minimap label is grey while its box is disabled, normal when enabled", function()
-  pageWorld({}, function(w)
+-- A label that keeps its colour as the game does: GetTextColor returns the last one set, starting
+-- from the template's colour.
+local function colouredLabels(r, g, b)
+  return { onFrame = function(f)
+    local make = f.CreateFontString
+    f.CreateFontString = function(self, ...)
+      local s = make(self, ...)
+      s.colors, s.color = {}, { r, g, b }
+      s.GetTextColor = function(fs) return fs.color[1], fs.color[2], fs.color[3], 1 end
+      s.SetTextColor = function(fs, cr, cg, cb)
+        fs.color = { cr, cg, cb }
+        fs.colors[#fs.colors + 1] = fs.color
+      end
+      return s
+    end
+  end }
+end
+
+test("panel: the minimap label is grey while its box is disabled, its own colour when enabled", function()
+  pageWorld(colouredLabels(1, 0.82, 0), function(w)
     local O = w.ns.Options
-    local label
     w.ns.UI.MinimapShown = function() return nil end
     O.panel:Show()
-    label = O.check.Text
+    local label = O.check.Text
+    O.RefreshPanel()
+    eq(label.colors[#label.colors], { 0.5, 0.5, 0.5 })
+    w.ns.UI.MinimapShown = function() return true end
+    O.RefreshPanel()
+    eq(label.colors[#label.colors], { 1, 0.82, 0 })
+  end)
+end)
+
+test("panel: a minimap label with no colour to read goes back to the game's gold", function()
+  pageWorld({}, function(w)
+    local O = w.ns.Options
+    w.ns.UI.MinimapShown = function() return nil end
+    O.panel:Show()
+    local label = O.check.Text
     local colors = {}
     label.SetTextColor = function(_, r, g, b) colors[#colors + 1] = { r, g, b } end
     O.RefreshPanel()
     eq(colors[#colors], { 0.5, 0.5, 0.5 })
     w.ns.UI.MinimapShown = function() return true end
     O.RefreshPanel()
-    eq(colors[#colors], { 1, 1, 1 })
+    eq(colors[#colors], { 1, 0.82, 0 })
   end)
 end)
 
