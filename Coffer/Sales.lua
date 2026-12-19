@@ -51,3 +51,112 @@ function Sales.Seed(db)
   db.salesSeeded = true
   return true
 end
+
+-- How far back the reading stops for the ranges that name days (the margin covers any zone offset).
+local BACK = { today = 2 * 86400, week = 8 * 86400 }
+
+local function timeNow()
+  if type(_G.time) == "function" then return _G.time() end
+  return os.time()
+end
+
+-- The dated sales a view covers, newest first (equal times: the later entry first).
+local function datedSales(db, opts, sel)
+  local range = opts.sessionID and "session" or (opts.range or "all")
+  local stop
+  if range == "session" then
+    for id in pairs(sel.ids) do
+      local s = db.sessions[id]
+      if s and s.start and (not stop or s.start < stop) then stop = s.start end
+    end
+  elseif BACK[range] then
+    stop = (opts.now or timeNow()) - BACK[range]
+  end
+  local out, keys = {}, {}
+  local list = db.sales or {}
+  for i = #list, 1, -1 do
+    local sale = list[i]
+    if stop and sale.t < stop then break end
+    if not opts.char or sale.c == opts.char then
+      local ok = true
+      if range == "session" then
+        ok = sel.ids[sale.sid]
+      elseif BACK[range] then
+        -- Every zone offset is a multiple of 15 minutes, so a local date holds within a step.
+        local step = math.floor(sale.t / 900)
+        local day = keys[step]
+        if not day then day = ns.DayKey(sale.t); keys[step] = day end
+        ok = sel.include(day)
+      end
+      if ok then out[#out + 1] = sale end
+    end
+  end
+  return out
+end
+
+-- One row per item for a range and character: totals from the daily totals, the low-high range and
+-- profit from the dated sales. Sorted by net total, highest first.
+function Sales.View(db, opts)
+  opts = opts or {}
+  local sel = ns.Query.Select(db, opts)
+  local rows, byItem = {}, {}
+  local function rowFor(item)
+    local row = byItem[item]
+    if not row then
+      row = { item = item, n = 0, copper = 0, sales = {} }
+      byItem[item] = row
+      rows[#rows + 1] = row
+    end
+    return row
+  end
+  for _, b in ipairs(sel.list) do
+    local inc = b.cash and b.cash["in"]
+    for _, chans in pairs(inc and inc.ah or {}) do
+      for item, cell in pairs(chans) do
+        local row = rowFor(item)
+        row.n = row.n + (cell.n or 0)
+        row.copper = row.copper + (cell.copper or 0)
+      end
+    end
+  end
+  local dated = datedSales(db, opts, sel)
+  local sums = {}
+  for _, sale in ipairs(dated) do
+    local item = sale.i or 0
+    local row = byItem[item]
+    local fresh = not row
+    row = rowFor(item)
+    local sum = sums[row]
+    if not sum then sum = { n = 0, copper = 0, k = 0, kn = 0, kd = 0 }; sums[row] = sum end
+    local n, d = sale.n or 0, sale.d or 0
+    sum.n, sum.copper = sum.n + n, sum.copper + d
+    row.sales[#row.sales + 1] = sale
+    if n > 0 then
+      local unit = math.floor(d / n)
+      if not row.low or unit < row.low then row.low = unit end
+      if not row.high or unit > row.high then row.high = unit end
+    end
+    if sale.kn and sale.kn > 0 then
+      sum.k, sum.kn, sum.kd = sum.k + (sale.k or 0), sum.kn + sale.kn, sum.kd + (sale.kd or 0)
+      if sale.e then row.profitEst = true end
+    end
+    row.fresh = row.fresh or fresh
+  end
+  for _, row in ipairs(rows) do
+    local sum = sums[row]
+    -- No daily total for the item: its dated sales stand in.
+    if row.fresh then row.n, row.copper = sum.n, sum.copper end
+    row.fresh = nil
+    if row.n > 0 then row.avg = math.floor(row.copper / row.n) end
+    if sum and sum.kn > 0 then
+      row.profit = math.floor((sum.kd - sum.k) / sum.kn + 0.5)
+      row.costed = sum.kn
+    end
+    row.undated = math.max(0, row.n - (sum and sum.n or 0))
+  end
+  table.sort(rows, function(a, b)
+    if a.copper ~= b.copper then return a.copper > b.copper end
+    return a.item < b.item
+  end)
+  return rows
+end
