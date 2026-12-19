@@ -420,13 +420,29 @@ function UI.CardWidth(width) return math.floor((width - 24 - 18) / 4) end
 
 local ROW_H = 20
 local RANGES = { { "session", "Session" }, { "today", "Today" }, { "week", "Week" }, { "all", "All time" } }
-local TABS = { { "earned", "Earned" }, { "spent", "Spent" }, { "history", "History" } }
+-- The window's tabs, left to right. The built-in three have no lines function (Refresh draws them);
+-- UI.AddTab appends one whose lines(ctx) returns list lines, so another file can add a tab.
+local TABS = {
+  { key = "earned", label = "Earned" }, { key = "spent", label = "Spent" }, { key = "history", label = "History" },
+}
+
+-- def = { key, label, lines = function(ctx) -> lines, empty = text shown for no lines }, called at
+-- load, before the window is built. ctx = { db, char, range, sessionID, view, state }.
+function UI.AddTab(def)
+  TABS[#TABS + 1] = def
+end
+
+local function tabIndex(key)
+  for i, t in ipairs(TABS) do
+    if t.key == key then return i end
+  end
+end
 local REFRESH_DELAY = 0.5
 local PAST = 20
 local BAR_TEXTURE = "Interface\\TargetingFrame\\UI-StatusBar"
 local PCT_W = 38
 
--- who: "me", "all" or a char key; tab: one of TABS
+-- who: "me", "all" or a char key; tab: the key of one of TABS
 local cur = { range = "session", who = "me", tab = "earned", expanded = {} }
 UI.state = cur
 
@@ -542,12 +558,23 @@ local function makeList(parent, name, x, y, right, bottom)
       elseif line and (line.kind == "origin" or line.kind == "spent") and line.hasItems then
         cur.expanded[line.key] = not cur.expanded[line.key] or nil
         UI.Refresh()
+      elseif line and line.kind == "row" and line.click then
+        line.click(line, row)
       end
     end)
     r:SetScript("OnEnter", function(row)
       local line = row.line
       if not line then return end
-      if line.kind then row.hl:Show() end
+      if line.kind and (line.kind ~= "row" or line.click) then row.hl:Show() end
+      if line.kind == "row" then
+        if line.tip then
+          local tip = _G.GameTooltip
+          tip:SetOwner(row, "ANCHOR_RIGHT")
+          line.tip(tip, line)
+          tip:Show()
+        end
+        return
+      end
       if line.kind == "history" then
         local tip = _G.GameTooltip
         tip:SetOwner(row, "ANCHOR_RIGHT")
@@ -588,7 +615,8 @@ local function makeList(parent, name, x, y, right, bottom)
   end
 
   -- lines: from UI.Lines / SpentLines (after UI.Bars), history lines { kind = "history", text },
-  -- or { text } only for an empty list.
+  -- generic rows { kind = "row", text, icon, right, click, tip } from a registered tab, or { text }
+  -- only for an empty list.
   function list:Show(lines)
     self.lines = lines
     local stripe = 0
@@ -627,11 +655,13 @@ local function makeList(parent, name, x, y, right, bottom)
         if (line.listed or 0) > 0 then counts[#counts + 1] = line.listed .. " listed" end
         text = label .. " |cffaaaaaa" .. table.concat(counts, " · ") .. "|r"
         icon = itemIcon
+      elseif kind == "row" then
+        icon = line.icon
       end
       r:SetValue(bar and (line.frac or 0) or 0)
       if bar then
         r.bg:SetColorTexture(0.10, 0.09, 0.07, 0.75)
-      elseif kind == "history" then
+      elseif kind == "history" or kind == "row" then
         stripe = stripe + 1
         r.bg:SetColorTexture(1, 1, 1, stripe % 2 == 1 and 0.05 or 0)
       else
@@ -652,9 +682,10 @@ local function makeList(parent, name, x, y, right, bottom)
         end
         if bar then r.pct:SetText(line.pctText or "") end
       end
+      if kind == "row" and line.right then r.money:SetText(line.right) end
       r.label:ClearAllPoints()
       r.label:SetPoint("LEFT", r, "LEFT", left, 0)
-      if line.copper then
+      if line.copper or (kind == "row" and line.right) then
         r.label:SetPoint("RIGHT", r.money, "LEFT", -8, 0)
       else
         r.label:SetPoint("RIGHT", r, "RIGHT", -4, 0)
@@ -788,6 +819,44 @@ local function buttonRow(parent, items, x, y, w, field)
   return out
 end
 
+-- The bottom tab bar's template, by client (a missing template makes CreateFrame error, so no
+-- guessing): the same picks BugSack makes. Without a known client, plain buttons.
+local function tabTemplate()
+  local interface = _G.GetBuildInfo and select(4, _G.GetBuildInfo())
+  local client = interface and ns.Report and ns.Report.Client and ns.Report.Client(interface)
+  if client == "retail" or client == "forever" then return "PanelTabButtonTemplate" end
+  if client == "era" or client == "tbc" or client == "mists" then return "CharacterFrameTabButtonTemplate" end
+  return "UIPanelButtonTemplate"
+end
+
+-- Tabs hanging below the frame's bottom edge, named CofferFrameTab<i> so PanelTemplates_* find them.
+local function buildTabBar(f)
+  local template = tabTemplate()
+  local plain = template == "UIPanelButtonTemplate"
+  local out = {}
+  for i, t in ipairs(TABS) do
+    local b = _G.CreateFrame("Button", "CofferFrameTab" .. i, f, template)
+    b:SetID(i)
+    b:SetText(t.label)
+    if plain then b:SetSize(90, 22) end
+    if i == 1 then
+      b:SetPoint("TOPLEFT", f, "BOTTOMLEFT", plain and 12 or 8, plain and -2 or 2)
+    else
+      b:SetPoint("LEFT", out[i - 1], "RIGHT", plain and 4 or (template == "PanelTabButtonTemplate" and -5 or -16), 0)
+    end
+    b:SetScript("OnClick", function() saveChoice("tab", t.key) end)
+    b.value = t.key
+    out[i] = b
+  end
+  if _G.PanelTemplates_SetNumTabs then _G.PanelTemplates_SetNumTabs(f, #out) end
+  if not plain and _G.PanelTemplates_TabResize then
+    for _, b in ipairs(out) do _G.PanelTemplates_TabResize(b, 0) end
+  end
+  -- Keep the tabs on screen with the window.
+  if f.SetClampRectInsets then f:SetClampRectInsets(0, 0, 0, plain and -22 or -32) end
+  return out
+end
+
 local function placeCards(f, width)
   local cardW = UI.CardWidth(width)
   local order = { "earned", "spent", "net", "perHour" }
@@ -887,11 +956,11 @@ local function build()
   f.who = who
 
   f.runLabel = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  f.runLabel:SetPoint("TOPLEFT", 16, -33)
+  f.runLabel:SetPoint("TOPLEFT", 92, -33)
   f.runLabel:SetText("Run name")
   local name = _G.CreateFrame("EditBox", nil, f, "InputBoxTemplate")
   name:SetSize(190, 22)
-  name:SetPoint("TOPLEFT", 96, -28)
+  name:SetPoint("TOPLEFT", 172, -28)
   name:SetAutoFocus(false)
   name:SetMaxLetters(24)
   name:SetScript("OnEscapePressed", function(self)
@@ -913,6 +982,12 @@ local function build()
   save:SetScript("OnClick", saveName)
   name:SetScript("OnEnterPressed", saveName)
   f.runName, f.saveName = name, save
+  -- Leaves an open session for the history list.
+  f.back = _G.CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+  f.back:SetSize(72, 22)
+  f.back:SetPoint("TOPLEFT", 12, -28)
+  f.back:SetText("< Back")
+  f.back:SetScript("OnClick", function() saveChoice("tab", "history") end)
 
   -- Content sits on its own frame above the template's Inset: a child frame (the Inset) draws over
   -- every region of its parent, so text created on f itself would be hidden behind the Inset's Bg.
@@ -937,14 +1012,14 @@ local function build()
   f.sub:SetPoint("RIGHT", -14, 0)
   f.sub:SetJustifyH("LEFT")
 
-  -- Earned | Spent | History, then the one list they share.
-  f.views = buttonRow(body, TABS, 12, -126, 90, "tab")
+  -- The tabs sit along the bottom edge; they all share the one list.
+  f.tabBar = buildTabBar(f)
   local line = body:CreateTexture(nil, "ARTWORK")
-  line:SetPoint("TOPLEFT", 12, -152)
-  line:SetPoint("TOPRIGHT", -12, -152)
+  line:SetPoint("TOPLEFT", 12, -122)
+  line:SetPoint("TOPRIGHT", -12, -122)
   line:SetHeight(1)
   line:SetColorTexture(1, 0.82, 0, 0.25)
-  f.list = makeList(body, "CofferListScroll", 12, -158, -36, 32)
+  f.list = makeList(body, "CofferListScroll", 12, -128, -36, 32)
   local report = _G.CreateFrame("Button", nil, body, "UIPanelButtonTemplate")
   report:SetSize(110, 18)
   report:SetPoint("BOTTOMRIGHT", -24, 12)
@@ -1008,6 +1083,7 @@ function UI.Refresh()
   if not d then return end
   if settingsAvailable() then f.gear:Show() else f.gear:Hide() end
   local char = charFilter()
+  if not tabIndex(cur.tab) then cur.tab = "earned" end  -- a saved tab no tab has
   local run = d.sessions[cur.sessionID]
   local v = ns.Query.View(d, { range = cur.range, char = char, sessionID = cur.sessionID,
                                price = ns.Prices and ns.Prices.Value })
@@ -1017,6 +1093,7 @@ function UI.Refresh()
     if not f.runName:HasFocus() then f.runName:SetText(run.name or "") end
     f.runName:Show()
     f.saveName:Show()
+    f.back:Show()
     f.who:Hide()
   else
     setTitle(f, "Coffer")
@@ -1024,16 +1101,20 @@ function UI.Refresh()
     f.runName:ClearFocus()
     f.runName:Hide()
     f.saveName:Hide()
+    f.back:Hide()
     f.who:Show()
   end
-  f.views[3]:SetText(run and "< History" or "History")
 
   for _, b in ipairs(f.tabs) do
     if run then b:Hide() else b:Show() end
     if b.value == cur.range then b:LockHighlight() else b:UnlockHighlight() end  -- lit = the current choice
   end
-  for _, b in ipairs(f.views) do
-    if b.value == cur.tab then b:LockHighlight() else b:UnlockHighlight() end
+  if _G.PanelTemplates_SetTab then
+    _G.PanelTemplates_SetTab(f, tabIndex(cur.tab))
+  else
+    for _, b in ipairs(f.tabBar) do
+      if b.value == cur.tab then b:LockHighlight() else b:UnlockHighlight() end
+    end
   end
   f.who:SetText(whoLabel(cur.who))
 
@@ -1055,7 +1136,11 @@ function UI.Refresh()
   f.sub:SetText(v.sharedArchive and "Older shared days appear only under All characters." or UI.SubLine(v))
 
   local lines
-  if cur.tab == "spent" then
+  local def = TABS[tabIndex(cur.tab)]
+  if def.lines then
+    lines = def.lines({ db = d, char = char, range = cur.range, sessionID = cur.sessionID, view = v, state = cur })
+    if #lines == 0 then lines = { { text = def.empty or "" } } end
+  elseif cur.tab == "spent" then
     lines = UI.Bars(UI.SpentLines(v, cur.expanded))
     if #lines == 0 then lines = { { text = "Nothing spent." } } end
   elseif cur.tab == "history" then
