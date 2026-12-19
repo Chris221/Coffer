@@ -502,3 +502,13 @@ test("ui: footer: bank transfers are named", function()
     .. " · Warband bank in " .. Money(0) .. " / out " .. Money(500)
     .. " · Guild bank in " .. Money(700) .. " / out " .. Money(0))
 end)
+
+test("ui: window size fits between the minimum and the screen", function()
+  eq({ UI.FitSize(nil, nil) }, { 560, 440 })
+  eq({ UI.FitSize(400, 300) }, { 520, 360 })
+  eq({ UI.FitSize(1600, 1000, 1024, 700) }, { 1024, 700 })
+  eq({ UI.FitSize(700, 500, 1920, 1080) }, { 700, 500 })
+  eq({ UI.FitSize(560, 440, 400, 300) }, { 400, 300 })  -- a screen below the minimum: the screen wins
+  eq(UI.CardWidth(560), 129)
+  eq(UI.CardWidth(760), 179)
+end)

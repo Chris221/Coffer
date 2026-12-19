@@ -295,7 +295,21 @@ end
 ---------------------------------------------------------------------------------------------------
 -- Frame. Everything below runs only after the first /coffer (or compartment click).
 
-local W, H = 560, 440
+UI.SIZE = { w = 560, h = 440, minW = 520, minH = 360 }
+local SIZE = UI.SIZE
+
+-- A saved (or missing) window size, kept between the minimum and the screen. When the screen is
+-- smaller than the minimum, the screen wins: a window off the edge is worse than a cramped one.
+function UI.FitSize(w, h, maxW, maxH)
+  w, h = math.max(w or SIZE.w, SIZE.minW), math.max(h or SIZE.h, SIZE.minH)
+  if maxW then w = math.min(w, maxW) end
+  if maxH then h = math.min(h, maxH) end
+  return w, h
+end
+
+-- Four cards share the width: 12px margins and three 6px gaps.
+function UI.CardWidth(width) return math.floor((width - 24 - 18) / 4) end
+
 local ROW_H = 20
 local RANGES = { { "session", "Session" }, { "today", "Today" }, { "week", "Week" }, { "all", "All time" } }
 local TABS = { { "earned", "Earned" }, { "spent", "Spent" }, { "history", "History" } }
@@ -363,16 +377,16 @@ end
 
 -- A scrolling list of reused rows. Each row is a status bar (empty for item, history and plain
 -- lines) carrying its icon, label, money and percent, so the text always draws over the bar.
-local function makeList(parent, name, x, y, w, h)
+local function makeList(parent, name, x, y, right, bottom)
   local scroll = _G.CreateFrame("ScrollFrame", name, parent, "UIPanelScrollFrameTemplate")
   scroll:SetPoint("TOPLEFT", x, y)
-  scroll:SetSize(w, h)
+  scroll:SetPoint("BOTTOMRIGHT", right, bottom)
   local content = _G.CreateFrame("Frame", nil, scroll)
-  content:SetSize(w, h)
+  content:SetSize(1, 1)  -- the width follows the scroll frame (Relayout)
   scroll:SetScrollChild(content)
   -- Blizzard's scroll range handler hides the bar (arrows too) while everything fits.
   scroll.scrollBarHideable = true
-  local list = { scroll = scroll, content = content, rows = {}, w = w }
+  local list = { scroll = scroll, content = content, rows = {} }
 
   function list:Row(i)
     local r = self.rows[i]
@@ -451,6 +465,7 @@ local function makeList(parent, name, x, y, w, h)
   -- lines: from UI.Lines / SpentLines (after UI.Bars), history lines { kind = "history", text },
   -- or { text } only for an empty list.
   function list:Show(lines)
+    self.lines = lines
     local stripe = 0
     for i, line in ipairs(lines) do
       local r = self:Row(i)
@@ -532,6 +547,16 @@ local function makeList(parent, name, x, y, w, h)
         bar:Show()
       end
     end
+  end
+
+  -- After a resize: the rows hang off the content's width, so match it to the scroll frame (the
+  -- fallback is the window width less the list's margins, for a frame not laid out yet), then draw
+  -- the lines already given again.
+  function list:Relayout(fallbackWidth)
+    local width = self.scroll:GetWidth()
+    if not width or width <= 0 then width = fallbackWidth end
+    if width and width > 0 then self.content:SetWidth(width) end
+    if self.lines then self:Show(self.lines) end
   end
 
   return list
@@ -632,6 +657,40 @@ local function buttonRow(parent, items, x, y, w, field)
   return out
 end
 
+local function placeCards(f, width)
+  local cardW = UI.CardWidth(width)
+  local order = { "earned", "spent", "net", "perHour" }
+  for i, key in ipairs(order) do
+    local c = f.cards[key]
+    c:ClearAllPoints()
+    c:SetPoint("TOPLEFT", 12 + (i - 1) * (cardW + 6), -58)
+    c:SetWidth(cardW)
+  end
+end
+
+-- The window may grow to the screen; where the client cannot say, there is no maximum.
+local function screenSize()
+  local p = _G.UIParent
+  if p and p.GetWidth and p.GetHeight then return p:GetWidth(), p:GetHeight() end
+end
+
+local function setBounds(f, maxW, maxH)
+  f:SetResizable(true)
+  if f.SetResizeBounds then
+    f:SetResizeBounds(SIZE.minW, SIZE.minH, maxW, maxH)
+    return
+  end
+  if f.SetMinResize then f:SetMinResize(SIZE.minW, SIZE.minH) end
+  if f.SetMaxResize and maxW and maxH then f:SetMaxResize(maxW, maxH) end
+end
+
+local function saveFrame(f)
+  local point, _, relPoint, x, y = f:GetPoint()
+  local u = uiSaved()
+  if u then u.point, u.relPoint, u.x, u.y = point, relPoint, x, y end
+  return u
+end
+
 local function build()
   local tpl = _G.ButtonFrameTemplate_HidePortrait and "ButtonFrameTemplate" or "BasicFrameTemplateWithInset"
   local f = _G.CreateFrame("Frame", "CofferFrame", _G.UIParent, tpl)
@@ -640,7 +699,10 @@ local function build()
     _G.ButtonFrameTemplate_HidePortrait(f)
     if _G.ButtonFrameTemplate_HideButtonBar then _G.ButtonFrameTemplate_HideButtonBar(f) end
   end
-  f:SetSize(W, H)
+  local maxW, maxH = screenSize()
+  local u = uiSaved()
+  f:SetSize(UI.FitSize(u and u.w, u and u.h, maxW, maxH))
+  setBounds(f, maxW, maxH)
   f:SetFrameStrata("HIGH")
   f:SetToplevel(true)
   f:SetMovable(true)
@@ -650,9 +712,7 @@ local function build()
   f:SetScript("OnDragStart", f.StartMoving)
   f:SetScript("OnDragStop", function(self)
     self:StopMovingOrSizing()
-    local point, _, relPoint, x, y = self:GetPoint()
-    local u = uiSaved()
-    if u then u.point, u.relPoint, u.x, u.y = point, relPoint, x, y end
+    saveFrame(self)
   end)
   setTitle(f, "Coffer")
   placeFrame(f)
@@ -706,11 +766,11 @@ local function build()
   f.body = body
 
   -- Summary cards.
-  local cardW = math.floor((W - 24 - 3 * 6) / 4)
   f.cards = {}
-  for i, c in ipairs({ { "earned", "EARNED" }, { "spent", "SPENT" }, { "net", "CASH NET" }, { "perHour", "PER HOUR" } }) do
-    f.cards[c[1]] = makeCard(body, c[1], c[2], 12 + (i - 1) * (cardW + 6), -58, cardW, 46)
+  for _, c in ipairs({ { "earned", "EARNED" }, { "spent", "SPENT" }, { "net", "CASH NET" }, { "perHour", "PER HOUR" } }) do
+    f.cards[c[1]] = makeCard(body, c[1], c[2], 0, -58, 1, 46)
   end
+  placeCards(f, f:GetWidth())
   f.sub = body:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   f.sub:SetPoint("TOPLEFT", 14, -110)
   f.sub:SetPoint("RIGHT", -14, 0)
@@ -723,13 +783,33 @@ local function build()
   line:SetPoint("TOPRIGHT", -12, -152)
   line:SetHeight(1)
   line:SetColorTexture(1, 0.82, 0, 0.25)
-  f.list = makeList(body, "CofferListScroll", 12, -158, W - 48, H - 158 - 14 - 18)
+  f.list = makeList(body, "CofferListScroll", 12, -158, -36, 32)
   local report = _G.CreateFrame("Button", nil, body, "UIPanelButtonTemplate")
   report:SetSize(110, 18)
-  report:SetPoint("BOTTOMRIGHT", -14, 12)
+  report:SetPoint("BOTTOMRIGHT", -24, 12)
   report:SetText("Report a problem")
   report:SetScript("OnClick", function() ns.Events.ReportProblem() end)
   f.report = report
+
+  -- Resize from the bottom-right corner; the size is saved with the position when the mouse is let go.
+  local grip = _G.CreateFrame("Button", nil, f)
+  grip:SetSize(16, 16)
+  grip:SetPoint("BOTTOMRIGHT", -4, 4)
+  grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+  grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+  grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+  grip:SetScript("OnMouseDown", function() f:StartSizing("BOTTOMRIGHT") end)
+  grip:SetScript("OnMouseUp", function()
+    f:StopMovingOrSizing()
+    local saved = saveFrame(f)
+    if saved then saved.w, saved.h = f:GetWidth(), f:GetHeight() end
+  end)
+  f.grip = grip
+  f:SetScript("OnSizeChanged", function(self, width)
+    placeCards(self, width)
+    self.list:Relayout(width - 48)
+  end)
+  f.list:Relayout(f:GetWidth() - 48)
 
   -- Refresh while shown, throttled.
   local pending = false
@@ -851,6 +931,7 @@ function UI.Reset()
   cur.sessionID = nil
   cur.range, cur.who, cur.tab, cur.expanded = "session", "me", "earned", {}
   if UI.frame then
+    UI.frame:SetSize(SIZE.w, SIZE.h)
     placeFrame(UI.frame)
     UI.Refresh()
   end

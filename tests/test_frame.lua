@@ -2,71 +2,8 @@
 -- so a nil call or a misspelt field in the frame code fails here instead of in the game.
 require("fake_wow")
 
-local made  -- every stub created, to find rows and cards afterwards
-
-local function stub(kind)
-  local o = { kind = kind, shown = kind ~= "frame-hidden", scripts = {}, text = nil }
-  made[#made + 1] = o
-  return setmetatable(o, { __index = function(_, k)
-    return function() return nil end  -- any other widget method: a no-op
-  end })
-end
-
-local function frameStub()
-  local f = stub("frame")
-  f.shown = false
-  f.Show = function(self) self.shown = true; if self.scripts.OnShow then self.scripts.OnShow(self) end end
-  f.Hide = function(self) self.shown = false end
-  f.IsShown = function(self) return self.shown end
-  f.GetFrameLevel = function() return 1 end
-  f.SetScript = function(self, name, fn) self.scripts[name] = fn end
-  f.GetScript = function(self, name) return self.scripts[name] end
-  f.CreateTexture = function() return stub("texture") end
-  f.CreateFontString = function()
-    local s = stub("fontstring")
-    s.SetText = function(self, t) self.text = t end
-    s.GetText = function(self) return self.text end
-    return s
-  end
-  f.SetText = function(self, t) self.text = t end
-  f.GetText = function(self) return self.text end
-  f.GetPoint = function() return "CENTER", nil, "CENTER", 0, 0 end
-  f.StartMoving = function() end
-  f.Inset = false  -- the template part; absent here
-  f.ScrollBar = false
-  f.GetHeight = function() return 270 end
-  f.GetName = function() return nil end
-  return f
-end
-
-local saved = {}
-local GLOBALS = {
-  CreateFrame = function(kind, name)
-    local f = frameStub()
-    f.CloseButton = frameStub()
-    if name then _G[name] = f end
-    return f
-  end,
-  UIParent = {},
-  UISpecialFrames = {},
-  C_Timer = { After = function(_, fn) fn() end },
-  GameTooltip = setmetatable({}, { __index = function() return function() end end }),
-}
-
-local function withFrameApi(fn)
-  made = {}
-  for k, v in pairs(GLOBALS) do saved[k] = _G[k]; _G[k] = v end
-  local ok, err = pcall(fn)
-  for k in pairs(GLOBALS) do _G[k] = saved[k] end
-  _G.CofferFrame, _G.CofferListScroll = nil, nil
-  if not ok then error(err, 0) end
-end
-
-local function texts()
-  local out = {}
-  for _, o in ipairs(made) do local t = rawget(o, "text"); if type(t) == "string" then out[#out + 1] = t end end
-  return table.concat(out, "\n")
-end
+local S = require("frame_stub")
+local withFrameApi, texts = S.withFrameApi, S.texts
 
 test("frame: builds and shows every tab without errors", function()
   withFrameApi(function()
@@ -129,11 +66,107 @@ test("frame: the Report a problem link opens Snag's box", function()
     w.ns.UI.Toggle()
     truthy(texts():find("Report a problem", 1, true), "link text")
     local link
-    for _, o in ipairs(made) do
+    for _, o in ipairs(S.made) do
       if rawget(o, "text") == "Report a problem" and o.scripts.OnClick then link = o end
     end
     truthy(link, "link button")
     link.scripts.OnClick()
     eq(asked, "Coffer")
+  end)
+end)
+
+-- A world with the window built and shown; extra is passed on to withFrameApi.
+local function openWindow(extra, setup, wrap)
+  local opened
+  withFrameApi(function()
+    local w = new_world({ money = 1000 })
+    w:login()
+    if setup then setup(w) end
+    load_addon(w.ns, "Coffer/Query.lua")
+    load_addon(w.ns, "Coffer/UI.lua")
+    w.ns.UI.Toggle()
+    opened = { w = w, UI = w.ns.UI, f = w.ns.UI.frame }
+    wrap(opened)
+  end, extra)
+end
+
+local function screen(w, h)
+  return { UIParent = { GetWidth = function() return w end, GetHeight = function() return h end } }
+end
+
+test("frame: resizable within bounds on clients with SetResizeBounds", function()
+  openWindow(screen(1920, 1080), nil, function(o)
+    eq(o.f.calls.SetResizeBounds, { 520, 360, 1920, 1080 })
+  end)
+end)
+
+test("frame: older clients get SetMinResize and SetMaxResize", function()
+  local gf = S.GLOBALS.CreateFrame
+  local extra = screen(1920, 1080)
+  extra.CreateFrame = function(...)
+    local f = gf(...)
+    f.SetResizeBounds = false
+    return f
+  end
+  openWindow(extra, nil, function(o)
+    eq(o.f.calls.SetMinResize, { 520, 360 })
+    eq(o.f.calls.SetMaxResize, { 1920, 1080 })
+  end)
+end)
+
+test("frame: no resize API at all raises nothing and sets no maximum without a screen size", function()
+  local gf = S.GLOBALS.CreateFrame
+  openWindow({ CreateFrame = function(...)
+    local f = gf(...)
+    f.SetResizeBounds, f.SetMinResize, f.SetMaxResize = false, false, false
+    return f
+  end }, nil, function(o)
+    truthy(o.f:IsShown())
+  end)
+  openWindow(nil, nil, function(o)  -- UIParent without GetWidth: bounds with no maximum
+    eq(o.f.calls.SetResizeBounds, { 520, 360 })
+  end)
+end)
+
+test("frame: a size change reflows the cards", function()
+  openWindow(nil, nil, function(o)
+    local f = o.f
+    f:GetScript("OnSizeChanged")(f, 760, 500)
+    for _, key in ipairs({ "earned", "spent", "net", "perHour" }) do
+      eq(f.cards[key].width, 179)
+    end
+    eq(f.list.content.width, f.list.scroll:GetWidth())
+  end)
+end)
+
+test("frame: the grip saves the size; reset restores 560x440", function()
+  openWindow(nil, nil, function(o)
+    local f, db = o.f, o.w.ns.Events.db()
+    local grip = f.grip
+    truthy(grip, "grip")
+    grip.scripts.OnMouseDown(grip)
+    f:SetSize(700, 520)
+    grip.scripts.OnMouseUp(grip)
+    eq(db.ui.w, 700)
+    eq(db.ui.h, 520)
+    o.w.ns.Events.Slash("reset ui")
+    eq({ f:GetWidth(), f:GetHeight() }, { 560, 440 })
+    eq(db.ui, nil)
+  end)
+end)
+
+test("frame: a saved size bigger than the screen opens shrunk", function()
+  local last
+  local gf = S.GLOBALS.CreateFrame
+  local extra = screen(1024, 700)
+  extra.CreateFrame = function(...)
+    local f = gf(...)
+    if select(2, ...) == "CofferFrame" then
+      f.SetSize = function(self, w, h) self.width, self.height = w, h; last = { w, h } end
+    end
+    return f
+  end
+  openWindow(extra, function(w) w.ns.Events.db().ui = { w = 1600, h = 1000 } end, function(o)
+    eq(last, { 1024, 700 })
   end)
 end)
