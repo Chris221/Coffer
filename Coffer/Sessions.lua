@@ -6,7 +6,10 @@ ns.Sessions = Sessions
 
 local IDLE = 300
 Sessions.INCOME = "income" -- activity key for positive cash with no origin
-local EVENT_CAP = 2000
+Sessions.EVENT_CAP = 20000 -- safety cap; the log is kept by age first
+Sessions.LOG_AGE = 30 * 86400
+local COIN_GAP = 300      -- seconds between coins that still fold into one log entry
+local COIN_LOOKBACK = 50  -- entries searched for the coin entry to fold into
 local COMPACT_AGE = 90 * 86400
 
 -- Keep the first date in the original fields. Only overnight runs need extra buckets.
@@ -134,13 +137,31 @@ function Sessions.ArchiveKey(day, char)
 end
 
 -- Only an item sale carries a pickup date. Direct rewards follow the wallet event.
-local function activityTarget(db, current, rec)
+function Sessions.Target(db, current, rec)
   if not rec.s or not rec.item then return current end
   local source = db.sessions[rec.s]
   if source then return Sessions.Bucket(source, rec.day or source.startDay) end
   local key = db.sessionDay and db.sessionDay[rec.s]
   if rec.day and rec.c then key = Sessions.ArchiveKey(rec.day, rec.c) end
   return db.days[key] or current
+end
+
+-- The coin entry a new coin folds into: the newest of the last few entries, same session, activity
+-- and guess flag, never a fixed one, within COIN_GAP of its latest coin and in the same local hour.
+local function coinRun(db, session, rec)
+  local ev = db.events
+  local fmt = date or os.date
+  for i = #ev, math.max(1, #ev - COIN_LOOKBACK + 1), -1 do
+    local e = ev[i]
+    if e.cat == "loot" and e.ch == "coin" then
+      if e.sid == session.id and e.o == rec.o and (e.est or false) == (rec.est or false) and not e.fx
+        and rec.t - (e.tLast or e.t) <= COIN_GAP
+        and fmt("%Y%m%d%H", rec.t) == fmt("%Y%m%d%H", e.t) then
+        return e
+      end
+      return nil
+    end
+  end
 end
 
 function Sessions.Record(db, session, records)
@@ -151,8 +172,8 @@ function Sessions.Record(db, session, records)
     local bucket = Sessions.Bucket(session, day)
     addCash(bucket.cash, rec.d < 0 and "out" or "in", rec.cat, ch, item, rec.d, n)
     if rec.o then
-      local target = activityTarget(db, bucket, rec)
-      local cell = add(target.activity, rec.est and (rec.o .. "*") or rec.o, ch, item, rec.profit or rec.d, n)
+      local target = Sessions.Target(db, bucket, rec)
+      local cell = add(target.activity, rec.est and (rec.o .. "*") or rec.o, rec.ch or rec.cat, item, rec.profit or rec.d, n)
       if rec.cost and n > 0 then
         addCost(cell, n, rec.cost, rec.d, rec.costEst)
         addPrice(cell, math.floor(rec.d / n), n)
@@ -162,17 +183,41 @@ function Sessions.Record(db, session, records)
       -- channel = category, so earned minus spent still matches net.
       add(bucket.activity, Sessions.INCOME, rec.cat, 0, rec.d, n)
     end
-    local copy = {}
-    for k, v in pairs(rec) do copy[k] = v end
-    copy.sid = session.id
-    db.events[#db.events + 1] = copy
+    local into = rec.cat == "loot" and ch == "coin" and coinRun(db, session, rec)
+    if into then
+      into.d = into.d + rec.d
+      into.coins = (into.coins or 1) + 1
+      into.tLast = rec.t
+    else
+      local copy = {}
+      for k, v in pairs(rec) do copy[k] = v end
+      copy.sid = session.id
+      db.events[#db.events + 1] = copy
+    end
   end
-  local over = #db.events - EVENT_CAP
+  local cap = Sessions.EVENT_CAP
+  local over = #db.events - cap
   if over > 0 then
     local ev, n = db.events, #db.events
-    for i = 1, EVENT_CAP do ev[i] = ev[i + over] end
-    for i = n, EVENT_CAP + 1, -1 do ev[i] = nil end
+    for i = 1, cap do ev[i] = ev[i + over] end
+    for i = n, cap + 1, -1 do ev[i] = nil end
   end
+end
+
+-- Drop log entries older than the log's age, keeping the order of the rest.
+function Sessions.PruneLog(db, now)
+  local ev = db.events
+  if not ev then return end
+  local cutoff, n = now - Sessions.LOG_AGE, #ev
+  local keep = 0
+  for i = 1, n do
+    local e = ev[i]
+    if (tonumber(e.t) or 0) >= cutoff then
+      keep = keep + 1
+      ev[keep] = e
+    end
+  end
+  for i = n, keep + 1, -1 do ev[i] = nil end
 end
 
 local function merge3(dst, src)

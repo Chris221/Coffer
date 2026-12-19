@@ -47,6 +47,7 @@ local function gold(e, at)
   return at .. " gold " .. tostring(tonumber(e.d) or 0) .. " " .. tostring(e.cat or "?")
     .. (item and item ~= 0 and (" item " .. item) or "")
     .. (e.o and (" " .. tostring(e.o)) or "")
+    .. (tonumber(e.coins) and (" x" .. e.coins) or "")
     .. (e.est and " (guess)" or "")
 end
 

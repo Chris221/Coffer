@@ -53,9 +53,10 @@ test("frame: builds and shows every tab without errors", function()
     f.runName:SetText("  Herb loop  ")
     f.saveName.scripts.OnClick()
     eq(old.name, "Herb loop")
-    f.views[2].scripts.OnClick()
+    f.tabBar[2].scripts.OnClick()
     eq(f.list.rows[1].line.cat, "vendorbuy")
-    f.views[3].scripts.OnClick()
+    f.back.scripts.OnClick()
+    eq(UI.state.tab, "history")
     eq(UI.state.sessionID, nil)
     truthy(f.list.rows[2].line.text:find("Herb loop", 1, true))
     truthy(f.who:IsShown())
@@ -282,5 +283,380 @@ test("frame: the gear and the grip draw at the close button's level, above the t
     local f = o.f
     truthy(f.gear:GetFrameLevel() >= 510, "gear level " .. f.gear:GetFrameLevel())
     truthy(f.grip:GetFrameLevel() >= 510, "grip level " .. f.grip:GetFrameLevel())
+  end)
+end)
+
+test("frame: the tab bar uses the client's tab template", function()
+  local cases = {
+    { 120107, "PanelTabButtonTemplate" }, { 16001, "PanelTabButtonTemplate" },
+    { 50504, "CharacterFrameTabButtonTemplate" }, { 11509, "CharacterFrameTabButtonTemplate" },
+    { 20506, "CharacterFrameTabButtonTemplate" }, { 30400, "UIPanelButtonTemplate" },
+    { nil, "UIPanelButtonTemplate" },
+  }
+  for _, c in ipairs(cases) do
+    local interface, want = c[1], c[2]
+    local templates = {}
+    local gf = S.GLOBALS.CreateFrame
+    local extra = { CreateFrame = function(kind, name, parent, template)
+      if name then templates[name] = template end
+      return gf(kind, name, parent, template)
+    end }
+    if interface then extra.GetBuildInfo = function() return "x", "1", "d", interface end end
+    openWindow(extra, nil, function(o)
+      eq(templates.CofferFrameTab1, want, tostring(interface))
+      eq(#o.f.tabBar, 3)
+      eq(o.f.tabBar[2].value, "spent")
+      o.f.tabBar[2].scripts.OnClick()
+      eq(o.UI.state.tab, "spent")
+    end)
+  end
+end)
+
+test("frame: PanelTemplates select the current tab where the client has them", function()
+  local sets = {}
+  local extra = {
+    PanelTemplates_SetNumTabs = function(f, n) f.numTabs = n end,
+    PanelTemplates_SetTab = function(f, i) sets[#sets + 1] = { f, i } end,
+    PanelTemplates_TabResize = function() end,
+    GetBuildInfo = function() return "x", "1", "d", 120107 end,
+  }
+  openWindow(extra, nil, function(o)
+    eq(sets[#sets][1], o.UI.frame)
+    eq(sets[#sets][2], 1)
+    eq(o.UI.frame.numTabs, 3)
+    o.f.tabBar[2].scripts.OnClick()
+    eq(sets[#sets][1], o.UI.frame)
+    eq(sets[#sets][2], 2)
+  end)
+end)
+
+test("frame: a registered tab shows its lines and runs their click and tooltip", function()
+  local clicked, tipped, seen
+  local mode = "rows"
+  withFrameApi(function()
+    local w = new_world({ money = 1000 })
+    w:login()
+    load_addon(w.ns, "Coffer/Query.lua")
+    load_addon(w.ns, "Coffer/UI.lua")
+    local UI = w.ns.UI
+    UI.AddTab({ key = "t", label = "T", empty = "Nothing here.", lines = function(ctx)
+      seen = ctx
+      if mode == "empty" then return {} end
+      return { { kind = "row", text = "hello", right = "1g", click = function() clicked = true end,
+                 tip = function() tipped = true end } }
+    end })
+    UI.Toggle()
+    local f = UI.frame
+    eq(#f.tabBar, 4)
+    f.tabBar[4].scripts.OnClick()
+    eq(UI.state.tab, "t")
+    local row = f.list.rows[1]
+    eq(row.label:GetText(), "hello")
+    eq(row.money:GetText(), "1g")
+    eq(seen.state, UI.state)
+    eq(seen.db, w.ns.Events.db())
+    truthy(seen.view, "ctx.view")
+    eq(seen.range, UI.state.range)
+    row.scripts.OnMouseUp(row)
+    eq(clicked, true)
+    row.scripts.OnEnter(row)
+    eq(tipped, true)
+    mode = "empty"
+    UI.Refresh()
+    eq(f.list.rows[1].label:GetText(), "Nothing here.")
+  end)
+end)
+
+test("frame: an unknown saved tab opens Earned", function()
+  withFrameApi(function()
+    local w = new_world({ money = 1000 })
+    w:login()
+    w:db().ui = { tab = "wealth" }
+    load_addon(w.ns, "Coffer/Query.lua")
+    load_addon(w.ns, "Coffer/UI.lua")
+    w.ns.UI.Toggle()
+    eq(w.ns.UI.state.tab, "earned")
+  end)
+end)
+
+test("frame: the clamp includes the tabs where the client can", function()
+  local insets
+  local gf = S.GLOBALS.CreateFrame
+  local extra = { CreateFrame = function(...)
+    local f = gf(...)
+    f.SetClampRectInsets = function(_, ...) insets = { ... } end
+    return f
+  end }
+  openWindow(extra, nil, function()
+    truthy(insets and insets[4] < 0, "negative bottom inset")
+  end)
+end)
+
+test("frame: plain tab buttons never get the PanelTemplates calls", function()
+  local calls = 0
+  local function count() calls = calls + 1 end
+  local extra = { PanelTemplates_SetNumTabs = count, PanelTemplates_SetTab = count, PanelTemplates_TabResize = count }
+  openWindow(extra, nil, function(o)
+    eq(calls, 0)
+    o.f.tabBar[2].scripts.OnClick()
+    eq(calls, 0)
+    local lit = {}
+    for _, b in ipairs(o.f.tabBar) do
+      b.LockHighlight = function() lit[b.value] = true end
+    end
+    o.UI.Refresh()
+    eq(lit, { spent = true })
+  end)
+end)
+
+-- The Log tab and its fix chooser.
+local function loadLog(w)
+  load_addon(w.ns, "Coffer/Query.lua")
+  load_addon(w.ns, "Coffer/UI.lua")
+  load_addon(w.ns, "Coffer/LogTab.lua")
+  return w.ns.UI
+end
+
+local function logRows(UI)
+  local out = {}
+  for _, r in ipairs(UI.frame.list.rows) do
+    if rawget(r, "line") and r.shown ~= false then out[#out + 1] = r end
+  end
+  return out
+end
+
+local function pickButton(UI, text)
+  for _, b in ipairs(UI.FixMenu.buttons) do
+    if b:IsShown() and (b:GetText() or ""):find(text, 1, true) then return b end
+  end
+end
+
+local function shownButtons(UI)
+  local n = 0
+  for _, b in ipairs(UI.FixMenu.buttons) do
+    if b:IsShown() then n = n + 1 end
+  end
+  return n
+end
+
+-- A world with a guessed vendor sale (Silverleaf was in the bags at login) and the Log tab open.
+local function guessedSale(fn, extra)
+  withFrameApi(function()
+    local w = new_world({ money = 1000 })
+    w.bag[1] = { id = 765, n = 5 }
+    w:login()
+    local UI = loadLog(w)
+    w:fire("MERCHANT_SHOW")
+    w:sell(765)
+    w:fire("MERCHANT_CLOSED")
+    local sale = w:events("vendor")[1]
+    UI.Toggle()
+    UI.state.tab = "log"
+    UI.Refresh()
+    fn(w, UI, sale)
+  end, extra)
+end
+
+test("frame: the Log tab lists gold changes newest first", function()
+  withFrameApi(function()
+    local w = new_world({ money = 1000 })
+    w:login()
+    local UI = loadLog(w)
+    local function loot(guid)
+      w.loot = { { n = 0, guid = guid } }
+      w:fire("LOOT_READY", false)
+      w:fire("LOOT_OPENED", false)
+      w:pay(37)
+      w:fire("LOOT_CLOSED")
+    end
+    loot("Creature-0-1-2-3-4-5")
+    w:wait(20)
+    loot("Creature-0-1-2-3-4-6")
+    w:add(2589, 5)
+    w:fire("MERCHANT_SHOW")
+    w:sell(2589)
+    w.hooks.RepairAllItems()
+    w:pay(-120)
+    w:fire("MERCHANT_CLOSED")
+    UI.Toggle()
+    UI.state.tab = "log"
+    UI.Refresh()
+    local rows = logRows(UI)
+    eq(#rows, 3)
+    truthy(rows[1].label:GetText():find("Repairs", 1, true), rows[1].label:GetText())
+    truthy(rows[3].label:GetText():find("Looted coin ×2 · Mob drops", 1, true), rows[3].label:GetText())
+    truthy(rows[1].money:GetText():find(UI.Coin(120), 1, true), rows[1].money:GetText())
+    truthy(rows[2].money:GetText():find(UI.Coin(65), 1, true), rows[2].money:GetText())
+    truthy(rows[3].money:GetText():find(UI.Coin(74), 1, true), rows[3].money:GetText())
+    rows[3].scripts.OnEnter(rows[3])
+  end)
+end)
+
+test("frame: clicking a sale opens the chooser and a pick files it elsewhere", function()
+  guessedSale(function(w, UI, sale)
+    truthy(sale.est, "the sale is a guess")
+    local row = logRows(UI)[1]
+    row.scripts.OnMouseUp(row)
+    truthy(UI.FixMenu:IsShown(), "chooser open")
+    eq(shownButtons(UI), 12)
+    local own = pickButton(UI, "(Coffer's)")
+    for _, b in ipairs(UI.FixMenu.buttons) do
+      if b ~= own then truthy(b:GetText() ~= own:GetText():gsub(" %(Coffer's%)", ""), "differs") end
+    end
+    local gold = 0
+    for _, b in ipairs(UI.FixMenu.buttons) do
+      if b:IsShown() and b:GetText():find("|cffffd100", 1, true) then gold = gold + 1 end
+    end
+    eq(gold, 1, "only the current choice is gold")
+    truthy(UI.FixMenu.buttons[12]:GetText():find("(Coffer's)", 1, true), UI.FixMenu.buttons[12]:GetText())
+    pickButton(UI, "Quests").scripts.OnClick()
+    eq(sale.o, "quest")
+    eq(UI.FixMenu:IsShown(), false)
+    truthy(logRows(UI)[1].label:GetText():find("*", 1, true), "the marker")
+    local shown = logRows(UI)[1].label:GetText()
+    truthy(shown:find("*", 1, true) < shown:find("Vendor sale", 1, true), "the marker comes before the entry text")
+    UI.state.tab = "earned"
+    UI.Refresh()
+    local found
+    for _, r in ipairs(logRows(UI)) do
+      if r.line.key == "quest" then found = r.line end
+    end
+    truthy(found, "a Quests row")
+    eq(found.copper, sale.d)
+    UI.state.tab = "log"
+    UI.Refresh()
+    row = logRows(UI)[1]
+    row.scripts.OnMouseUp(row)
+    pickButton(UI, "(Coffer's)").scripts.OnClick()
+    eq(sale.fx, nil)
+    eq(sale.o, "herbing")
+    eq(logRows(UI)[1].label:GetText():find("*", 1, true), nil, "the marker is gone")
+    UI.state.tab = "earned"
+    UI.Refresh()
+    local still
+    for _, r in ipairs(logRows(UI)) do
+      if r.line.key == "quest" then still = r.line end
+    end
+    eq(still, nil, "no Quests row any more")
+  end)
+end)
+
+test("frame: a refresh while the chooser is open doesn't change the pick", function()
+  guessedSale(function(w, UI, sale)
+    local row = logRows(UI)[1]
+    row.scripts.OnMouseUp(row)
+    w:pay(-10)
+    UI.Refresh()
+    truthy(UI.FixMenu:IsShown(), "still open")
+    pickButton(UI, "Mob drops").scripts.OnClick()
+    eq(sale.o, "mob")
+    local last = w:db().events[#w:db().events]
+    eq(last.d, -10)
+    eq(last.fx, nil)
+    eq(last.o, nil)
+  end)
+end)
+
+test("frame: the chooser closes with the window, a refused pick and Escape", function()
+  guessedSale(function(w, UI, sale)
+    local function open()
+      local row = logRows(UI)[1]
+      row.scripts.OnMouseUp(row)
+      truthy(UI.FixMenu:IsShown())
+    end
+    local before = #_G.UISpecialFrames
+    open()
+    eq(_G.UISpecialFrames[#_G.UISpecialFrames], "CofferFixMenu")
+    eq(#_G.UISpecialFrames, before + 1)
+    UI.frame.scripts.OnHide()
+    eq(UI.FixMenu:IsShown(), false, "hides with the window")
+    open()
+    pickButton(UI, "(Coffer's)").scripts.OnClick()  -- the entry's current one: refused
+    eq(UI.FixMenu:IsShown(), false)
+    eq(sale.fx, nil)
+    open()
+    UI.FixMenu.catcher.scripts.OnClick()
+    eq(UI.FixMenu:IsShown(), false, "a click elsewhere closes it")
+    open()
+    eq(#_G.UISpecialFrames, before + 1, "registered once")
+  end)
+end)
+
+test("frame: Show 200 more", function()
+  withFrameApi(function()
+    local w = new_world({ money = 1000 })
+    w:login()
+    local UI = loadLog(w)
+    local db = w:db()
+    local now = w.api.time()
+    for i = 1, 250 do
+      w.ns.Sessions.Record(db, w:session(), { { t = now - i, d = -1, cat = "other", ch = "-" } })
+    end
+    UI.Toggle()
+    UI.state.tab = "log"
+    UI.state.range = "all"
+    UI.Refresh()
+    eq(#logRows(UI), 201)
+    local more = logRows(UI)[201]
+    truthy(more.label:GetText():find("Show 200 more", 1, true))
+    more.scripts.OnMouseUp(more)
+    eq(#logRows(UI), 250)
+    UI.frame.tabs[2].scripts.OnClick()
+    eq(UI.state.logLimit, nil)
+    UI.state.range = "all"
+    UI.Refresh()
+    eq(#logRows(UI), 201)
+  end)
+end)
+
+test("frame: a warband transfer row has no click", function()
+  withFrameApi(function()
+    local w = new_world({ money = 1000 })
+    w:login()
+    local UI = loadLog(w)
+    w.ns.Sessions.Record(w:db(), w:session(), { { t = w.api.time(), d = 500, cat = "transfer", ch = "warband" } })
+    UI.Toggle()
+    UI.state.tab = "log"
+    UI.Refresh()
+    local rows = logRows(UI)
+    eq(#rows, 1)
+    eq(rows[1].line.click, nil)
+    eq(rows[1].line.kind, "row")
+    rows[1].scripts.OnEnter(rows[1])
+  end)
+end)
+
+test("frame: the chooser registers with UIMenus where the client has it, once", function()
+  local menus = {}
+  guessedSale(function(w, UI)
+    local special = #_G.UISpecialFrames
+    for _ = 1, 2 do
+      local row = logRows(UI)[1]
+      row.scripts.OnMouseUp(row)
+    end
+    eq(menus, { "CofferFixMenu" })
+    eq(#_G.UISpecialFrames, special, "not also in UISpecialFrames")
+  end, { UIMenus = menus })
+end)
+
+test("frame: a sale's tooltip dates a pickup whose session was folded", function()
+  withFrameApi(function()
+    local w = new_world({ money = 1000 })
+    w:login()
+    local UI = loadLog(w)
+    local db = w:db()
+    db.sessionDay = { [77] = "20261201:Mainy-Realm" }
+    db.events[#db.events + 1] = { sid = w:session().id, t = w.api.time(), d = 40, cat = "vendor", ch = "vendor",
+      item = 765, n = 2, o = "herbing", s = 77, c = "Mainy-Realm" }
+    UI.Toggle()
+    UI.state.tab = "log"
+    UI.Refresh()
+    local lines = {}
+    local tip = setmetatable({}, { __index = function(_, k)
+      return function(_, text) if k == "AddLine" or k == "SetText" then lines[#lines + 1] = text end end
+    end })
+    logRows(UI)[1].line.tip(tip)
+    local all = table.concat(lines, "\n")
+    truthy(all:find("Picked up in Dec 01 2026 on Mainy-Realm", 1, true), all)
   end)
 end)
