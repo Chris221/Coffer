@@ -374,3 +374,34 @@ function Share.NewID(random)
   end
   return table.concat(out)
 end
+
+-- Saved lines of other players: db.peers[id] = { name, heard, chars, names }.
+-- An update replaces everything that player had.
+function Share.Apply(db, id, name, p, now)
+  db.peers[id] = { name = name, heard = now, chars = p.chars, names = p.names }
+end
+
+function Share.Stop(db, id)
+  db.peers[id] = nil
+end
+
+-- Drops players not heard from for AGE. Runs at initial login only.
+function Share.PrunePeers(db, now)
+  for id, peer in pairs(db.peers) do
+    if (peer.heard or 0) < now - Share.AGE then db.peers[id] = nil end
+  end
+end
+
+function Share.Hide(db, id, name)
+  db.hidden[id] = name
+end
+
+function Share.ShowHidden(db)
+  for id in pairs(db.hidden) do db.hidden[id] = nil end
+end
+
+function Share.HiddenCount(db)
+  local n = 0
+  for _ in pairs(db.hidden) do n = n + 1 end
+  return n
+end

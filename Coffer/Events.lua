@@ -843,6 +843,7 @@ function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
   if isInitialLogin then
     ns.Sessions.Compact(d, t)
     ns.Farm.Prune(d, t)
+    ns.Share.PrunePeers(d, t)
     ns.Sessions.PruneLog(d, t)
     ns.Bags.PruneTransit(d, t)
     ns.Bags.PruneLots(char, t)

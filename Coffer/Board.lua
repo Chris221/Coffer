@@ -96,3 +96,29 @@ function Board.Rows(entries, o)
   end)
   return ranked, under
 end
+
+-- One entry per character of each other player, saved ones (unless hidden) then those in `extra`
+-- (a list of { id, name, heard, chars, names, mark }). Ordered by player id, then character.
+local function peerEntries(entries, id, peer, mark)
+  local name = peer.name or "?"
+  if mark == "echo" then name = name .. " (echo)" end
+  for i, c in ipairs(peer.chars or {}) do
+    entries[#entries + 1] = {
+      key = id .. "#" .. i, name = c.named and name or ("alt of " .. name),
+      class = c.class, level = c.level, you = false, peer = id,
+      heard = peer.heard, names = peer.names, mark = mark, acts = c.acts,
+    }
+  end
+end
+
+function Board.Peers(db, extra)
+  local entries = {}
+  local ids = {}
+  for id in pairs(db.peers or {}) do
+    if not (db.hidden and db.hidden[id]) then ids[#ids + 1] = id end
+  end
+  table.sort(ids)
+  for _, id in ipairs(ids) do peerEntries(entries, id, db.peers[id], nil) end
+  for _, x in ipairs(extra or {}) do peerEntries(entries, x.id, x, x.mark) end
+  return entries
+end
