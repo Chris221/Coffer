@@ -102,7 +102,7 @@
     - While `GetMapInfo(id).mapType == micro`, step to its `parentMapID`, at most 10 steps.
     - Then, if `GetMapGroupID(id)` gives a group with members, return the smallest member `mapID`.
     - Otherwise return the id.
-  - `Farm.Start(char, t)`: resets the clock for `char` at epoch `t`. It runs at every entering of the world.
+  - `Farm.Start(char, t)`: resets the clock for `char` at epoch `t`. It runs at a login or `/reload` only, never on a loading screen such as an instance portal.
   - `Farm.Clock(db, char, o, z, t) -> seconds added`. A loot-window pickup (not a guess) of activity `o` at epoch `t`, in zone `z`:
     - **Its own activity's last pickup is within 300 s:** the time added is `t - last`.
     - **Otherwise (the lead-in):** the time added is `min(t - previous, 300)`. `previous` is the previous pickup of any activity, else the `Start` time, else none, which gives 0.
@@ -209,7 +209,7 @@ local CMAP = {
     - the looted-coin record in `positive` carries `z = ctx.zone`, which is nil unless Events set it;
   - `Coffer/Bags.lua`: `Bags.Pickup`, the loot-window branch only (branch "1." in `Bags.Pickup`). When `not p.est`:
     - the entry gets `z = E.Zone()` when `ns.Farm.BOARD[p.o]`;
-    - then call `ns.Farm.Clock(db, base.c, p.o, z, epoch)` for any `p.o`. `epoch` is `tonumber(E.ask(E.api.time))`;
+    - then call `ns.Farm.Clock(db, base.c, p.o, z, epoch)` for any `p.o`, inside an `if db then` guard like the one around `Report.Remember`, since `db` can be nil there. `epoch` is `tonumber(E.ask(E.api.time))`;
   - `Coffer/Events.lua`:
     - **`E.Zone() -> integer`:**
       - It returns `ns.Farm.ZoneOf(<GetBestMapForUnit("player")>, <proxy>, Enum.UIMapType.Micro)`.
@@ -218,7 +218,7 @@ local CMAP = {
     - **`buildCtx`:** for `kind == "loot"` and the coin-share context, it sets `ctx.zone = E.Zone()`, only when `ns.Farm.BOARD[ctx.lootOrigin]`. Coin from a chest gets no zone, which keeps the log small.
     - **`onMoney`:** after `Sessions.Record`, `ns.Farm.Clock(d, state.charKey, r.o, r.z, r.t)` runs for each record with `cat == "loot"`, `ch == "coin"` and a `z`.
     - **`PLAYER_ENTERING_WORLD`:**
-      - calls `ns.Farm.Start(key, t)`;
+      - calls `ns.Farm.Start(key, t)` only when `isInitialLogin or isReloadingUi`. A loading screen fires it with both false, and the farming clock must run on across it;
       - on an initial login, calls `ns.Farm.Prune(d, t)` next to `Sessions.Compact`;
       - saves `char.class` (the second value of `UnitClass("player")`) and `char.level` (`UnitLevel("player")`), each feature-detected and kept when the client gives nil.
     - **`handlers.PLAYER_LEVEL_UP(level)`** sets `char.level` when `tonumber(level)`;
@@ -279,6 +279,11 @@ local CMAP = {
       - read `tR`, then `w:fire("PLAYER_ENTERING_WORLD", false, true)`; `w:wait(60)`;
       - `herb(w, 1)` and read `t2`;
       - the herbing seconds are `(t1 - t0) + (t2 - tR)`, not `t2 - t1`: the second pickup's lead-in runs from the reload, and nothing comes from before it.
+    - **`farm: a loading screen keeps the clock running`:**
+      - read `t0` after login; `herb(w, 1)` and read `t1`; `w:wait(60)`;
+      - `w:fire("PLAYER_ENTERING_WORLD", false, false)`, an instance portal; `w:wait(60)`;
+      - `herb(w, 1)` and read `t2`;
+      - the herbing seconds are `(t1 - t0) + (t2 - t1)`: the second pickup gets the whole gap since the first.
     - **`farm: the tally drops old dates at initial login, not on a reload`:**
       - `Farm.Start`/`Farm.Clock` a date 40 days back;
       - a reload keeps it; `w:login()` drops it.
@@ -405,6 +410,7 @@ local CMAP = {
   - **`frame: the Board greys the range buttons`:**
     - on Board, every `UI.frame.tabs` button except the one whose `value == "all"` has `disabled == true`;
     - after `UI.state.tab = "log"` and `UI.Refresh()`, none is disabled.
+  - **The window's minimum width stays 520.** `fitTabs` has no per-tab minimum: at 520 each of eight tabs gets `floor((520 - 24 - 4 * 7) / 8) = 58` px, against 67 px with seven. The tabs fit; whether every label reads whole on the templated clients is the in-game checklist's question.
   - **`frame: eight tabs fit the window at its smallest`:** the plain-button check from `frame: the tabs fit the window at its smallest`, in `boardWorld` (8 tabs). Also one templated case from the templated-client fit test.
   - **`frame: an alt with no class or level saved`:** remove Bob's `class` and `level` from `d.chars` (an alt not logged in since this version). The Bob line still draws with no `lvl`.
   - **`frame: an empty board says how to get on it`:** in a world that has farmed nothing, the Board shows the picker line and one grey line with the spec's empty text.
@@ -434,7 +440,7 @@ local CMAP = {
 
 Load the branch: point the five `Interface\AddOns\Coffer` junctions at `C:\Users\Chris\Documents\GitHub\Coffer-leaderboard\Coffer`, then `/reload` each client. On each of the five clients:
 
-- [ ] **Tabs:** at the smallest window size, all eight tabs sit inside the window, and Board is last.
+- [ ] **Tabs:** at the smallest window size, all eight tabs sit inside the window, Board is last, and every label reads whole. If one is cut short, say which client: the fix would be a wider minimum window.
 - [ ] **Farming puts you on the board:** farm one activity (herbs, ore, skins, fish or mobs) for at least 30 minutes.
   - Board shows you on that activity with `(you)`, your level and the zone you farmed in.
   - With less than 30 minutes you show greyed with `under 30 min`.
@@ -442,7 +448,8 @@ Load the branch: point the five `Interface\AddOns\Coffer` junctions at `C:\Users
 - [ ] **Caves and dungeons:**
   - herb or mine inside a cave: the time counts for the zone outside;
   - farm mobs across two floors of one dungeon: one place on the board.
-- [ ] **Alts:** log onto an alt that has farmed, then back. Both show, each marked `(you)`. An alt not logged in since this version shows with no level, and nothing breaks.
+- [ ] **Alts:** log onto an alt that has farmed, then back. Both show, each marked `(you)`, with their levels.
+- [ ] **Dungeons:** farm mobs, take a portal into a dungeon, and keep killing. The time on either side of the loading screen joins up, with no new 5-minute lead-in.
 - [ ] **The picker:** clicking the top line lists the five activities, and picking one switches the board.
 - [ ] **The range buttons** grey out on Board and come back on other tabs.
 - [ ] **No Lua errors** on Retail, Mists, Era, TBC Anniversary or Forever.
