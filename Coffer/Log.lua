@@ -139,3 +139,90 @@ function Log.Targets(db, ev)
   add(own)
   return keys
 end
+
+-- Adds sign x (copper, n) to the cells Sessions.Record put the entry in, reading its current
+-- fields. A cell left empty is removed, with any table emptied above it.
+local function bare(cell)
+  for k in pairs(cell) do
+    if k ~= 1 and k ~= 2 then return false end
+  end
+  return cell[1] == 0 and cell[2] == 0
+end
+
+local function bump(root, a, b, c, copper, n, sign)
+  local x = root[a]
+  if not x then
+    if sign < 0 then return end
+    x = {}; root[a] = x
+  end
+  local y = x[b]
+  if not y then
+    if sign < 0 then return end
+    y = {}; x[b] = y
+  end
+  local e = y[c]
+  if not e then
+    if sign < 0 then return end
+    e = { 0, 0 }; y[c] = e
+  end
+  e[1] = e[1] + sign * copper
+  e[2] = e[2] + sign * n
+  if bare(e) then
+    y[c] = nil
+    if next(y) == nil then
+      x[b] = nil
+      if next(x) == nil then root[a] = nil end
+    end
+  end
+end
+
+local function place(db, ev, sign)
+  local Sessions = ns.Sessions
+  local session = db.sessions[ev.sid]
+  local bucket = Sessions.Bucket(session, ns.DayKey(math.max(session.start, ev.t)))
+  local dir = ev.d < 0 and "out" or "in"
+  local n = ev.n or 0
+  bucket.cash[dir] = bucket.cash[dir] or {}
+  bump(bucket.cash[dir], ev.cat, ev.ch or "-", ev.item or 0, ev.d, n, sign)
+  if ev.o then
+    local target = Sessions.Target(db, bucket, ev)
+    bump(target.activity, ev.o .. (ev.est and "*" or ""), ev.ch or ev.cat, ev.item or 0,
+      ev.profit or ev.d, n, sign)
+  elseif ev.d > 0 and ev.cat ~= "transfer" then
+    bump(bucket.activity, Sessions.INCOME, ev.cat, 0, ev.d, n, sign)
+  end
+end
+
+-- Moves one entry to the activity or category `key` names (see Log.Targets), or back to where it
+-- was logged. False, changing nothing, when the entry doesn't offer the key or is already there.
+function Log.Fix(db, ev, key)
+  local targets = Log.Targets(db, ev)
+  if not targets or key == Log.Current(ev) then return false end
+  local ok = false
+  for _, k in ipairs(targets) do
+    if k == key then ok = true; break end
+  end
+  if not ok then return false end
+  place(db, ev, -1)
+  if key == Log.OriginalKey(ev) then
+    local fx = ev.fx
+    ev.o, ev.est, ev.cat, ev.ch = fx.o, fx.est, fx.cat, fx.ch
+    ev.fx = nil
+  else
+    if not ev.fx then ev.fx = { o = ev.o, est = ev.est, cat = ev.cat, ch = ev.ch } end
+    local fx = ev.fx
+    local moved = fx.cat == "transfer"
+    local cat, ch = moved and "other" or fx.cat, (not moved) and fx.ch or nil
+    if key == "transfer" then
+      ev.o, ev.est, ev.cat, ev.ch = nil, nil, "transfer", nil
+    elseif key == "income" then
+      ev.o, ev.est, ev.cat, ev.ch = nil, nil, cat, ch
+    elseif key:sub(1, 6) == "spent:" then
+      ev.cat, ev.ch = key:sub(7), ch
+    else
+      ev.o, ev.est, ev.cat, ev.ch = key, nil, cat, ch
+    end
+  end
+  place(db, ev, 1)
+  return true
+end

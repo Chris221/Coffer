@@ -158,3 +158,142 @@ test("log: current and original of a fixed entry", function()
   eq(Log.Key({ cat = "repair" }, -5), "spent:repair")
   eq(Log.Key({ cat = "mail" }, 5), "income")
 end)
+
+local S, Q, L = ns.Sessions, ns.Query, ns.Log
+
+local function world()
+  local db = newdb()
+  local s = S.Begin(db, "Me-R", NOW - 600, true, false)
+  return db, s
+end
+
+local function spentOf(v, cat)
+  for _, r in ipairs(v.spent) do
+    if r.cat == cat then return r.copper end
+  end
+  return nil
+end
+
+test("log: other income fixed to an activity leaves Other income, cash unchanged", function()
+  local db, s = world()
+  S.Record(db, s, { { t = NOW - 60, d = 500, cat = "mail" } })
+  local before = Q.View(db, { range = "all", now = NOW })
+  truthy(L.Fix(db, db.events[1], "mob"))
+  local v = Q.View(db, { range = "all", now = NOW })
+  eq(v.net, before.net); eq(v.cashIn, before.cashIn)
+  eq(#v.earned, 1); eq(v.earned[1].origin, "mob"); eq(v.earned[1].copper, 500)
+  eq(s.activity.income, nil); eq(s.activity.mob.mail[0], { 500, 0 })
+  eq(db.events[1].fx, { cat = "mail" })
+end)
+
+test("log: other income to Transfer and back", function()
+  local db, s = world()
+  S.Record(db, s, { { t = NOW - 60, d = 500, cat = "mail" } })
+  local start = deepcopy(s)
+  local before = Q.View(db, { range = "all", now = NOW })
+  truthy(L.Fix(db, db.events[1], "transfer"))
+  local v = Q.View(db, { range = "all", now = NOW })
+  eq(v.cashIn, before.cashIn - 500)
+  eq(v.transfersIn, before.transfersIn + 500)
+  eq(v.net, before.net - 500)
+  eq(db.events[1].cat, "transfer")
+  truthy(L.Fix(db, db.events[1], "income"))
+  eq(s, start)
+  eq(db.events[1].fx, nil)
+  eq(db.events[1].cat, "mail")
+end)
+
+test("log: spending moved to another category and to Transfer", function()
+  local db, s = world()
+  S.Record(db, s, { { t = NOW - 60, d = -300, cat = "repair" } })
+  local start = deepcopy(s)
+  local before = Q.View(db, { range = "all", now = NOW })
+  truthy(L.Fix(db, db.events[1], "spent:vendorbuy"))
+  local v = Q.View(db, { range = "all", now = NOW })
+  eq(v.net, before.net)
+  eq(spentOf(v, "repair"), nil); eq(spentOf(v, "vendorbuy"), 300)
+  truthy(L.Fix(db, db.events[1], "transfer"))
+  v = Q.View(db, { range = "all", now = NOW })
+  eq(v.net, before.net + 300)
+  eq(v.transfersOut, before.transfersOut + 300)
+  truthy(L.Fix(db, db.events[1], "spent:repair"))
+  eq(s, start)
+  eq(db.events[1].fx, nil)
+end)
+
+test("log: coin fixed to Other income and back", function()
+  local db, s = world()
+  S.Record(db, s, {
+    { t = NOW - 100, d = 30, cat = "loot", ch = "coin", o = "mob" },
+    { t = NOW - 90, d = 40, cat = "loot", ch = "coin", o = "mob" },
+  })
+  eq(#db.events, 1)
+  local start = deepcopy(s)
+  truthy(L.Fix(db, db.events[1], "income"))
+  eq(s.activity.income.loot[0], { 70, 0 })
+  eq(s.activity.mob, nil)
+  eq(db.events[1].cat, "loot"); eq(db.events[1].ch, "coin")
+  truthy(L.Fix(db, db.events[1], "mob"))
+  eq(s, start)
+end)
+
+local function guessed()
+  local db, s = world()
+  S.Record(db, s, { { t = NOW - 60, d = 60, cat = "vendor", ch = "vendor", item = 2589, n = 3, o = "herbing", est = true } })
+  return db, s
+end
+
+test("log: a guessed sale with no pickup moves its credit and keeps its cash", function()
+  local db, s = guessed()
+  local start = deepcopy(s)
+  local cash = deepcopy(s.cash)
+  truthy(L.Fix(db, db.events[1], "mob"))
+  eq(s.activity["herbing*"], nil)
+  eq(s.activity.mob.vendor[2589], { 60, 3 })
+  eq(s.cash, cash)
+  truthy(L.Fix(db, db.events[1], "herbing*"))
+  eq(db.events[1].est, true)
+  eq(s, start)
+end)
+
+test("log: confirming a guess drops the mark, and the guess undoes it", function()
+  local db, s = guessed()
+  local start = deepcopy(s)
+  eq(L.Fix(db, db.events[1], "herbing*"), false)
+  truthy(L.Fix(db, db.events[1], "herbing"))
+  eq(db.events[1].o, "herbing"); eq(db.events[1].est, nil)
+  eq(s.activity.herbing.vendor[2589], { 60, 3 })
+  truthy(db.events[1].fx)
+  truthy(L.Fix(db, db.events[1], "herbing*"))
+  eq(s, start)
+  eq(db.events[1].fx, nil)
+end)
+
+test("log: a fix refuses targets the entry does not offer", function()
+  local db, s = world()
+  S.Record(db, s, {
+    { t = NOW - 60, d = 100, cat = "vendor", ch = "vendor", item = 2589, n = 1, o = "bought", cost = 30 },
+    { t = NOW - 50, d = -100, cat = "transfer", ch = "warband" },
+    { t = NOW - 40, d = -300, cat = "repair" },
+    { t = NOW - 30, d = 60, cat = "vendor", ch = "vendor", item = 2589, n = 3, o = "herbing", est = true },
+  })
+  local start = deepcopy(db)
+  eq(L.Fix(db, db.events[1], "mob"), false)
+  eq(L.Fix(db, db.events[2], "transfer"), false)
+  eq(L.Fix(db, db.events[2], "spent:repair"), false)
+  eq(L.Fix(db, db.events[3], "mob"), false)
+  eq(L.Fix(db, db.events[3], "spent:repair"), false)
+  eq(L.Fix(db, db.events[4], "income"), false)
+  eq(db, start)
+end)
+
+test("log: a fixed coin entry stays a coin entry and takes no later coin", function()
+  local db, s = world()
+  S.Record(db, s, { { t = NOW - 100, d = 30, cat = "loot", ch = "coin", o = "mob" } })
+  local first = deepcopy(db.events[1])
+  truthy(L.Fix(db, db.events[1], "container"))
+  S.Record(db, s, { { t = NOW - 90, d = 40, cat = "loot", ch = "coin", o = "mob" } })
+  eq(#db.events, 2)
+  truthy(L.Fix(db, db.events[1], L.OriginalKey(db.events[1])))
+  eq(db.events[1], first)
+end)
