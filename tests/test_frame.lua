@@ -53,9 +53,10 @@ test("frame: builds and shows every tab without errors", function()
     f.runName:SetText("  Herb loop  ")
     f.saveName.scripts.OnClick()
     eq(old.name, "Herb loop")
-    f.views[2].scripts.OnClick()
+    f.tabBar[2].scripts.OnClick()
     eq(f.list.rows[1].line.cat, "vendorbuy")
-    f.views[3].scripts.OnClick()
+    f.back.scripts.OnClick()
+    eq(UI.state.tab, "history")
     eq(UI.state.sessionID, nil)
     truthy(f.list.rows[2].line.text:find("Herb loop", 1, true))
     truthy(f.who:IsShown())
@@ -282,5 +283,110 @@ test("frame: the gear and the grip draw at the close button's level, above the t
     local f = o.f
     truthy(f.gear:GetFrameLevel() >= 510, "gear level " .. f.gear:GetFrameLevel())
     truthy(f.grip:GetFrameLevel() >= 510, "grip level " .. f.grip:GetFrameLevel())
+  end)
+end)
+
+test("frame: the tab bar uses the client's tab template", function()
+  local cases = {
+    { 120107, "PanelTabButtonTemplate" }, { 16001, "PanelTabButtonTemplate" },
+    { 50504, "CharacterFrameTabButtonTemplate" }, { 11509, "CharacterFrameTabButtonTemplate" },
+    { 20506, "CharacterFrameTabButtonTemplate" }, { 30400, "UIPanelButtonTemplate" },
+    { nil, "UIPanelButtonTemplate" },
+  }
+  for _, c in ipairs(cases) do
+    local interface, want = c[1], c[2]
+    local templates = {}
+    local gf = S.GLOBALS.CreateFrame
+    local extra = { CreateFrame = function(kind, name, parent, template)
+      if name then templates[name] = template end
+      return gf(kind, name, parent, template)
+    end }
+    if interface then extra.GetBuildInfo = function() return "x", "1", "d", interface end end
+    openWindow(extra, nil, function(o)
+      eq(templates.CofferFrameTab1, want, tostring(interface))
+      eq(#o.f.tabBar, 3)
+      eq(o.f.tabBar[2].value, "spent")
+      o.f.tabBar[2].scripts.OnClick()
+      eq(o.UI.state.tab, "spent")
+    end)
+  end
+end)
+
+test("frame: PanelTemplates select the current tab where the client has them", function()
+  local sets = {}
+  local extra = {
+    PanelTemplates_SetNumTabs = function(f, n) f.numTabs = n end,
+    PanelTemplates_SetTab = function(f, i) sets[#sets + 1] = { f, i } end,
+    PanelTemplates_TabResize = function() end,
+  }
+  openWindow(extra, nil, function(o)
+    eq(sets[#sets][1], o.UI.frame)
+    eq(sets[#sets][2], 1)
+    eq(o.UI.frame.numTabs, 3)
+    o.f.tabBar[2].scripts.OnClick()
+    eq(sets[#sets][1], o.UI.frame)
+    eq(sets[#sets][2], 2)
+  end)
+end)
+
+test("frame: a registered tab shows its lines and runs their click and tooltip", function()
+  local clicked, tipped, seen
+  local mode = "rows"
+  withFrameApi(function()
+    local w = new_world({ money = 1000 })
+    w:login()
+    load_addon(w.ns, "Coffer/Query.lua")
+    load_addon(w.ns, "Coffer/UI.lua")
+    local UI = w.ns.UI
+    UI.AddTab({ key = "t", label = "T", empty = "Nothing here.", lines = function(ctx)
+      seen = ctx
+      if mode == "empty" then return {} end
+      return { { kind = "row", text = "hello", right = "1g", click = function() clicked = true end,
+                 tip = function() tipped = true end } }
+    end })
+    UI.Toggle()
+    local f = UI.frame
+    eq(#f.tabBar, 4)
+    f.tabBar[4].scripts.OnClick()
+    eq(UI.state.tab, "t")
+    local row = f.list.rows[1]
+    eq(row.label:GetText(), "hello")
+    eq(row.money:GetText(), "1g")
+    eq(seen.state, UI.state)
+    eq(seen.db, w.ns.Events.db())
+    truthy(seen.view, "ctx.view")
+    eq(seen.range, UI.state.range)
+    row.scripts.OnMouseUp(row)
+    eq(clicked, true)
+    row.scripts.OnEnter(row)
+    eq(tipped, true)
+    mode = "empty"
+    UI.Refresh()
+    eq(f.list.rows[1].label:GetText(), "Nothing here.")
+  end)
+end)
+
+test("frame: an unknown saved tab opens Earned", function()
+  withFrameApi(function()
+    local w = new_world({ money = 1000 })
+    w:login()
+    w:db().ui = { tab = "wealth" }
+    load_addon(w.ns, "Coffer/Query.lua")
+    load_addon(w.ns, "Coffer/UI.lua")
+    w.ns.UI.Toggle()
+    eq(w.ns.UI.state.tab, "earned")
+  end)
+end)
+
+test("frame: the clamp includes the tabs where the client can", function()
+  local insets
+  local gf = S.GLOBALS.CreateFrame
+  local extra = { CreateFrame = function(...)
+    local f = gf(...)
+    f.SetClampRectInsets = function(_, ...) insets = { ... } end
+    return f
+  end }
+  openWindow(extra, nil, function()
+    truthy(insets and insets[4] < 0, "negative bottom inset")
   end)
 end)
