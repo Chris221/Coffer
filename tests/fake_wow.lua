@@ -253,6 +253,14 @@ function new_world(opts)
     end
   end
 
+  -- The warband bank's gold (Retail and Forever): w.warbandMoney, nil unless a test sets it. Only
+  -- the account bank type answers, as in the game.
+  if api.C_Bank then
+    api.C_Bank.FetchDepositedMoney = function(kind)
+      if kind == api.Enum.BankType.Account then return w.warbandMoney end
+    end
+  end
+
   ns.Events.api = api
 
   function w:fire(event, ...) return ns.Events.Dispatch(event, ...) end
