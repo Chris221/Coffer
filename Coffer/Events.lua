@@ -429,12 +429,35 @@ local function isCoinShare(kind)
     and ask(manager.IsInteractingWithNpcOfType, kinds.GuildBanker) == true)
 end
 
+-- The zone the player is in, as the board counts zones (Farm.ZoneOf); 0 with no map. C_Map is read
+-- through ask, and ZoneOf sees only the functions this client has.
+function E.Zone()
+  local api = E.api
+  local cmap = api.C_Map
+  if type(cmap) ~= "table" or type(cmap.GetBestMapForUnit) ~= "function" then return 0 end
+  local proxy = {}
+  for _, name in ipairs({ "GetMapInfo", "GetMapGroupID", "GetMapGroupMembersInfo" }) do
+    local fn = cmap[name]
+    if type(fn) == "function" then proxy[name] = function(...) return ask(fn, ...) end end
+  end
+  local types = api.Enum and api.Enum.UIMapType
+  local micro = type(types) == "table" and tonumber(types.Micro) or nil -- nil: ZoneOf's own, 5
+  return ns.Farm.ZoneOf(tonumber((ask(cmap.GetBestMapForUnit, "player"))), proxy, micro)
+end
+
+-- Looted coin of a farming activity carries the zone it was looted in; coin from a chest gets none,
+-- which keeps the log small.
+local function farmZone(ctx)
+  if ns.Farm.BOARD[ctx.lootOrigin] then ctx.zone = E.Zone() end
+  return ctx
+end
+
 local function buildCtx(delta)
   local kind = contextKind(delta)
   if delta < 0 then kind = spendWindow(kind, now(), delta) or kind end
   local mails = kind == "mail" and delta > 0 and takeMails(delta) or nil
   if delta > 0 and not mails and isCoinShare(kind) then
-    return { kind = "loot", now = epoch(), session = state.session.id, lootOrigin = "mob", share = true }
+    return farmZone({ kind = "loot", now = epoch(), session = state.session.id, lootOrigin = "mob", share = true })
   end
   local ctx = {
     kind = kind ~= "none" and kind or nil, now = epoch(), session = state.session.id,
@@ -443,6 +466,7 @@ local function buildCtx(delta)
     tradePartner = state.tradePartner, lootOrigin = state.lootOrigin,
     bankCh = kind == "bankmoney" and state.bankMoney.ch or nil,
   }
+  if kind == "loot" then farmZone(ctx) end
   if kind == "merchant" and delta > 0 then ctx.sold = takeSold(delta) end
   if kind == "auction" and delta < 0 then E.ahLoss(ctx, delta) end
   if delta < 0 then
@@ -541,6 +565,11 @@ local function onMoney()
       ctx.share and " (group share)" or "", ctx.mails and (" (" .. #ctx.mails .. " mails)") or ""))
     local records, sales = ns.Money.Attribute(delta, ctx, char, isAlt)
     ns.Sessions.Record(d, state.session, records)
+    -- Looted coin with a zone is a pickup of its activity: a tick of the farming clock (Farm). Its
+    -- gold was credited in Sessions.Record.
+    for _, r in ipairs(records) do
+      if r.cat == "loot" and r.ch == "coin" and r.z then ns.Farm.Clock(d, state.charKey, r.o, r.z, r.t) end
+    end
     ns.Sales.Add(d, state.session, sales)
     if delta < 0 and ctx.kind == "auction" then
       if ctx.ahAction == "post" and E.chargeDeposit() then
@@ -685,10 +714,18 @@ function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
   state.charKey = key
   d.chars[key] = d.chars[key] or {}
   local char = d.chars[key]
+  -- Class and level, for the board. A client that gives none keeps what was saved.
+  local _, class = ask(api.UnitClass, "player")
+  if type(class) == "string" then char.class = class end
+  local level = tonumber(ask(api.UnitLevel, "player"))
+  if level then char.level = level end
   local t = epoch()
   state.session = ns.Sessions.Begin(d, key, t, isInitialLogin == true, isReloadingUi == true)
+  -- The farming clock starts at a login or reload; it runs on across a loading screen.
+  if isInitialLogin or isReloadingUi then ns.Farm.Start(key, t) end
   if isInitialLogin then
     ns.Sessions.Compact(d, t)
+    ns.Farm.Prune(d, t)
     ns.Sessions.PruneLog(d, t)
     ns.Bags.PruneTransit(d, t)
     ns.Bags.PruneLots(char, t)
@@ -760,6 +797,12 @@ function handlers.UNIT_SPELLCAST_SUCCEEDED(unit, _, spellID)
     end
   end
   activity()
+end
+
+function handlers.PLAYER_LEVEL_UP(level)
+  local char = charData()
+  level = tonumber(plain(level))
+  if char and level then char.level = level end
 end
 
 -- Only the turn-in: QUEST_COMPLETE fires when the reward dialog opens.

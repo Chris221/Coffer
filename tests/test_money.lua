@@ -52,6 +52,17 @@ test("money: a vendor sale carries its origin and pickup, and counts where it is
   eq(c.tally.bags[5], nil, "sold items leave the tally")
 end)
 
+test("money: a sale record keeps its entry's zone", function()
+  local c = {}
+  T.Add(c, 5, { o = "herbing", n = 3, s = 7, c = "A", z = 1448 })
+  T.Add(c, 5, { o = "herbing", n = 1, s = 7, c = "A" })
+  local r = attr(40, { kind = "merchant", session = 99, sold = { { 5, 4, 40 } } }, c)
+  eq(#r, 2)
+  eq(r[1], { t = r[1].t, d = 30, cat = "vendor", ch = "vendor", item = 5, n = 3, o = "herbing", s = 7, c = "A", h = true,
+             z = 1448 })
+  eq(r[2], { t = r[2].t, d = 10, cat = "vendor", ch = "vendor", item = 5, n = 1, o = "herbing", s = 7, c = "A", h = true })
+end)
+
 test("money: resold bought item records profit", function()
   local c = {}
   T.Add(c, 6, { o = "ah", n = 1, s = 3, c = "A", cost = 50 })

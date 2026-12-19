@@ -190,3 +190,292 @@ test("farm: the summary adds up the window by activity and zone", function()
   eq(F.Summary(db, "Ann-R", T).herbing,
     { sec = 480, cu = 150, zones = { [1448] = { sec = 180, cu = 150 }, [1440] = { sec = 300, cu = 0 } } })
 end)
+
+-- In the game: pickups carry their zone, the clock runs on loot and coin, sales credit the picker.
+
+-- Loot window with the given slots (left open).
+local function loot(w, slots)
+  w.loot = slots
+  w:fire("LOOT_READY", false)
+  w:fire("LOOT_OPENED", false)
+end
+
+-- Herb n Silverleaf from a node: the cast, its loot window, the herbs in the bag.
+local function herb(w, n)
+  w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 2366)
+  w:wait(0.3)
+  loot(w, { { id = 765, n = n, guid = "GameObject-0-1-2-3-4-5" } })
+  w:wait(0.2)
+  w:add(765, n)
+  w:fire("LOOT_CLOSED")
+end
+
+local function settle(w) w:wait(w.ns.Bags.SETTLE + 1) end
+
+-- Sell n of an item's stack at the open merchant (w:sell sells the whole stack).
+local function sellSome(w, id, n)
+  local slot = w:slotOf(id)
+  local all = w.bag[slot].n
+  w.bag[slot].n = n
+  w.hooks.UseContainerItem(0, slot)
+  w.bag[slot].n = all
+  w:remove(id, n, false)
+  w:pay(w.items[id].sell * n)
+  w:fire("BAG_UPDATE_DELAYED")
+end
+
+local function today(w) return w.ns.DayKey(w.api.time()) end
+
+test("farm: a herb carries its zone and a vendor sale credits its pickup date and zone", function()
+  local w = new_world()
+  w:login()
+  w:wait(400)
+  herb(w, 3)
+  local t1 = w.api.time()
+  w:wait(120)
+  herb(w, 3)
+  local t2 = w.api.time()
+  eq(w:char().tally.bags[765][1].z, 1448)
+  w:fire("MERCHANT_SHOW")
+  w:sell(765)
+  eq(w:db().farm["Mainy-Realm"][today(w)].herbing[1448], { 300 + (t2 - t1), 30 })
+end)
+
+test("farm: a cave counts as the zone around it", function()
+  local w = new_world()
+  w:login()
+  w.map = 9001
+  herb(w, 1)
+  eq(w:char().tally.bags[765][1].z, 1448)
+end)
+
+test("farm: no map gives zone 0", function()
+  local w = new_world()
+  w:login()
+  local t0 = w.api.time()
+  w.api.C_Map = nil
+  w:wait(30)
+  herb(w, 2)
+  local t1 = w.api.time()
+  eq(w:char().tally.bags[765][1].z, 0)
+  eq(w:db().farm["Mainy-Realm"][today(w)].herbing[0], { t1 - t0, 0 })
+
+  local nowhere = new_world()
+  nowhere:login()
+  nowhere.map = nil -- C_Map is there but gives no map for this place
+  herb(nowhere, 1)
+  eq(nowhere:char().tally.bags[765][1].z, 0)
+end)
+
+test("farm: looted coin from a mob counts time and gold at once", function()
+  local w = new_world({ money = 10 })
+  w:login()
+  w:wait(90)
+  loot(w, { { n = 0, guid = "Creature-0-1-2-3-4-5" } })
+  w:pay(37)
+  w:fire("LOOT_CLOSED")
+  local r = w:events("loot")
+  eq(#r, 1)
+  eq(r[1].z, 1448)
+  eq(w:db().farm["Mainy-Realm"][today(w)].mob[1448], { 90, 37 })
+end)
+
+test("farm: a party member's coin share is mob coin in the zone; coin from a chest has none", function()
+  local w = new_world({ money = 0 })
+  w.api.IsInGroup = function() return true end
+  w:login()
+  w:wait(60)
+  w:pay(33)
+  eq(w:events("loot")[1].z, 1448)
+  eq(w:db().farm["Mainy-Realm"][today(w)].mob[1448], { 60, 33 })
+
+  local c = new_world({ money = 0 })
+  c:login()
+  loot(c, { { n = 0, guid = "GameObject-0-1-2-3-4-5" } })
+  c:pay(20)
+  c:fire("LOOT_CLOSED")
+  local r = c:events("loot")
+  eq({ r[1].o, r[1].z }, { "container", nil })
+  eq(next(c:db().farm), nil)
+end)
+
+test("farm: guessed pickups and items from before this version credit nothing", function()
+  local w = new_world()
+  w:login()
+  w:wait(60)
+  w:add(765, 2)
+  eq(w:char().tally.bags[765][1].est, true)
+  eq(next(w:db().farm), nil, "a guess adds no time")
+  w:fire("MERCHANT_SHOW")
+  w:sell(765)
+  eq(#w:events("vendor"), 1)
+  eq(next(w:db().farm), nil, "a guess earns no gold")
+
+  local old = new_world()
+  old:login()
+  old:wait(60)
+  herb(old, 2)
+  local e = old:char().tally.bags[765][1]
+  eq(e.z, 1448)
+  e.z = nil -- the shape a save from before this version has
+  old:fire("MERCHANT_SHOW")
+  old:sell(765)
+  eq(#old:events("vendor"), 1)
+  eq(old:db().farm["Mainy-Realm"][today(old)].herbing[1448][2], 0)
+end)
+
+test("farm: herbs mailed to an alt and sold there credit the picker", function()
+  local w = new_world({ money = 1000, client = "forever" })
+  w:login()
+  w.ns.Alts.Add(w:db(), "Alty", "Realm")
+  herb(w, 4)
+  w:wait(10)
+  w:fire("MAIL_SHOW")
+  w.send[1] = { id = 765, n = 4 }
+  w:remove(765, 4)
+  w.hooks.SendMail("Alty", "herbs", "")
+  w:fire("MAIL_SEND_SUCCESS")
+  w.send = {}
+  w:pay(-30)
+  w:fire("MAIL_CLOSED")
+
+  local alt = new_world({ name = "Alty", money = 50, db = w:db(), client = "forever" })
+  alt:login()
+  alt.inbox[1] = { sender = "Mainy", subject = "herbs", items = { { id = 765, n = 4 } } }
+  alt:fire("MAIL_SHOW")
+  alt.hooks.TakeInboxItem(1, 1)
+  alt:add(765, 4)
+  alt:fire("MAIL_CLOSED")
+  eq(alt:char().tally.bags[765][1].z, 1448)
+  alt:fire("MERCHANT_SHOW")
+  alt:sell(765)
+  alt:fire("MERCHANT_CLOSED")
+  local farm = w:db().farm
+  eq(farm["Mainy-Realm"][today(w)].herbing[1448][2], 20)
+  eq(farm["Alty-Realm"], nil)
+end)
+
+test("farm: a Log fix moves later credit and leaves credit already given", function()
+  local w = new_world()
+  w:login()
+  local t0 = w.api.time()
+  w:wait(60)
+  herb(w, 4)
+  local t1 = w.api.time()
+  w:fire("MERCHANT_SHOW")
+  sellSome(w, 765, 2)
+  local day = w:db().farm["Mainy-Realm"][today(w)]
+  eq(day.herbing[1448], { t1 - t0, 10 })
+  truthy(w.ns.Log.Fix(w:db(), w:events("vendor")[1], "mining"), "the sale moves to mining")
+  sellSome(w, 765, 2)
+  eq(#w:events("vendor"), 2)
+  eq(day.mining[1448], { 0, 10 })
+  eq(day.herbing[1448], { t1 - t0, 10 })
+end)
+
+test("farm: herbs moved through the warband bank and sold by an alt credit the picker", function()
+  local w = new_world({ client = "retail", money = 0 })
+  w:login()
+  herb(w, 4)
+  settle(w)
+  w:fire("BANKFRAME_OPENED")
+  w:deposit(765, 4)
+  w:fire("BANKFRAME_CLOSED")
+  eq(w:db().warband[765][1].z, 1448)
+
+  local b = new_world({ client = "retail", db = w:db(), name = "Alty", warband = w.warband })
+  b:login()
+  b:fire("BANKFRAME_OPENED")
+  b:withdraw(765, 4)
+  b:fire("BANKFRAME_CLOSED")
+  b:fire("MERCHANT_SHOW")
+  b:sell(765)
+  b:fire("MERCHANT_CLOSED")
+  local farm = w:db().farm
+  eq(farm["Mainy-Realm"][today(w)].herbing[1448][2], 20)
+  eq(farm["Alty-Realm"], nil)
+end)
+
+test("farm: an AH sale split across two pickups credits each its share", function()
+  local w = new_world({ money = 1000 })
+  w:login()
+  herb(w, 3)
+  w:wait(60)
+  w.map = 1440
+  herb(w, 2)
+  eq(#w:char().tally.bags[765], 2)
+  w:fire("AUCTION_HOUSE_SHOW")
+  w.hooks.PostCommodity({ id = 765 }, 1, 5)
+  w:fire("AUCTION_HOUSE_AUCTION_CREATED", 1)
+  w:remove(765, 5, false)
+  w:pay(-30)
+  w:fire("BAG_UPDATE_DELAYED")
+  w:fire("AUCTION_HOUSE_CLOSED")
+  w.inbox[1] = { sender = "Auction House", subject = "Auction successful: Silverleaf", money = 1000 - 50 + 30,
+    invoice = { type = "seller", name = "Silverleaf", bid = 1000, deposit = 30, cut = 50, count = 5 } }
+  w:fire("MAIL_SHOW")
+  w.hooks.TakeInboxMoney(1)
+  w:pay(980)
+  w:fire("MAIL_CLOSED")
+  local net = 1000 - 50
+  local day = w:db().farm["Mainy-Realm"][today(w)]
+  local first = math.floor(net * 3 / 5)
+  eq(day.herbing[1448][2], first)
+  eq(day.herbing[1440][2], net - first)
+  eq(day.herbing[1448][2] + day.herbing[1440][2], net)
+end)
+
+test("farm: a reload restarts the clock", function()
+  local w = new_world()
+  w:login()
+  local t0 = w.api.time()
+  herb(w, 1)
+  local t1 = w.api.time()
+  w:wait(60)
+  local tR = w.api.time()
+  w:fire("PLAYER_ENTERING_WORLD", false, true)
+  w:wait(60)
+  herb(w, 1)
+  local t2 = w.api.time()
+  eq(w:db().farm["Mainy-Realm"][today(w)].herbing[1448][1], (t1 - t0) + (t2 - tR))
+end)
+
+test("farm: a loading screen keeps the clock running", function()
+  local w = new_world()
+  w:login()
+  local t0 = w.api.time()
+  herb(w, 1)
+  local t1 = w.api.time()
+  w:wait(60)
+  w:fire("PLAYER_ENTERING_WORLD", false, false)
+  w:wait(60)
+  herb(w, 1)
+  local t2 = w.api.time()
+  eq(w:db().farm["Mainy-Realm"][today(w)].herbing[1448][1], (t1 - t0) + (t2 - t1))
+end)
+
+test("farm: the tally drops old dates at initial login, not on a reload", function()
+  local w = new_world()
+  w:login()
+  local key, old = w:key(), w.api.time() - 40 * DAY
+  w.ns.Farm.Start(key, old - 60)
+  w.ns.Farm.Clock(w:db(), key, "herbing", 1448, old)
+  local function kept() return (w:db().farm[key] or {})[w.ns.DayKey(old)] end
+  eq(kept().herbing[1448], { 60, 0 })
+  w:fire("PLAYER_ENTERING_WORLD", false, true)
+  truthy(kept(), "a reload keeps it")
+  w:login()
+  eq(kept(), nil)
+end)
+
+test("farm: class and level are saved at login and on level-up", function()
+  local w = new_world()
+  w.level = 12
+  w:login()
+  eq({ w:char().class, w:char().level }, { "DRUID", 12 })
+  w:fire("PLAYER_LEVEL_UP", 13)
+  eq(w:char().level, 13)
+  w.api.UnitClass, w.api.UnitLevel = nil, nil
+  w:fire("PLAYER_ENTERING_WORLD", false, true)
+  eq({ w:char().class, w:char().level }, { "DRUID", 13 }, "a client that gives none keeps them")
+end)

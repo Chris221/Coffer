@@ -25,6 +25,17 @@ local ITEMS = {
   [2321] = { name = "Fine Thread", class = 7, sub = 5, quality = 1, sell = 25 },
 }
 
+-- The maps C_Map knows: two zones, a cave in one and a cave below that, and a dungeon's two
+-- floors (one map group).
+local MAPS = {
+  [1448] = { mapID = 1448, name = "Felwood", mapType = 3, parentMapID = 1414 },
+  [1440] = { mapID = 1440, name = "Ashenvale", mapType = 3, parentMapID = 1414 },
+  [9001] = { mapID = 9001, name = "Shadow Hold", mapType = 5, parentMapID = 1448 },
+  [9002] = { mapID = 9002, name = "Shadow Hold Depths", mapType = 5, parentMapID = 9001 },
+  [291] = { mapID = 291, name = "The Deadmines", mapType = 4, parentMapID = 52 },
+  [292] = { mapID = 292, name = "The Deadmines", mapType = 4, parentMapID = 52 },
+}
+
 local function idOf(item)
   if type(item) == "number" then return item end
   if type(item) == "string" then return tonumber(item) or tonumber(item:match("item:(%d+)")) end
@@ -114,6 +125,7 @@ function new_world(opts)
     warband = opts.warband or {},
     containers = {}, -- any other bag ID -> { slots, items = slot -> { id, n } }: see w:container
     timers = {},     -- C_Timer.After callbacks waiting: { at, fn }; w:wait fires them when due
+    map = 1448,      -- the player's map (C_Map.GetBestMapForUnit); a test may set w.class and w.level
   }
   local hasWarband = opts.client == "retail" or opts.client == "forever"
   local WARBAND_TAB, WARBAND_SLOTS = 15, 98
@@ -129,6 +141,14 @@ function new_world(opts)
   end
   api.GetRealmName = function() return w.realm end
   api.UnitIsAFK = function() return false end
+  api.UnitClass = function() return "Druid", w.class or "DRUID", 11 end
+  api.UnitLevel = function() return w.level or 60 end
+  api.C_Map = {
+    GetBestMapForUnit = function() return w.map end,
+    GetMapInfo = function(id) return MAPS[id] end,
+    GetMapGroupID = function(id) return (id == 291 or id == 292) and 7 or nil end,
+    GetMapGroupMembersInfo = function(g) if g == 7 then return { { mapID = 292 }, { mapID = 291 } } end end,
+  }
   api.C_Timer = {
     After = function(delay, fn) w.timers[#w.timers + 1] = { at = w.clock + delay, fn = fn } end,
   }
