@@ -459,3 +459,73 @@ test("log: a sale whose pickup session was folded is fixed in the daily totals",
   truthy(L.Fix(db, db.events[1], "herbing*"))
   eq(db, start)
 end)
+
+test("log: a transfer in reads right after each fix", function()
+  local db, s = world()
+  S.Record(db, s, { { t = NOW - 60, d = 500, cat = "transfer" } })
+  local ev = db.events[1]
+  local start = deepcopy(s)
+  eq(Log.Text(ev, name), "Transfer")
+  eq(s.cash["in"].transfer ~= nil, true)
+  truthy(L.Fix(db, ev, "income"))
+  eq(Log.Text(ev, name), "Transfer · Other income")
+  eq(s.cash["in"].transfer, nil)
+  eq(s.cash["in"].other["-"][0], { 500, 0 })
+  eq(s.activity.income.other[0], { 500, 0 })
+  truthy(L.Fix(db, ev, "mob"))
+  eq(Log.Text(ev, name), "Transfer · Mob drops")
+  eq(s.cash["in"].other["-"][0], { 500, 0 })
+  eq(s.activity.income, nil)
+  eq(s.activity.mob.other[0], { 500, 0 })
+  truthy(L.Fix(db, ev, "transfer"))
+  eq(Log.Text(ev, name), "Transfer")
+  eq(s, start)
+end)
+
+test("log: coin, quest and commission moved to Other income keep saying where", function()
+  local db = newdb()
+  session(db, 1, "Me-R", MIDNIGHT)
+  local function fixed(ev) ev.fx = { o = ev.o, cat = ev.cat, ch = ev.ch }; ev.o = nil; return ev end
+  eq(Log.Text(fixed({ cat = "loot", ch = "coin", o = "mob", d = 120, coins = 2 }), name),
+    "Looted coin ×2 · Other income")
+  eq(Log.Text(fixed({ cat = "quest", ch = "reward", o = "quest", d = 900 }), name), "Quest reward · Other income")
+  eq(Log.Text(fixed({ cat = "craftorder", ch = "commission", o = "crafted", d = 900 }), name),
+    "Crafting order commission · Other income")
+end)
+
+test("log: Entries is newest first even when the log is out of time order", function()
+  local db = newdb()
+  session(db, 1, "Me-R", MIDNIGHT)
+  local function coin(t, d) return { sid = 1, t = t, d = d, cat = "loot", ch = "coin", o = "mob" } end
+  local a, b, c, d = coin(MIDNIGHT + 500, 1), coin(MIDNIGHT + 100, 2), coin(MIDNIGHT + 500, 3), coin(MIDNIGHT + 300, 4)
+  db.events = { a, b, c, d }
+  local got = Log.Entries(db, { range = "all", now = NOW })
+  eq(got, { c, a, d, b })
+  got = Log.Entries(db, { range = "today", now = NOW })
+  eq(got, { c, a, d, b })
+  db.events = { b, d, a, c }  -- already in time order: reversed, ties later first
+  eq(Log.Entries(db, { range = "all", now = NOW }), { c, a, d, b })
+end)
+
+-- A crafted sale whose cost is pending is fixable; held units whose cost is known stay put.
+test("log: a held crafted unit with a known cost is left out of a pending sale's batch", function()
+  local db = newdb()
+  local me = S.Begin(db, "Me-R", NOW - 600, true, false)
+  S.Record(db, me, { { t = NOW - 100, d = 800, cat = "vendor", ch = "vendor", item = 2589, n = 2,
+    o = "crafted", mp = true, s = 1, day = DAY1, c = "Me-R" } })
+  local pending = held("crafted", nil, 1, { mp = true })
+  local known = held("crafted", nil, 2, { mc = 100 })
+  local priced = held("crafted", nil, 1, { cost = 40 })
+  db.chars["Me-R"] = { tally = { bags = { [2589] = { pending, known, priced } }, listed = {} } }
+  local before = holdings(db)
+  local events, heldList = L.Batch(db, db.events[1])
+  eq(#events, 1)
+  eq(#heldList, 1)
+  eq(heldList[1], pending)
+  truthy(L.Fix(db, db.events[1], "mob"))
+  eq(pending.o, "mob")
+  eq(known.o, "crafted"); eq(known.fx, nil)
+  eq(priced.o, "crafted"); eq(priced.fx, nil)
+  truthy(L.Fix(db, db.events[1], "crafted"))
+  eq(holdings(db), before)
+end)

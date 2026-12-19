@@ -184,8 +184,9 @@ local function lines(ctx)
   local out = {}
   for i = 1, math.min(#entries, limit) do
     local ev = entries[i]
-    local text = GREY .. dateOf(day and "%H:%M" or "%b %d %H:%M", ev.t) .. "|r  " .. Log.Text(ev, itemName)
+    local text = GREY .. dateOf(day and "%H:%M" or "%b %d %H:%M", ev.t) .. "|r"
     if ev.fx then text = text .. " " .. BLUE .. "*|r" end
+    text = text .. "  " .. Log.Text(ev, itemName)
     if ctx.char == nil then
       local who = Log.Char(db, ev)
       if who then text = text .. "  " .. GREY .. who:match("^[^-]+") .. "|r" end

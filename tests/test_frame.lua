@@ -513,6 +513,8 @@ test("frame: clicking a sale opens the chooser and a pick files it elsewhere", f
     eq(sale.o, "quest")
     eq(UI.FixMenu:IsShown(), false)
     truthy(logRows(UI)[1].label:GetText():find("*", 1, true), "the marker")
+    local shown = logRows(UI)[1].label:GetText()
+    truthy(shown:find("*", 1, true) < shown:find("Vendor sale", 1, true), "the marker comes before the entry text")
     UI.state.tab = "earned"
     UI.Refresh()
     local found
