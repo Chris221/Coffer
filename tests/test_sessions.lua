@@ -202,3 +202,34 @@ test("sessions: positive cash with no origin is other income activity", function
   eq(s.activity.income.loot, nil, "records with an origin credit that origin")
   eq(s.activity.mob.coin[0], { 40, 0 })
 end)
+
+test("sessions: costed AH sales keep cost, gross and each price; compaction keeps them", function()
+  local db = newdb()
+  local s = S.Begin(db, "Me-R", 1000, true, false)
+  S.Record(db, s, {
+    { t = 1, d = 2375, cat = "ah", ch = "ah", item = 4313, n = 1, o = "crafted", cost = 1736, profit = 639 },
+    { t = 2, d = 2180, cat = "ah", ch = "ah", item = 4313, n = 1, o = "crafted", cost = 1736, profit = 444,
+      costEst = true },
+    { t = 3, d = 70, cat = "ah", ch = "ah", item = 765, n = 1, o = "herbing" },
+  })
+  local want = { 1083, 2, k = { n = 2, c = 3472, g = 4555, e = true }, p = { [2375] = 1, [2180] = 1 } }
+  eq(s.activity.crafted.ah[4313], want)
+  eq(s.activity.herbing.ah[765], { 70, 1 }, "a sale with no cost keeps no prices")
+  S.Tick(s, 1300, false)
+  S.Begin(db, "Me-R", 1000 + 100 * DAY, true, false)
+  S.Compact(db, 1000 + 100 * DAY)
+  eq(db.days[db.sessionDay[s.id]].activity.crafted.ah[4313], want)
+end)
+
+test("sessions: a cell keeps at most 12 sale prices; more still count in the totals", function()
+  local db = newdb()
+  local s = S.Begin(db, "Me-R", 1000, true, false)
+  for i = 1, 13 do
+    S.Record(db, s, { { t = i, d = 100 + i, cat = "ah", ch = "ah", item = 1, n = 1, o = "bought", cost = 50,
+      profit = 50 + i } })
+  end
+  local cell = s.activity.bought.ah[1]
+  local prices = 0
+  for _ in pairs(cell.p) do prices = prices + 1 end
+  eq({ prices, cell[2], cell.k.n, cell.p[113] }, { 12, 13, 13, nil })
+end)

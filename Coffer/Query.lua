@@ -224,6 +224,16 @@ local function earnedRows(sel, unsold)
             if not it then it = { itemID = item, n = 0, copper = 0 }; row.its[item] = it end
             it.n = it.n + e[2]
             it.copper = it.copper + e[1]
+            if e.k then
+              it.costed = (it.costed or 0) + e.k.n
+              it.cost = (it.cost or 0) + e.k.c
+              it.costGross = (it.costGross or 0) + e.k.g
+              if e.k.e then it.costEst = true end
+            end
+            for unit, units in pairs(e.p or {}) do
+              it.prices = it.prices or {}
+              it.prices[unit] = (it.prices[unit] or 0) + units
+            end
           end
         end
       end

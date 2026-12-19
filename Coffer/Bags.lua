@@ -241,7 +241,7 @@ function Bags.MarkWorn(char, worn)
   if not tally then return end
   for id in pairs(worn or {}) do
     for _, e in ipairs(tally[id] or {}) do
-      if e.cost then e.worn = true end
+      if e.cost or e.mc then e.worn = true end
     end
   end
 end

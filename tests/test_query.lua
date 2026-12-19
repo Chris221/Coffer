@@ -417,3 +417,18 @@ test("query: spent rows carry details, old cells read as no detail", function()
   eq(by.flight, { { ch = "Sentinel Hill", copper = 50, n = 0 } })
   eq(by.repair, { { copper = 200, n = 0 } })
 end)
+
+test("query: earned items carry costed units, cost, gross and prices", function()
+  local db = newdb()
+  local s = S.Begin(db, "Me-R", NOW - 100, true, false)
+  S.Record(db, s, {
+    rec(2375, "ah", "ah", 4313, 1, "crafted", { cost = 1736, profit = 639 }),
+    rec(2180, "ah", "ah", 4313, 1, "crafted", { cost = 1736, profit = 444, costEst = true }),
+    rec(50, "vendor", "vendor", 4313, 1, "crafted"),
+  })
+  local v = Q.View(db, { range = "all", now = NOW })
+  local it = v.earned[1].items[1]
+  eq({ it.itemID, it.n, it.copper, it.costed, it.cost, it.costGross, it.costEst },
+     { 4313, 3, 1133, 2, 3472, 4555, true })
+  eq(it.prices, { [2375] = 1, [2180] = 1 })
+end)

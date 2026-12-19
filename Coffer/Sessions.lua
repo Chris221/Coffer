@@ -33,6 +33,35 @@ local function add(tbl, a, b, c, copper, n)
   if not e then e = { 0, 0 }; y[c] = e end
   e[1] = e[1] + copper
   e[2] = e[2] + n
+  return e
+end
+
+-- Sales of items with a cost (crafted or bought) keep, on their activity cell: k = { n, c, g, e }
+-- (units sold with a known cost, that cost, what they sold for, whether any cost was estimated)
+-- and p = { [copper per unit] = units } (each price they sold for, up to MAX_PRICES of them).
+local MAX_PRICES = 12
+local function addPrice(cell, unit, n)
+  local p = cell.p
+  if p and p[unit] then p[unit] = p[unit] + n return end
+  local count = 0
+  for _ in pairs(p or {}) do count = count + 1 end
+  if count >= MAX_PRICES then return end
+  p = p or {}
+  p[unit] = n
+  cell.p = p
+end
+
+local function addCost(cell, n, cost, gross, est)
+  local k = cell.k
+  if not k then k = { n = 0, c = 0, g = 0 }; cell.k = k end
+  k.n, k.c, k.g = k.n + n, k.c + cost, k.g + gross
+  if est then k.e = true end
+end
+
+-- Add one cell's cost and prices into another (compaction).
+function Sessions.MergeCell(dst, src)
+  if src.k then addCost(dst, src.k.n, src.k.c, src.k.g, src.k.e) end
+  for unit, n in pairs(src.p or {}) do addPrice(dst, unit, n) end
 end
 
 -- cash[direction][category][channel][itemID]: direction "in" or "out" by the record's sign.
@@ -123,7 +152,11 @@ function Sessions.Record(db, session, records)
     addCash(bucket.cash, rec.d < 0 and "out" or "in", rec.cat, ch, item, rec.d, n)
     if rec.o then
       local target = activityTarget(db, bucket, rec)
-      add(target.activity, rec.est and (rec.o .. "*") or rec.o, ch, item, rec.profit or rec.d, n)
+      local cell = add(target.activity, rec.est and (rec.o .. "*") or rec.o, ch, item, rec.profit or rec.d, n)
+      if rec.cost and n > 0 then
+        addCost(cell, n, rec.cost, rec.d, rec.costEst)
+        addPrice(cell, math.floor(rec.d / n), n)
+      end
     elseif rec.d > 0 and rec.cat ~= "transfer" then
       -- Income no activity explains (mail from players, trades, refunds, other): its own row,
       -- channel = category, so earned minus spent still matches net.
@@ -145,7 +178,7 @@ end
 local function merge3(dst, src)
   for a, x in pairs(src) do
     for b, y in pairs(x) do
-      for c, e in pairs(y) do add(dst, a, b, c, e[1], e[2]) end
+      for c, e in pairs(y) do Sessions.MergeCell(add(dst, a, b, c, e[1], e[2]), e) end
     end
   end
 end

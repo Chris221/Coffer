@@ -40,13 +40,21 @@ local function fromEntries(out, t, copper, itemID, entries, cat)
     local r = { t = t, d = shares[i], cat = cat, ch = cat, item = itemID, n = e.n, o = e.o, s = e.s }
     r.day, r.c = e.day, e.c
     if e.est then r.est = true end
-    if e.cost and e.worn then
-      -- Bought gear you wore: money back on a purchase, not a flip. Full price, no profit.
+    if e.worn and (e.cost or e.mc) then
+      -- Bought or crafted gear you wore: money back on what it cost, not a flip or a craft. Full
+      -- price, no profit.
       r.o = "gear"
     elseif e.cost then
       r.o = "bought"
-      r.profit = shares[i] - e.cost * e.n
+      r.cost = e.cost * e.n
+      r.profit = shares[i] - r.cost
+    elseif e.o == "crafted" and e.mc and not e.mp then
+      -- Crafted: the profit over what its materials cost (Craft.lua). A cost still pending is unknown.
+      r.cost = e.mc * e.n
+      r.profit = shares[i] - r.cost
+      if e.mest or e.mun then r.costEst = true end
     end
+    if e.p then r.p = e.p end
     out[#out + 1] = r
   end
 end
