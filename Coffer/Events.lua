@@ -539,8 +539,9 @@ local function onMoney()
     local ctx = buildCtx(delta)
     probe(string.format("money %+d copper, context=%s%s%s", delta, ctx.kind or "none",
       ctx.share and " (group share)" or "", ctx.mails and (" (" .. #ctx.mails .. " mails)") or ""))
-    local records = ns.Money.Attribute(delta, ctx, char, isAlt)
+    local records, sales = ns.Money.Attribute(delta, ctx, char, isAlt)
     ns.Sessions.Record(d, state.session, records)
+    ns.Sales.Add(d, state.session, sales)
     if delta < 0 and ctx.kind == "auction" then
       if ctx.ahAction == "post" and E.chargeDeposit() then
         probe(string.format("deposit charged for item %s", tostring(ctx.depositItem)))
@@ -703,6 +704,7 @@ end
 function handlers.ADDON_LOADED(addon)
   if addon ~= "Coffer" then return end
   E.api.CofferDB = ns.InitDB(E.api.CofferDB or {})
+  ns.Sales.Seed(E.api.CofferDB)
   registerContext()
   if ns.UI and ns.UI.SetupMinimap then ns.UI.SetupMinimap() end
   if ns.Options and ns.Options.Setup then ns.Options.Setup(E.api.CofferDB) end

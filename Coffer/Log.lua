@@ -85,7 +85,8 @@ end
 
 local function sale(label, ev, itemName)
   local text = label
-  if ev.item then text = text .. " · " .. itemName(ev.item) end
+  if ev.item then text = text .. " · " .. itemName(ev.item)
+  elseif ev.nm then text = text .. " · " .. ev.nm end
   if ev.n then text = text .. " ×" .. ev.n end
   if ev.o then text = text .. " · " .. origin(ev.o, ev.est) end
   return text

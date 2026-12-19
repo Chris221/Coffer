@@ -73,15 +73,37 @@ local function vendorSale(out, t, delta, ctx, char)
   end
 end
 
-local function ahSale(out, t, ctx, char)
+-- Add one AH sale record (or a logged AH sale entry) into a sale summary.
+function Money.SaleAdd(sale, rec)
+  sale.n = (sale.n or 0) + (rec.n or 0)
+  sale.d = (sale.d or 0) + rec.d
+  -- Old saved records have a profit but no cost; live records with a profit always carry both.
+  local cost = rec.cost
+  if not cost and rec.profit then cost = rec.d - rec.profit end
+  if cost then
+    sale.k = (sale.k or 0) + cost
+    sale.kn = (sale.kn or 0) + (rec.n or 0)
+    sale.kd = (sale.kd or 0) + rec.d
+    if rec.costEst then sale.e = true end
+  end
+end
+
+-- One AH sale mail: its records go to out, and one sale summary to sales.
+local function ahSale(out, sales, t, ctx, char)
   local inv = ctx.invoice
   local net = (inv.gross or 0) - (inv.cut or 0)
   local itemID = ns.Tally.FindListed(char, inv.name)
+  local first = #out + 1
+  local sale = { t = t }
   if itemID then
+    sale.i = itemID
     fromEntries(out, t, net, itemID, ns.Tally.Take(char, "listed", itemID, inv.count or 0), "ah")
   else
-    out[#out + 1] = { t = t, d = net, cat = "ah", ch = "ah", n = inv.count, o = "unknown" }
+    out[#out + 1] = { t = t, d = net, cat = "ah", ch = "ah", n = inv.count, o = "unknown", nm = inv.name }
+    sale.nm = inv.name
   end
+  for i = first, #out do Money.SaleAdd(sale, out[i]) end
+  if sale.d then sales[#sales + 1] = sale end
   if (inv.deposit or 0) > 0 then
     out[#out + 1] = { t = t, d = inv.deposit, cat = "ahdeposit", ch = "ah" }
   end
@@ -152,7 +174,7 @@ local function mailRecord(t, copper, mail, alts)
 end
 
 -- Returns a single record for a positive delta, or nil when a multi-record path applies.
-local function positive(out, t, delta, ctx, char, alts)
+local function positive(out, sales, t, delta, ctx, char, alts)
   local k = ctx.kind
   if k == "loot" then
     return { t = t, d = delta, cat = "loot", ch = "coin", o = ctx.lootOrigin or "unknown", s = ctx.session }
@@ -167,12 +189,12 @@ local function positive(out, t, delta, ctx, char, alts)
   elseif k == "mail" then
     if ctx.mails then -- several mails paid at once; each entry carries its own money
       for _, m in ipairs(ctx.mails) do
-        if m.invoice then ahSale(out, t, m, char) else out[#out + 1] = mailRecord(t, m.money, m, alts) end
+        if m.invoice then ahSale(out, sales, t, m, char) else out[#out + 1] = mailRecord(t, m.money, m, alts) end
       end
       return nil
     end
     if ctx.invoice then
-      ahSale(out, t, ctx, char)
+      ahSale(out, sales, t, ctx, char)
       return nil
     end
     return mailRecord(t, delta, ctx, alts)
@@ -186,8 +208,8 @@ end
 -- alts: predicate alts(name) -> bool, or nil. Records' d always sums to delta.
 function Money.Attribute(delta, ctx, char, alts)
   local t = now(ctx)
-  local out = {}
-  if delta == 0 then return out end
+  local out, sales = {}, {}
+  if delta == 0 then return out, sales end
   if not ctx or not ctx.kind then
     out[1] = { t = t, d = delta, cat = "other" }
   elseif ctx.kind == "bankmoney" then
@@ -205,7 +227,7 @@ function Money.Attribute(delta, ctx, char, alts)
   elseif delta < 0 then
     out[1] = negative(t, delta, ctx, alts)
   else
-    local r = positive(out, t, delta, ctx, char or {}, alts)
+    local r = positive(out, sales, t, delta, ctx, char or {}, alts)
     if r then out[#out + 1] = r end
   end
   local sum = 0
@@ -213,5 +235,5 @@ function Money.Attribute(delta, ctx, char, alts)
   if sum ~= delta then
     out[#out + 1] = { t = t, d = delta - sum, cat = "other" }
   end
-  return out
+  return out, sales
 end

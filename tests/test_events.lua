@@ -125,6 +125,20 @@ test("events: mailbox AH sale recorded once on take", function()
   eq(w:recordedSum(), w.money - 1000)
 end)
 
+test("events: an AH sale mail is one sale in the sales list", function()
+  local w = new_world({ money = 1000 })
+  w:login()
+  postHerbs(w, 10)
+  w.inbox[1] = saleMail(10)
+  w:fire("MAIL_SHOW")
+  w.hooks.TakeInboxMoney(1)
+  w:pay(980)
+  w:fire("MAIL_CLOSED")
+  eq(#w:db().sales, 1)
+  local sale = w:db().sales[1]
+  eq(sale.i, 765); eq(sale.n, 10); eq(sale.d, 950); eq(sale.c, w:key()); eq(sale.sid, w.ns.state.session.id)
+end)
+
 test("events: two identical AH sales both count", function()
   local w = new_world({ money = 0 })
   w:login()
@@ -139,6 +153,7 @@ test("events: two identical AH sales both count", function()
   w:fire("MAIL_CLOSED")
   local ah = w:events("ah")
   eq(#ah, 2)
+  eq(#w:db().sales, 2)
   eq(ah[1].d + ah[2].d, 1900)
   eq({ ah[1].n, ah[2].n }, { 5, 5 })
   eq(w:char().tally.listed[765], nil)
@@ -3225,4 +3240,24 @@ test("bank: inside the settling window, after a move shown in two reads, later m
   eq(w:char().bankCounts, { [2589] = 3 })
   eq(w:char().tally.bags[2589], cloth, "the cloth keeps its origin")
   eq(w:db().warband[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } })
+end)
+
+test("events: the first load seeds the sales list from the log once", function()
+  local function saved(seeded)
+    return { v = 1, chars = {}, alts = {}, days = {}, nextSession = 2, salesSeeded = seeded,
+             sessions = { [1] = { id = 1, char = "Tester-Realm", start = 50 } },
+             events = {
+               { t = 100, d = 285, cat = "ah", ch = "ah", item = 7, n = 3, o = "mining", sid = 1 },
+               { t = 100, d = 95, cat = "ah", ch = "ah", item = 7, n = 1, o = "mining", sid = 1 },
+             } }
+  end
+  local w = new_world({ db = saved() })
+  w:login()
+  eq(#w:db().sales, 1)
+  eq(w:db().salesSeeded, true)
+  w:fire("ADDON_LOADED", "Coffer")
+  eq(#w:db().sales, 1)
+  local w2 = new_world({ db = saved(true) })
+  w2:login()
+  eq(w2:db().sales, nil)
 end)
