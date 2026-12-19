@@ -60,13 +60,13 @@ local function tipOf(lines)
   end
 end
 
--- The row of a session record: its date, character (All characters only) and name, and a click
+-- The row of a session record: its date, `extra` (the duration of a rate), character (All characters
+-- only) and name, and a click
 -- that opens it while Coffer still keeps it.
 local function sessionRow(label, x, extra, all)
   if not x then return row(label, nil, "-") end
-  local parts = {}
+  local parts = { dayText(x.day) }
   if extra then parts[#parts + 1] = extra(x) end
-  parts[#parts + 1] = dayText(x.day)
   if all then parts[#parts + 1] = name(x.char) end
   if x.name then parts[#parts + 1] = '"' .. x.name .. '"' end
   local detail = join(parts)
@@ -111,7 +111,21 @@ local function lines(ctx)
   if r.rate then out[#out].right = UI.Coin(r.rate.perHour) .. "/h" end
 
   local g = r.gold
-  out[#out + 1] = row("Most gold", g and dayText(g.day), g and UI.Coin(g.total), g and tipOf({ dayText(g.day) }))
+  local goldTip
+  if g then
+    goldTip = { dayText(g.day) }
+    if all then
+      local list = {}
+      for key, gold in pairs(g.byChar or {}) do list[#list + 1] = { name(key), gold } end
+      table.sort(list, function(a, b)
+        if a[2] ~= b[2] then return a[2] > b[2] end
+        return a[1] < b[1]
+      end)
+      for _, c in ipairs(list) do goldTip[#goldTip + 1] = c[1] .. "  " .. UI.Coin(c[2]) end
+    end
+    if g.warband and g.warband > 0 then goldTip[#goldTip + 1] = "Warband bank " .. UI.Coin(g.warband) end
+  end
+  out[#out + 1] = row("Most gold", g and dayText(g.day), g and UI.Coin(g.total), goldTip and tipOf(goldTip))
 
   local sale = r.sale
   if sale then
@@ -124,7 +138,7 @@ local function lines(ctx)
 
   out[#out + 1] = { text = "Streaks" }
   out[#out + 1] = streakRow("Profitable days", r.days, function(day) return day end,
-    "Days you didn't play are skipped.")
+    "Days when no money changed hands are skipped.")
   out[#out + 1] = streakRow("Profitable weeks", r.weeks, function(first)
     return Records.DayOf(Records.Serial(first) + 6)
   end, weekNote)

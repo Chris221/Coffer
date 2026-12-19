@@ -218,12 +218,12 @@ test("records: most gold is the richest date, warband included, today with gold 
   end
   local db = world()
   local r = R.View(db, { now = at("20261217", 12) })
-  eq(r.gold, { total = 15500, day = "20261214", chars = 13500, warband = 2000 })
+  eq(r.gold, { total = 15500, day = "20261214", chars = 13500, warband = 2000, byChar = { ["Ann-R"] = 13500 } })
 
   db = world()
   play(db, "Ann-R", "20261217", 12, 10, 10000)
   db.chars["Ann-R"].lastMoney = 20000
-  eq(R.View(db, { now = at("20261217", 13) }).gold, { total = 22000, day = "20261217", chars = 20000, warband = 2000 })
+  eq(R.View(db, { now = at("20261217", 13) }).gold, { total = 22000, day = "20261217", chars = 20000, warband = 2000, byChar = { ["Ann-R"] = 20000 } })
 
   db = world()
   play(db, "Bob-R", "20261214", 9, 10)

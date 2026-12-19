@@ -1296,7 +1296,7 @@ test("frame: the records show a session's name, its time and per hour, a saved b
     -- Carl's 30 minutes at 1400 an hour beat this session's 1200; its session is gone, so no click.
     local rate = recordLine(UI, "Best gold/hour")
     eq(rate.right, UI.Coin(1400) .. "/h")
-    eq(plainText(rate), "Best gold/hour  30m · " .. dateText(R.rate.day) .. " · Carl")
+    eq(plainText(rate), "Best gold/hour  " .. dateText(R.rate.day) .. " · 30m · Carl")
     eq(rate.click, nil)
     truthy(tipText(rate):find("Its session is in the daily totals now.", 1, true), tipText(rate))
     truthy(tipText(best):find("Click to open the session.", 1, true), tipText(best))
@@ -1311,6 +1311,26 @@ test("frame: the records show a session's name, its time and per hour, a saved b
     UI.Refresh()
     truthy(plainText(recordLine(UI, "Biggest AH sale")):find("Unknown item ×1", 1, true))
     eq(recordLine(UI, "Biggest AH sale").right, UI.Coin(9000))
+  end)
+end)
+
+test("frame: the most gold tip lists each character and the warband bank, richest first", function()
+  recordsWorld(function(w, UI, d, s)
+    local ns = w.ns
+    local g = ns.Records.View(d, {}).gold
+    local head = "Most gold  " .. dateText(g.day) .. "\n" .. dateText(g.day)
+    local me = s.char:match("^[^-]+")
+    -- No warband reading yet: no bank line.
+    eq(tipText(recordLine(UI, "Most gold")), head .. "\n" .. me .. "  " .. UI.Coin(5000) .. "\nBob  " .. UI.Coin(3000)
+      .. "\nCarl  " .. UI.Coin(0))
+    ns.Wealth.Reading(d, 20000, s.start)
+    UI.Refresh()
+    eq(tipText(recordLine(UI, "Most gold")), head .. "\n" .. me .. "  " .. UI.Coin(5000) .. "\nBob  " .. UI.Coin(3000)
+      .. "\nCarl  " .. UI.Coin(0) .. "\nWarband bank " .. UI.Coin(20000))
+    -- One character picked: its own gold is the total, so no character lines; the bank stays.
+    UI.state.who = "me"
+    UI.Refresh()
+    eq(tipText(recordLine(UI, "Most gold")), head .. "\nWarband bank " .. UI.Coin(20000))
   end)
 end)
 

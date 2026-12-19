@@ -260,12 +260,12 @@ function Records.View(db, opts)
     local last = Records.Serial(ns.DayKey(now))
     for serial = Records.Serial(m.first), last do
       local day = Records.DayOf(serial)
-      local chars = m.gold(day)
+      local chars, by = m.gold(day)
       if chars then
         local wb = m.warband(day)
         local total = chars + (wb or 0)
         if total > 0 and (not r.gold or total > r.gold.total) then
-          r.gold = { total = total, day = day, chars = chars, warband = wb }
+          r.gold = { total = total, day = day, chars = chars, warband = wb, byChar = by }
         end
       end
     end
