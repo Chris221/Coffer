@@ -231,6 +231,15 @@ test("ui: coin colours do not touch digits inside colour codes", function()
   eq(UI.Coin(-2500), "-25|cffc7c7cfs|r")
 end)
 
+test("ui: coin colours land on the letters with a separator", function()
+  ns.Format.SetSeparator(",")
+  local ok, err = pcall(function()
+    eq(UI.Coin(12345678), "1,234|cffffd700g|r 56|cffc7c7cfs|r 78|cffeda55fc|r")
+  end)
+  ns.Format.SetSeparator("")
+  if not ok then error(err, 0) end
+end)
+
 test("ui: footer shows cash in", function()
   local line = UI.Footer(view({}, {}, { active = 600, cashIn = 51000, net = 41000 }))
   eq(line, "Active 10m · Cash in 5g 10s · Cash net +4g 10s")
