@@ -93,6 +93,55 @@ test("log: a sale counted where it was sold moves within its own session, pickup
   eq(cur.activity.mob.vendor[2589], { 40, 3 })
 end)
 
+-- Sales logged before 2026-12-19 carry no h and count where their items were picked up.
+local function oldSales()
+  local db = ns.InitDB({})
+  local S = ns.Sessions
+  local old = S.Begin(db, "Me-R", NOW - 2 * DAY, true, false)
+  local cur = S.Begin(db, "Me-R", NOW - 600, true, false)
+  S.Record(db, cur, {
+    { t = NOW - 300, d = 1669, cat = "vendor", ch = "vendor", o = "crafted", item = 4051, n = 1, s = old.id },
+    { t = NOW - 200, d = 5, cat = "vendor", ch = "vendor", o = "bought", item = 159, n = 5, s = old.id,
+      cost = 23, profit = -18 },
+    { t = NOW - 100, d = 40, cat = "ah", ch = "ah", o = "herbing", item = 765, n = 4, s = cur.id },
+  })
+  return db, old, cur
+end
+
+test("log: older sales move once to the session they were sold in, with their cost and price", function()
+  local db, old, cur = oldSales()
+  eq(old.activity.crafted.vendor[4051], { 1669, 1 })
+  eq(old.activity.bought.vendor[159].k, { n = 5, c = 23, g = 5 })
+  eq(Log.MoveOldSales(db), 2, "the sale picked up in its own session stays put")
+  eq({ old.activity.crafted, old.activity.bought }, { nil, nil })
+  eq(cur.activity.crafted.vendor[4051], { 1669, 1 })
+  local water = cur.activity.bought.vendor[159]
+  eq({ water[1], water[2], water.k, water.p }, { -18, 5, { n = 5, c = 23, g = 5 }, { [1] = 5 } })
+  eq(cur.activity.herbing.ah[765], { 40, 4 })
+  eq({ db.events[1].h, db.events[2].h, db.events[3].h }, { true, true, true })
+  eq(db.events[1].s, old.id, "it still says where it was picked up")
+  eq(Log.MoveOldSales(db), 0, "once")
+  eq(cur.activity.crafted.vendor[4051], { 1669, 1 })
+end)
+
+test("log: an older sale filed under another activity moves under it, and undoes to where it was sold", function()
+  local db, old, cur = oldSales()
+  assert(Log.Fix(db, db.events[1], "mob"))
+  eq(old.activity.mob.vendor[4051], { 1669, 1 })
+  eq(Log.MoveOldSales(db), 2)
+  eq({ old.activity.mob, cur.activity.mob.vendor[4051] }, { nil, { 1669, 1 } })
+  assert(Log.Fix(db, db.events[1], Log.OriginalKey(db.events[1])))
+  eq({ cur.activity.mob, cur.activity.crafted.vendor[4051] }, { nil, { 1669, 1 } })
+end)
+
+test("log: an older sale whose pickup session is gone, its credit with it, stays as it is", function()
+  local db, old, cur = oldSales()
+  db.sessions[old.id] = nil
+  eq(Log.MoveOldSales(db), 0)
+  eq({ db.events[1].h, db.events[2].h, db.events[3].h }, { nil, nil, true })
+  eq({ cur.activity.crafted, cur.activity.bought }, { nil, nil }, "nothing comes back twice")
+end)
+
 test("log: each kind of entry reads as it should", function()
   eq(Log.Text({ cat = "loot", ch = "coin", o = "mob", d = 120, coins = 37 }, name), "Looted coin ×37 · Mob drops")
   eq(Log.Text({ cat = "loot", ch = "coin", o = "mob", d = 120 }, name), "Looted coin · Mob drops")

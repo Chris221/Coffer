@@ -380,3 +380,68 @@ function Log.Fix(db, ev, key)
   for _, e in ipairs(held) do relabel(e, key, undo) end
   return true
 end
+
+-- A sale's activity cell under root, or nil.
+local function activityCell(root, ev)
+  local x = root[ev.o .. (ev.est and "*" or "")]
+  local y = x and x[ev.ch or ev.cat]
+  return y and y[ev.item or 0]
+end
+
+-- A sale's cost and price, as Sessions.Record keeps them on the activity cell of a sale with a
+-- known cost; nil for any other sale.
+local function costOf(ev)
+  local n = ev.n or 0
+  if not ev.cost or n <= 0 then return nil end
+  return { k = { n = n, c = ev.cost, g = ev.d, e = ev.costEst }, p = { [math.floor(ev.d / n)] = n } }
+end
+
+-- Take a sale's cost and price (costOf) off an activity cell.
+local function takeCost(cell, cost)
+  local k, n = cell and cell.k, cost.k.n
+  if k then
+    k.n, k.c, k.g = k.n - n, k.c - cost.k.c, k.g - cost.k.g
+    if k.n <= 0 then cell.k = nil end
+  end
+  local p = cell and cell.p
+  for unit in pairs(cost.p) do
+    if p and p[unit] then
+      p[unit] = p[unit] - n
+      if p[unit] <= 0 then p[unit] = nil end
+      if next(p) == nil then cell.p = nil end
+    end
+  end
+end
+
+-- Sales logged before a sale counted where it was sold still count where their items were picked
+-- up. Move each one's credit (with its cost and price) to the session and date it was sold in, and
+-- mark it h like a new sale. Once, at load. A sale whose credit isn't where Coffer put it (its
+-- pickup's session gone, say) stays as it is. Returns how many moved.
+function Log.MoveOldSales(db)
+  if db.salesMoved then return 0 end
+  local moved = 0
+  for _, ev in ipairs(db.events or {}) do
+    local cat = Log.Original(ev).cat
+    if ev.s and ev.item and not ev.h and (cat == "vendor" or cat == "ah") and db.sessions[ev.sid] then
+      if not ev.o then
+        ev.h = true  -- filed as income or a transfer: nothing sits where it was picked up
+      elseif placed(db, ev) then
+        local session = db.sessions[ev.sid]
+        local bucket = peekBucket(session, ns.DayKey(math.max(session.start, ev.t)))
+        local from = peekTarget(db, bucket, ev)
+        if from ~= bucket then
+          local key, ch, item, copper, n = ev.o .. (ev.est and "*" or ""), ev.ch or ev.cat, ev.item, ev.profit or ev.d, ev.n or 0
+          local cost = costOf(ev)
+          if cost then takeCost(activityCell(from.activity, ev), cost) end  -- first, so an emptied cell goes
+          bump(from.activity, key, ch, item, copper, n, -1)
+          bump(bucket.activity, key, ch, item, copper, n, 1)
+          if cost then ns.Sessions.MergeCell(activityCell(bucket.activity, ev), cost) end
+          moved = moved + 1
+        end
+        ev.h = true
+      end
+    end
+  end
+  db.salesMoved = true
+  return moved
+end

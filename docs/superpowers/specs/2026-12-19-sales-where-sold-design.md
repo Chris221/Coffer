@@ -11,7 +11,7 @@ Chris asked for these on 2026-12-19, after testing PR #15 in game, and said "Bui
 ## What changes
 
 1. **A sale counts in the session it is sold in.** It keeps its activity (Crafted, Flipping, Herbing...) and its profit after a known cost, on that session's Earned list and cards.
-   - Sales recorded before this change stay where they were credited.
+   - Sales recorded before this change, still in the log (30 days), move once at load to the session and date they were sold in, with their cost and price, and are marked like new sales. Chris asked for this after testing ("Move them"), so sales like Jennifer's boots count where they were sold. Older sales, and any whose credit isn't where Coffer put it (its pickup session deleted), stay where they were credited.
    - Unsold stock still shows where it was picked up, and the Log's tip still says where the item was picked up.
    - *Cost, which Chris accepted:* a farming session whose loot sells later shows less gold per hour. Today, Week and All time come out about the same.
 2. **A bought item costs exactly what was paid.**
@@ -28,7 +28,7 @@ Chris asked for these on 2026-12-19, after testing PR #15 in game, and said "Bui
 ## How
 
 - **Sale records gain a flag, `h`.** `Sessions.Target` (and the Log's read-only twin) credits the current session when it is set. Old events lack it, so the Log's "file it elsewhere" still finds their cells in the pickup session. The pickup session (`s`) stays on the record for the Log's tip and for moving a batch.
-- **Deleting a character** keeps the credit for sales your other characters made. Older sales, credited where the item was picked up, still go with the deleted character. The dialog says so.
+- **Deleting a character** keeps the credit for sales your other characters made. Sales too old to have been moved, credited where the item was picked up, still go with the deleted character. The dialog says so.
 - **The clock is `ns.Date(fmt, t)`, a drop-in for `date`.**
   - It turns `%H:%M` into `9:05 AM` on a 12-hour clock, and adds the realm offset when realm time is on.
   - The offset comes from `C_DateAndTime.GetCurrentCalendarTime` where the client has it, else `GetGameTime`. It is rounded to 15 minutes and refreshed at most once a minute.

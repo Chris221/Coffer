@@ -718,6 +718,7 @@ end
 function handlers.ADDON_LOADED(addon)
   if addon ~= "Coffer" then return end
   E.api.CofferDB = ns.InitDB(E.api.CofferDB or {})
+  ns.Log.MoveOldSales(E.api.CofferDB)
   ns.Sales.Seed(E.api.CofferDB)
   registerContext()
   if ns.UI and ns.UI.SetupMinimap then ns.UI.SetupMinimap() end

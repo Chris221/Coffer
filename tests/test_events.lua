@@ -227,6 +227,20 @@ end)
 
 -- Gathered in one session, sold after logging in again: the sale counts in the new session, under
 -- the activity it came from, and still names where it was picked up.
+test("events: loading a save from before this version moves its logged sales to where they were sold", function()
+  local w = new_world()
+  w:login()
+  local db, S = w:db(), w.ns.Sessions
+  local old = S.Begin(db, "Old-R", 1000, true, false)
+  local cur = S.Begin(db, "Old-R", 9000, true, false)
+  S.Record(db, cur, { { t = 9001, d = 1669, cat = "vendor", ch = "vendor", o = "crafted", item = 4051, n = 1, s = old.id } })
+  db.salesMoved = nil  -- as a save from before this version
+  eq(old.activity.crafted.vendor[4051], { 1669, 1 })
+  local w2 = new_world({ db = db })
+  w2:login()
+  eq({ old.activity.crafted, cur.activity.crafted.vendor[4051], db.salesMoved }, { nil, { 1669, 1 }, true })
+end)
+
 test("events: a sale after a relog counts in the session it is sold in", function()
   local w = new_world()
   w:login()
