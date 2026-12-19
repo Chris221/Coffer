@@ -80,7 +80,7 @@ Open Options → AddOns → Coffer, type `/coffer settings`, click the gear on t
 | `/coffer minimap` | Show or hide the minimap button |
 | `/coffer help` | List the commands |
 | `/coffer bug` | Open Snag's report box with Coffer's recent activity, to paste at bugs.chrissiena.com |
-| `/coffer probe` | Turn debug output for loot and money events on or off |
+| `/coffer probe` | Turn debug output for loot and money events on or off; it stays on across logins and reloads until turned off |
 | `/coffer probe dump` | Print the latest saved debug lines |
 
 The probe commands are only for working out why something was filed under the wrong activity.

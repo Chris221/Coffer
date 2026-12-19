@@ -3406,19 +3406,89 @@ test("probe: a quiet line is saved without printing, and the save keeps the newe
   eq(#printed, 1, "none of them printed")
 end)
 
-test("probe: entering the world says whether the farming clock was kept or restarted", function()
+test("probe: entering the world names the character and says whether the farming clock was kept or restarted", function()
   local w = new_world()
   local printed = {}
   w.api.DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) printed[#printed + 1] = m end }
   w:login()
   w.ns.state.probe = true
   w:fire("PLAYER_ENTERING_WORLD", false, false)
-  truthy(probeHas(w, "world: login false reload false, clock kept"), "a loading screen")
+  truthy(probeHas(w, "world: Mainy-Realm login false reload false, clock kept"), "a loading screen")
   w:fire("PLAYER_ENTERING_WORLD", false, true)
-  truthy(probeHas(w, "world: login false reload true, clock restarted"), "a reload")
+  truthy(probeHas(w, "world: Mainy-Realm login false reload true, clock restarted"), "a reload")
   w:fire("PLAYER_ENTERING_WORLD", true, false)
-  truthy(probeHas(w, "world: login true reload false, clock restarted"), "a login")
+  truthy(probeHas(w, "world: Mainy-Realm login true reload false, clock restarted"), "a login")
   local seen = 0
-  for _, m in ipairs(printed) do if m:find("world: login", 1, true) then seen = seen + 1 end end
+  for _, m in ipairs(printed) do if m:find("world: Mainy-Realm login", 1, true) then seen = seen + 1 end end
   eq(seen, 3, "each one printed")
+end)
+
+-- A world for one character on the account whose save is db (nil: a new one), on Forever, with
+-- what it prints collected in w.printed.
+local function probeWorld(db, name)
+  local w = new_world({ client = "forever", db = db, name = name })
+  w.api.GetBuildInfo = function() return "x", "1", "d", 16001 end
+  w.printed = {}
+  w.api.DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) w.printed[#w.printed + 1] = m end }
+  return w
+end
+
+local function saidOn(w)
+  local n = 0
+  for _, m in ipairs(w.printed) do if m == "Coffer probe: on" then n = n + 1 end end
+  return n
+end
+
+test("probe: switched on, it stays on across a login and a reload and names the character each time", function()
+  local w = probeWorld()
+  w:login()
+  eq(w.ns.state.probe, false)
+  w.ns.Events.Slash("probe")
+  eq(w:db().probeOn, true, "saved on")
+  eq(saidOn(w), 1)
+  truthy(probeHas(w, "on: Mainy-Realm (forever)"), "the on line names the character and the client")
+  -- Another character logs in on the account: a fresh copy of the addon with the same save.
+  local alt = probeWorld(w:db(), "Bob")
+  alt:login()
+  eq(alt.ns.state.probe, true, "on again after the login")
+  eq(saidOn(alt), 1, "said once")
+  truthy(probeHas(alt, "on: Bob-Realm (forever)"), "the on line names the new character")
+  truthy(probeHas(alt, "world: Bob-Realm login true reload false, clock restarted"), "the login's world line")
+  -- A reload: a fresh copy again.
+  local re = probeWorld(w:db(), "Bob")
+  re:fire("ADDON_LOADED", "Coffer")
+  re:fire("PLAYER_ENTERING_WORLD", false, true)
+  eq(re.ns.state.probe, true, "on again after the reload")
+  eq(saidOn(re), 1)
+  truthy(probeHas(re, "world: Bob-Realm login false reload true, clock restarted"), "the reload's world line")
+  -- A loading screen keeps it on without saying so again.
+  re:fire("PLAYER_ENTERING_WORLD", false, false)
+  eq(saidOn(re), 1)
+  truthy(probeHas(re, "world: Bob-Realm login false reload false, clock kept"), "the loading screen's world line")
+end)
+
+test("probe: switched off, it saves off and stays off at the next login", function()
+  local w = probeWorld()
+  w:login()
+  w.ns.Events.Slash("probe")
+  w.ns.Events.Slash("probe")
+  eq(w.ns.state.probe, false)
+  eq(w:db().probeOn, false, "saved off")
+  eq(w.printed[#w.printed], "Coffer probe: off")
+  local count = #w:db().probe
+  local alt = probeWorld(w:db(), "Bob")
+  alt:login()
+  eq(alt.ns.state.probe, false)
+  eq(saidOn(alt), 0)
+  eq(#alt:db().probe, count, "nothing saved")
+end)
+
+test("probe: each saved line starts with the date and the time", function()
+  local w = new_world()
+  w.api.date = function(fmt) if fmt == "%m/%d %H:%M:%S " then return "12/19 15:20:01 " end end
+  w:login()
+  w.ns.state.probe = true
+  w.ns.Events.probe("hello", true)
+  local p = w:db().probe
+  eq(p[#p], "12/19 15:20:01 hello")
 end)

@@ -29,7 +29,7 @@ E.CANCEL_WINDOW = 10       -- s: an auction cancelled -> its item back in the ba
 local TICK = 30
 
 local state = {
-  probe = false,
+  probe = false,      -- /coffer probe; kept in CofferDB.probeOn, so it stays on across logins and reloads
   lootOpen = false,   -- a loot window is open and already handled (LOOT_READY and LOOT_OPENED both fire)
   lastSpell = nil,    -- { kind, at }
   lastCast = nil,     -- { id, name, at }: the player's last spell cast, recognised or not (probe)
@@ -125,12 +125,20 @@ local function probe(text, quiet)
   local d = db()
   if d then
     d.probe = d.probe or {}
-    d.probe[#d.probe + 1] = (ask(E.api.date, "%H:%M:%S ") or "") .. text
+    d.probe[#d.probe + 1] = (ask(E.api.date, "%m/%d %H:%M:%S ") or "") .. text
     while #d.probe > PROBE_CAP do table.remove(d.probe, 1) end
   end
 end
 
 E.probe = probe
+
+-- The probe has come on (switched on, or back on at a login or reload): say so once, and save which
+-- character and client the lines after it come from.
+local function probeOn()
+  say("Coffer probe: on")
+  local interface = tonumber((select(4, ask(E.api.GetBuildInfo))))
+  probe(string.format("on: %s (%s)", state.charKey or "?", ns.Report.Client(interface)), true)
+end
 
 -- Current money context.
 local CONTEXT_ORDER = { "merchant", "mail", "auction", "trade", "trainer", "taxi", "loot", "transmog", "barber", "reforge", "blackmarket" }
@@ -453,8 +461,10 @@ function E.Zone()
   return zone, raw, type(info) == "table" and tonumber(info.mapType) or nil
 end
 
--- A zone's name for the probe: the window's own (UI.ZoneName) where it is loaded, else the map's.
+-- A zone's name for the probe: ? for no zone, else the window's own (UI.ZoneName) where it is
+-- loaded, else the map's.
 local function zoneName(z)
+  if not z or z == 0 then return "?" end
   local UI = ns.UI
   if type(UI) == "table" and type(UI.ZoneName) == "function" then return UI.ZoneName(z) end
   local cmap = E.api.C_Map
@@ -749,6 +759,10 @@ function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
   local key = ns.Alts.Learn(d, ask(api.UnitName, "player"), state.realm)
   if not key then return end
   state.charKey = key
+  if state.probeAnnounce then
+    state.probeAnnounce = nil
+    probeOn()
+  end
   d.chars[key] = d.chars[key] or {}
   local char = d.chars[key]
   -- Class and level, for the board. A client that gives none keeps what was saved.
@@ -760,7 +774,7 @@ function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
   state.session = ns.Sessions.Begin(d, key, t, isInitialLogin == true, isReloadingUi == true)
   -- The farming clock starts at a login or reload; it runs on across a loading screen.
   if isInitialLogin or isReloadingUi then ns.Farm.Start(key, t) end
-  probe(string.format("world: login %s reload %s, clock %s", tostring(isInitialLogin == true),
+  probe(string.format("world: %s login %s reload %s, clock %s", key, tostring(isInitialLogin == true),
     tostring(isReloadingUi == true), (isInitialLogin or isReloadingUi) and "restarted" or "kept"))
   if isInitialLogin then
     ns.Sessions.Compact(d, t)
@@ -794,6 +808,9 @@ end
 function handlers.ADDON_LOADED(addon)
   if addon ~= "Coffer" then return end
   E.api.CofferDB = ns.InitDB(E.api.CofferDB or {})
+  -- A probe left on stays on: it comes back at a login or reload, and says so once the character is
+  -- known (PLAYER_ENTERING_WORLD).
+  if E.api.CofferDB.probeOn == true then state.probe, state.probeAnnounce = true, true end
   ns.Log.MoveOldSales(E.api.CofferDB)
   ns.Sales.Seed(E.api.CofferDB)
   registerContext()
@@ -955,7 +972,9 @@ function commands.probe(rest)
     return
   end
   state.probe = not state.probe
-  say("Coffer probe: " .. (state.probe and "on" or "off"))
+  local d = db()
+  if d then d.probeOn = state.probe end
+  if state.probe then probeOn() else say("Coffer probe: off") end
   ns.Bags.ProbeContainers("probe on") -- the login one came before the probe could be on
 end
 
@@ -969,7 +988,7 @@ local HELP = {
   "  /coffer minimap - show or hide the minimap button",
   "  /coffer settings - open Coffer's settings (also options, config)",
   "  /coffer bug - report something Coffer got wrong (needs Snag)",
-  "  /coffer probe [dump] - debug output for loot and money events",
+  "  /coffer probe [dump] - debug output for loot and money events (stays on until turned off)",
   "  /coffer help - this list",
 }
 

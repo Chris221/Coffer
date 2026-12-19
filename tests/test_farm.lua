@@ -594,3 +594,24 @@ test("farm: a clock line on a client without C_Map reads 0 and ?", function()
   herb(w, 1)
   eq(clockLines(w), { "clock: herbing +" .. (w.api.time() - t0) .. "s (lead) zone 0 ? map 0 type ?" })
 end)
+
+test("farm: with the window's code loaded, a clock line with no map still reads ?", function()
+  local w = new_world()
+  load_addon(w.ns, "Coffer/Query.lua")
+  load_addon(w.ns, "Coffer/UI.lua")
+  w:login()
+  local t0 = w.api.time()
+  w.ns.state.probe = true
+  w.map = nil -- C_Map is there but gives no map for this place
+  w:wait(30)
+  herb(w, 1)
+  local t1 = w.api.time()
+  w:wait(30)
+  w.map = 9001
+  herb(w, 1)
+  local t2 = w.api.time()
+  eq(clockLines(w), {
+    "clock: herbing +" .. (t1 - t0) .. "s (lead) zone 0 ? map 0 type ?",
+    "clock: herbing +" .. (t2 - t1) .. "s (same) zone 1448 Felwood map 9001 type 5",
+  })
+end)
