@@ -662,6 +662,10 @@ function Bags.Pickup(char, itemID, n)
     end
     for k, v in pairs(extra or {}) do e[k] = v end
     ns.Tally.Add(char, itemID, e)
+    if db then
+      ns.Report.Remember(db, { t = tonumber(E.ask(E.api.time)), item = itemID, n = count, o = o,
+        est = extra and extra.est or nil })
+    end
   end
   local function guess(count) add(E.guess(itemID), count, { est = true }) end
   -- Bought items whose purchase was seen (a lot): returns how many are left.
