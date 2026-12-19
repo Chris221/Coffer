@@ -40,6 +40,7 @@ LogTab.lua
 SalesTab.lua
 WealthTab.lua
 RecordsTab.lua
+BoardTab.lua
 Options.lua
 Bags.lua
 Report.lua

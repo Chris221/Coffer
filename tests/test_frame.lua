@@ -1528,3 +1528,214 @@ test("frame: a record with no data shows a dash", function()
     end
   end, { time = worldTime(function() return w end) })
 end)
+
+-- The Board tab.
+local function loadBoard(w)
+  local UI = loadRecords(w)
+  load_addon(w.ns, "Coffer/Farm.lua")
+  load_addon(w.ns, "Coffer/Board.lua")
+  load_addon(w.ns, "Coffer/BoardTab.lua")
+  return UI
+end
+
+-- Herb n Silverleaf from a node: the cast, its loot window, the herbs in the bag.
+local function herbNode(w, n)
+  w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 2366)
+  w:wait(0.3)
+  w.loot = { { id = 765, n = n, guid = "GameObject-0-1-2-3-4-5" } }
+  w:fire("LOOT_READY", false)
+  w:fire("LOOT_OPENED", false)
+  w:wait(0.2)
+  w:add(765, n)
+  w:fire("LOOT_CLOSED")
+end
+
+-- `times` nodes of n herbs, 2 minutes apart.
+local function herbRun(w, times, n)
+  for i = 1, times do
+    if i > 1 then w:wait(120) end
+    herbNode(w, n)
+  end
+end
+
+-- A world where this character (Mainy) herbed 18 nodes 2 minutes apart and sold the herbs to a
+-- vendor, then Bob (a second world on the same saved data) logged in and herbed opts.bob nodes (3:
+-- under 30 minutes) and kept them. The Board tab is open. opts.empty: nobody farmed. opts.extra:
+-- more globals for withFrameApi.
+local function boardWorld(fn, opts)
+  opts = opts or {}
+  local w
+  local extra = { time = worldTime(function() return w end) }
+  for k, v in pairs(opts.extra or {}) do extra[k] = v end
+  withFrameApi(function()
+    w = new_world({ money = 5000 })
+    w:login()
+    if not opts.empty then
+      herbRun(w, 18, 3)
+      w:fire("MERCHANT_SHOW")
+      w:sell(765)
+      w:fire("MERCHANT_CLOSED")
+      local bob = new_world({ db = w:db(), name = "Bob" })
+      bob:login()
+      herbRun(bob, opts.bob or 3, 2)
+    end
+    local UI = loadBoard(w)
+    UI.Toggle()
+    UI.state.tab = "board"
+    UI.Refresh()
+    fn(w, UI, w:db())
+  end, extra)
+end
+
+-- The shown line whose text (colour codes aside) holds `text`, and its row.
+local function boardLine(UI, text)
+  for _, r in ipairs(logRows(UI)) do
+    if plainText(r.line):find(text, 1, true) then return r.line, r end
+  end
+end
+
+local function plainOf(text)
+  return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+end
+
+test("frame: the Board tab ranks your characters", function()
+  boardWorld(function(w, UI, d)
+    local Board = w.ns.Board
+    eq(UI.frame.tabBar[8]:GetText(), "Board")
+    local rows = logRows(UI)
+    eq(#rows, 3, "the picker, Mainy and Bob")
+    local picker = rows[1]
+    eq(plainText(picker.line):sub(1, 7), "Herbing")
+    eq(picker.money:GetText(), "last 30 days")
+    local ranked = Board.Rows(Board.Own(d, w.api.time(), w:key()), "herbing")
+    local top = ranked[1]
+    truthy(top.perHour > 0, "the sale counts")
+    local mainy, mainyRow = boardLine(UI, "Mainy")
+    truthy(mainy, "a Mainy line")
+    eq(plainText(mainy), "1. Mainy  lvl 60  Felwood  (you)")
+    local want = UI.Coin(top.perHour) .. "/h"
+    eq(mainyRow.money:GetText():sub(1, #want), want)
+    eq(mainyRow.money:GetText(), want .. " · " .. UI.Duration(top.sec))
+    local tip = tipText(mainy)
+    truthy(tip:find("Felwood  " .. UI.Coin(top.perHour) .. "/h  " .. UI.Duration(top.sec), 1, true), tip)
+    local bob = boardLine(UI, "Bob")
+    truthy(bob, "a Bob line")
+    eq(bob.kind, nil, "greyed")
+    eq(bob.text, "Bob  Felwood  under 30 min")
+    -- The board ranks all your characters whatever the character picker says.
+    UI.state.who = "all"
+    UI.Refresh()
+    eq(#logRows(UI), 3)
+    UI.state.who = "Bob-Realm"
+    UI.Refresh()
+    eq(plainText(logRows(UI)[2].line), "1. Mainy  lvl 60  Felwood  (you)")
+  end)
+end)
+
+test("frame: the activity picker switches the board", function()
+  boardWorld(function(w, UI, d)
+    local row = logRows(UI)[1]
+    row.scripts.OnMouseUp(row)
+    truthy(UI.FixMenu:IsShown(), "the picker is open")
+    local shown = {}
+    for _, b in ipairs(UI.FixMenu.buttons) do
+      if b:IsShown() then shown[#shown + 1] = b end
+    end
+    local names = {}
+    for i, b in ipairs(shown) do names[i] = plainOf(b:GetText()) end
+    eq(names, { "Herbing", "Mining", "Skinning", "Fishing", "Mob drops" })
+    for i, b in ipairs(shown) do
+      eq(b:GetText():find("|cffffd100", 1, true) ~= nil, i == 1, names[i] .. " marked current")
+    end
+    pickButton(UI, "Mining").scripts.OnClick()
+    eq(d.ui.boardActivity, "mining")
+    eq(UI.FixMenu:IsShown(), false)
+    local rows = logRows(UI)
+    eq(#rows, 2)
+    eq(plainText(rows[1].line):sub(1, 6), "Mining")
+    eq(rows[2].line.kind, nil)
+    eq(rows[2].line.text, "No one on the board for Mining yet.")
+    -- Reopened, Mining is the one marked; an unknown saved activity falls back to Herbing.
+    rows[1].scripts.OnMouseUp(rows[1])
+    truthy(pickButton(UI, "Mining"):GetText():find("|cffffd100", 1, true), "Mining marked current")
+    UI.FixMenu.catcher.scripts.OnClick()
+    d.ui.boardActivity = "questing"
+    UI.Refresh()
+    eq(plainText(logRows(UI)[1].line):sub(1, 7), "Herbing")
+    eq(#logRows(UI), 3)
+  end)
+end)
+
+test("frame: the Board greys the range buttons", function()
+  boardWorld(function(w, UI)
+    for _, b in ipairs(UI.frame.tabs) do eq(b.disabled == true, b.value ~= "all", b.value) end
+    UI.state.tab = "log"
+    UI.Refresh()
+    for _, b in ipairs(UI.frame.tabs) do eq(b.disabled, false, b.value) end
+  end)
+end)
+
+test("frame: eight tabs fit the window at its smallest", function()
+  boardWorld(function(w, UI)
+    local f = UI.frame
+    eq(#f.tabBar, 8)
+    eq(UI.SIZE.minW, 520)
+    local function rightEdge()
+      local x = f.tabBar[1].anchor.x
+      for i, b in ipairs(f.tabBar) do x = x + b:GetWidth() + (i > 1 and 4 or 0) end
+      return x
+    end
+    f:SetSize(UI.SIZE.minW, 400)
+    f.scripts.OnSizeChanged(f, UI.SIZE.minW, 400)
+    for _, b in ipairs(f.tabBar) do eq(b:GetWidth(), 58) end
+    truthy(rightEdge() <= UI.SIZE.minW - 12, "last tab ends at " .. rightEdge())
+  end)
+  -- And on a templated client (Retail's tabs, which overlap the least).
+  local resize = tabResizeStub()
+  boardWorld(function(w, UI)
+    local f = UI.frame
+    eq(#f.tabBar, 8)
+    eq(f.tabTemplated, true)
+    f:SetSize(520, 400)
+    f.scripts.OnSizeChanged(f, 520, 400)
+    local span = -5 * (#f.tabBar - 1)
+    for _, b in ipairs(f.tabBar) do span = span + b:GetWidth() end
+    truthy(span <= 496, "tabs span " .. span)
+  end, { extra = {
+    GetBuildInfo = function() return "x", "1", "d", 120107 end,
+    PanelTemplates_SetNumTabs = function() end,
+    PanelTemplates_TabResize = resize,
+    CreateFrame = templatedFrames(S.GLOBALS.CreateFrame),
+  } })
+end)
+
+test("frame: an alt with no class or level saved", function()
+  boardWorld(function(w, UI, d)
+    -- Bob herbed 30 minutes and more, so his line is ranked, but he hasn't logged in since this version.
+    d.chars["Bob-Realm"].class, d.chars["Bob-Realm"].level = nil, nil
+    w.api.RAID_CLASS_COLORS = { DRUID = { r = 1, g = 0.49, b = 0.04, colorStr = "ffff7c0a" } }
+    UI.Refresh()
+    local mainy = boardLine(UI, "Mainy")
+    truthy(mainy.text:find("|cffff7c0aMainy|r", 1, true), mainy.text)
+    local bob = boardLine(UI, "Bob")
+    truthy(bob, "the Bob line still draws")
+    eq(bob.kind, "row")
+    eq(bob.text, "2. Bob  Felwood  (you)")
+    -- A colour with no colorStr is built from its r, g and b.
+    w.api.RAID_CLASS_COLORS = { DRUID = { r = 1, g = 0.49, b = 0.04 } }
+    UI.Refresh()
+    mainy = boardLine(UI, "Mainy")
+    truthy(mainy.text:find("|cffff7d0aMainy|r", 1, true), mainy.text)
+    eq(plainText(mainy), "1. Mainy  lvl 60  Felwood  (you)")
+  end, { bob = 18 })
+end)
+
+test("frame: an empty board says how to get on it", function()
+  boardWorld(function(w, UI)
+    local rows = logRows(UI)
+    eq(#rows, 2)
+    eq(plainText(rows[1].line):sub(1, 7), "Herbing")
+    eq(rows[2].line.kind, nil)
+    eq(rows[2].line.text, "No one on the board yet. Farm herbs, ore, leather, fish or mobs for 30 minutes to get on it.")
+  end, { empty = true })
+end)
