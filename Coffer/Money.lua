@@ -144,7 +144,11 @@ local function negative(t, delta, ctx, alts)
   elseif cat == "vendorbuy" and ctx.vendorBuy then
     local b = ctx.vendorBuy
     r.item = b.id
-    if (b.cost or 0) > 0 then r.n = math.floor(-delta / b.cost + 0.5) end
+    if b.n then
+      r.n = b.n
+    elseif (b.cost or 0) > 0 then
+      r.n = math.floor(-delta / b.cost + 0.5)
+    end
   elseif cat == "training" then
     r.ch = ctx.trainerBuy
   elseif cat == "flight" then
@@ -215,6 +219,11 @@ function Money.Attribute(delta, ctx, char, alts)
     if attached > 0 then out[#out + 1] = { t = t, d = -attached, cat = "transfer" } end
     local fee = -delta - attached
     if fee > 0 then out[#out + 1] = { t = t, d = -fee, cat = "postage", ch = ctx.recipient } end
+  elseif delta < 0 and ctx.vendorParts and negativeCat(ctx, alts) == "vendorbuy" then
+    -- One money change paid for several vendor items: a record each, at what its clicks charged.
+    for _, p in ipairs(ctx.vendorParts) do
+      out[#out + 1] = { t = t, d = -p.paid, cat = "vendorbuy", item = p.id, n = p.n }
+    end
   elseif delta < 0 then
     out[1] = negative(t, delta, ctx, alts)
   else

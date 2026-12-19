@@ -79,8 +79,10 @@ function hooks.SellAllJunkItems()
   end
 end
 
--- A purchase at the open merchant: its per-unit cost, for the items' bag increase.
-local function captureBuy(index)
+-- A purchase at the open merchant: its per-unit cost, for the items' bag increase, and what this
+-- click should charge. BuyMerchantItem(i, q) buys q units (the stack split counts units); a click
+-- or a pickup buys one stack at the listed price. A click with no gold price takes no money.
+local function captureBuy(index, quantity)
   local api = E.api
   local id = ask(api.GetMerchantItemID, index)
   local price, stack
@@ -93,8 +95,14 @@ local function captureBuy(index)
   end
   if type(id) == "number" and type(price) == "number" then
     stack = math.max(tonumber(stack) or 1, 1)
+    local q = tonumber(quantity)
+    local n = (q and q >= 1) and math.floor(q) or stack
+    local paid = math.floor(price * n / stack + 0.5)
     state.buys[id] = { cost = math.floor(price / stack) }
-    E.queue(state.vendorBuys, { id = id, cost = math.floor(price / stack) })
+    if paid > 0 then
+      E.queue(state.vendorBuys, { id = id, n = n, paid = paid, cost = math.floor(price / stack) })
+      probe(string.format("vendor buy queued: item %d x%d for %d", id, n, paid))
+    end
   end
 end
 
