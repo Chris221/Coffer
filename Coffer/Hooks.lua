@@ -82,6 +82,9 @@ end
 -- A purchase at the open merchant: its per-unit cost, for the items' bag increase, and what this
 -- click should charge. BuyMerchantItem(i, q) buys q units (the stack split counts units); a click
 -- or a pickup buys one stack at the listed price. A click with no gold price takes no money.
+-- The listed price is what one stack costs after any reputation discount, rounded up; a bulk buy
+-- is rounded once, so it costs at most the listed price per stack and under a copper per stack
+-- less (Simple Wood at Honored: 35c listed, 10 for 342c).
 local function captureBuy(index, quantity)
   local api = E.api
   local id = ask(api.GetMerchantItemID, index)
@@ -97,11 +100,12 @@ local function captureBuy(index, quantity)
     stack = math.max(tonumber(stack) or 1, 1)
     local q = tonumber(quantity)
     local n = (q and q >= 1) and math.floor(q) or stack
-    local paid = math.floor(price * n / stack + 0.5)
+    local hi = math.ceil(price * n / stack)
+    local lo = math.max(0, math.floor((price - 1) * n / stack))
     state.buys[id] = { cost = math.floor(price / stack) }
-    if paid > 0 then
-      E.queue(state.vendorBuys, { id = id, n = n, paid = paid, cost = math.floor(price / stack) })
-      probe(string.format("vendor buy queued: item %d x%d for %d", id, n, paid))
+    if hi > 0 then
+      E.queue(state.vendorBuys, { id = id, n = n, lo = lo, hi = hi, cost = math.floor(price / stack) })
+      probe(string.format("vendor buy queued: item %d x%d for %d", id, n, hi))
     end
   end
 end
