@@ -17,7 +17,8 @@ Chris asked for these on 2026-12-19, after testing PR #15 in game, and said "Bui
 2. **A bought item costs exactly what was paid.**
    - The unit cost is kept as a fraction: 23c for 5 is 4.6c each.
    - A sale's total cost, and a craft's material cost, are rounded to the copper once, so the water shows 23c of cost and an 18c loss.
-   - This applies to vendor buys, AH buys (quoted, charged, or from the invoice) and the "charge just before the item landed" fallback.
+   - This applies to vendor buys, AH buys (quoted, charged before or after the items land, or from the invoice), the "charge just before the item landed" fallback, and a crafted item's material cost per item.
+   - Each sale rounds its own cost, so a stack sold in several goes can be off by under a copper per sale.
 3. **A clock setting** on Coffer's settings page:
    - **Use a 12-hour clock.** Until you set it, it follows the game's own clock setting (24-hour mode); without one, 24-hour, as now.
    - **Show realm time.** Off by default, so local time as now.

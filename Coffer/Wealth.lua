@@ -234,7 +234,9 @@ local function hourPoint(m, log, h, stop)
   for key, g in pairs(by) do byChar[key] = math.max(0, g - (after[key] or 0)) end
   total = math.max(0, total)
   local wb = m.warband(day, wbAfter)
-  return { label = ns.Date("%H:00", h), title = ns.Date(DAY_FORMAT .. " %H:00", h), chars = total, warband = wb,
+  -- On a realm clock a half or quarter hour away, an hour starts at :30 or :45 there.
+  local hm = (ns.clock.realm and ns.RealmOffset((timeFn())()) % 3600 ~= 0) and "%H:%M" or "%H:00"
+  return { label = ns.Date(hm, h), title = ns.Date(DAY_FORMAT .. " " .. hm, h), chars = total, warband = wb,
            total = total + (wb or 0), byChar = byChar }
 end
 

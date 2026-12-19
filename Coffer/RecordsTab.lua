@@ -145,7 +145,7 @@ local function lines(ctx)
   local sale = r.sale
   if sale then
     local item = sale.i and sale.i ~= 0 and UI.ItemText(sale.i) or sale.nm or "Unknown item"
-    local detail = item .. " ×" .. (sale.n or 0) .. " · " .. ns.Date("%b %d", sale.t)
+    local detail = item .. " ×" .. (sale.n or 0) .. " · " .. dateOf("%b %d", sale.t)
     out[#out + 1] = row("Biggest AH sale", detail, UI.Coin(sale.d), tipOf({ detail, "Click to open AH Sales on All time." }))
     out[#out].click = function() UI.ShowTab("sales", "all", "All time") end
   else

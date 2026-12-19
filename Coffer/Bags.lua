@@ -507,8 +507,8 @@ function Bags.AddLot(char, itemID, n, total, t)
   l[#l + 1] = { n = n, total = total, t = t }
 end
 
--- n items of itemID arrived: the cost per unit from the oldest lots and how many units the lots
--- covered; nil with no lot.
+-- n items of itemID arrived: the cost per unit from the oldest lots (exact: 601c for 20 is 30.05c)
+-- and how many units the lots covered; nil with no lot.
 function Bags.TakeLot(char, itemID, n)
   local l = char and char.lots and char.lots[itemID]
   if not l or #l == 0 or not n or n <= 0 then return nil end
@@ -526,7 +526,7 @@ function Bags.TakeLot(char, itemID, n)
     end
   end
   if #l == 0 then char.lots[itemID] = nil end
-  return math.floor(copper / units), units
+  return copper / units, units
 end
 
 -- An outbid refund: the bid's lot (the first lot of exactly that total) never brings items.

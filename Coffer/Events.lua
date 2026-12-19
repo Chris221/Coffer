@@ -669,6 +669,8 @@ function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
   -- with a read forced just after. Before any return, so the window always ends.
   local api = E.api
   registerContext()
+  -- The game's account settings (its clock among them) are loaded by now.
+  if ns.Options and ns.Options.ApplyClock and api.CofferDB then ns.Options.ApplyClock(api.CofferDB) end
   state.settleUntil = now() + ns.Bags.SETTLE
   if api.C_Timer and type(api.C_Timer.After) == "function" then
     api.C_Timer.After(ns.Bags.SETTLE + 0.1, function() handlers.BAG_UPDATE_DELAYED() end)

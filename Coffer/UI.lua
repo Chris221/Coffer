@@ -220,15 +220,17 @@ function UI.SpentLines(view, expanded)
 end
 
 -- The line under an item sold with a known cost (crafted or bought): what one sold for, what one
--- cost ("~" when part of it was estimated) and the profit on one; nil when no sale had a cost. Each
--- figure is the total's share, rounded, so 5 sold for 5c that cost 23c read 1c, 5c and -4c.
+-- cost ("~" when part of it was estimated) and the profit on one; nil when no sale had a cost. Sold
+-- and cost are the totals' shares, rounded, and profit the difference of the two, so 5 sold for 5c
+-- that cost 23c read 1c, 5c and -4c.
 local function each(copper, k) return math.floor(copper / k + 0.5) end
 
 function UI.CostText(it)
   local k = it.costed or 0
   if k <= 0 then return nil end
-  local text = "each: sold " .. Money(each(it.costGross, k)) .. " · cost " .. (it.costEst and "~" or "")
-    .. Money(each(it.cost, k)) .. " · profit " .. UI.Signed(each(it.costGross - it.cost, k))
+  local sold, cost = each(it.costGross, k), each(it.cost, k)
+  local text = "each: sold " .. Money(sold) .. " · cost " .. (it.costEst and "~" or "")
+    .. Money(cost) .. " · profit " .. UI.Signed(sold - cost)
   local unknown = (it.n or 0) - k
   if unknown > 0 then text = text .. " · cost unknown for " .. unknown end
   return text
@@ -265,13 +267,13 @@ function UI.ItemTip(line, db, char, nameOf)
     add("One craft" .. (#about > 0 and (" (" .. table.concat(about, ", ") .. ")") or "") .. " used:", 1, 0.82, 0)
     for _, m in ipairs(craft.mats) do
       add("  " .. m.n .. "× " .. (nameOf(m.id) or ("item:" .. m.id)) .. " "
-        .. Money(math.floor(m.copper / math.max(m.n, 1))) .. " each (" .. (HOW[m.how] or tostring(m.how)) .. ")")
+        .. Money(each(m.copper, math.max(m.n, 1))) .. " each (" .. (HOW[m.how] or tostring(m.how)) .. ")")
     end
   end
   local k = line.costed or 0
   if k > 0 then
     add("Cost each " .. (line.costEst and "~" or "") .. Money(each(line.cost, k)) .. " · profit "
-      .. UI.Signed(each(line.costGross - line.cost, k))
+      .. UI.Signed(each(line.costGross, k) - each(line.cost, k))
       .. " each, " .. UI.Signed(line.costGross - line.cost) .. " total", 1, 1, 1)
   end
   if char and (line.listed or 0) > 0 and ns.Tally then

@@ -191,10 +191,25 @@ test("options: the clock is 12-hour when the game's clock is, until a choice is 
     eq(O.Clock12({ settings = {} }), false, "a client that doesn't say keeps 24-hour")
     mode = "0"
     eq(O.Clock12({ settings = { clock12 = false } }), false, "a saved choice wins")
+    _G.GetCVar = function() error("unknown CVar") end
+    eq(O.Clock12({ settings = {} }), false, "a client that errors on the setting keeps 24-hour")
     eq(O.RealmTime({ settings = {} }), false)
     eq(O.RealmTime({ settings = { realmTime = true } }), true)
     _G.GetCVar = had
   end)
+end)
+
+test("options: the game's clock is read again at login, once its settings have loaded", function()
+  local had = _G.GetCVar
+  local mode = "1"
+  _G.GetCVar = function(name) if name == "timeMgrUseMilitaryTime" then return mode end end
+  optionsWorld({}, function(w)
+    eq(w.ns.clock.twelve, false)
+    mode = "0"
+    w:fire("PLAYER_ENTERING_WORLD", false, true)
+    eq(w.ns.clock.twelve, true)
+  end)
+  _G.GetCVar = had
 end)
 
 test("options: setup applies the saved clock; a change applies it and refreshes the window", function()

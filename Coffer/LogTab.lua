@@ -56,7 +56,7 @@ local function pickup(db, ev)
     if day and #day == 8 then
       local t = (_G.time or os.time)({ year = tonumber(day:sub(1, 4)), month = tonumber(day:sub(5, 6)),
                                        day = tonumber(day:sub(7, 8)), hour = 12 })
-      where = dateOf("%b %d %Y", t)
+      where = (_G.date or os.date)("%b %d %Y", t)  -- a local date, not a time: never on the realm clock
     end
   end
   return "Picked up in " .. (where or "an earlier session") .. (ev.c and (" on " .. ev.c) or "")

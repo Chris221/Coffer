@@ -50,8 +50,9 @@ local function db() return ns.Events and ns.Events.db() end
 -- doesn't say keeps 24-hour, as Coffer always showed. Realm time is off until set.
 function Options.GameClock12()
   local get = (_G.C_CVar and _G.C_CVar.GetCVar) or _G.GetCVar
-  local v = get and get("timeMgrUseMilitaryTime")
-  return v == "0" or v == 0
+  if not get then return false end
+  local ok, v = pcall(get, "timeMgrUseMilitaryTime")
+  return ok and (v == "0" or v == 0)
 end
 
 function Options.Clock12(d)
@@ -340,6 +341,7 @@ function Options.RefreshPanel()
   end
   local d = db()
   if not d then return end
+  Options.ApplyClock(d)  -- the game's own clock may have changed since login
   Options.clock12:SetChecked(Options.Clock12(d) and true or false)
   Options.realmTime:SetChecked(Options.RealmTime(d))
   local dd = Options.dropdown

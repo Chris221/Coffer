@@ -606,6 +606,24 @@ test("events: a commodity purchase records its item and the reagents carry its c
   eq(w:char().lots, {}, "the lot is used up")
 end)
 
+test("events: a commodity charge that doesn't divide evenly carries its exact cost; selling all loses no copper", function()
+  local w = new_world({ money = 10000, client = "forever" })
+  w:login()
+  w:fire("AUCTION_HOUSE_SHOW")
+  w.hooks.StartCommoditiesPurchase(2318, 20)
+  w:fire("COMMODITY_PRICE_UPDATED", 30, 601)
+  w.hooks.ConfirmCommoditiesPurchase(2318, 20)
+  w:pay(-601)
+  w:add(2318, 20)
+  eq(w:char().tally.bags[2318][1].cost, 601 / 20)
+  w:fire("AUCTION_HOUSE_CLOSED")
+  w:fire("MERCHANT_SHOW")
+  w:sell(2318)  -- 20 at 15c: 300c back for 601c paid
+  w:fire("MERCHANT_CLOSED")
+  local sale = w:events("vendor")[1]
+  eq({ sale.d, sale.cost, sale.profit }, { 300, 601, -301 })
+end)
+
 test("events: an item bought by bid arrives by mail and still carries its cost", function()
   local w = new_world({ money = 10000, client = "forever" })
   w:login()
