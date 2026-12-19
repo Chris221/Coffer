@@ -141,3 +141,190 @@ function Wealth.Model(db, char)
 
   return m
 end
+
+-- The game's time/date (tests have only os.*), looked up at call time.
+local function dateFn()
+  return (type(date) == "function") and date or os.date
+end
+
+local function timeFn()
+  return (type(time) == "function") and time or os.time
+end
+
+local DAY_FORMAT = "%b %d"
+
+-- The start of the hour that t falls in.
+local function hourStart(t)
+  local x = dateFn()("*t", t)
+  return timeFn()({ year = x.year, month = x.month, day = x.day, hour = x.hour, min = 0, sec = 0 })
+end
+
+-- The log's entries by date, each with the character it belongs to. Entries whose session is gone are
+-- left out.
+local function logByDate(db)
+  local by = {}
+  for _, ev in ipairs(db.events or {}) do
+    local s = db.sessions and db.sessions[ev.sid]
+    if s and s.char and type(ev.t) == "number" and type(ev.d) == "number" then
+      local day = ns.DayKey(ev.t)
+      local list = by[day]
+      if not list then list = {}; by[day] = list end
+      list[#list + 1] = { t = ev.t, d = ev.d, char = s.char, warband = ev.cat == "transfer" and ev.ch == "warband" }
+    end
+  end
+  return by
+end
+
+-- One point for the date: its end-of-day gold.
+local function datePoint(m, day, t, title)
+  local total, by = m.gold(day)
+  if not total then return nil end
+  local wb = m.warband(day)
+  local label = dateFn()(DAY_FORMAT, t)
+  return { label = label, title = title and (title .. label) or label, chars = total, warband = wb,
+           total = total + (wb or 0), byChar = by }
+end
+
+-- One point for the hour starting at h: the gold at `stop`, worked back from the end of its date over
+-- the log's entries after `stop` on that date.
+local function hourPoint(m, log, h, stop)
+  local day = ns.DayKey(h)
+  local total, by = m.gold(day)
+  if not total then return nil end
+  local wb = m.warband(day)
+  local after = {}
+  for _, e in ipairs(log[day] or {}) do
+    if e.t > stop then
+      if e.warband and wb then wb = wb + e.d end
+      if by[e.char] then
+        total = total - e.d
+        after[e.char] = (after[e.char] or 0) + e.d
+      end
+    end
+  end
+  local byChar = {}
+  for key, g in pairs(by) do byChar[key] = math.max(0, g - (after[key] or 0)) end
+  total = math.max(0, total)
+  local fmt = dateFn()
+  return { label = fmt("%H:00", h), title = fmt(DAY_FORMAT .. " %H:00", h), chars = total, warband = wb,
+           total = total + (wb or 0), byChar = byChar }
+end
+
+-- The hours from `first` to `stop`, one point each; the last one ends at `stop`.
+local function hourPoints(m, log, first, stop)
+  local points = {}
+  local h = hourStart(first)
+  while h <= stop do
+    local p = hourPoint(m, log, h, math.min(h + 3600, stop))
+    if p then points[#points + 1] = p end
+    h = h + 3600
+  end
+  return points
+end
+
+-- The picked session that started last, and the time it stopped.
+local function newestSession(db, opts, now)
+  local sel = ns.Query.Select(db, { range = "session", char = opts.char, sessionID = opts.sessionID, now = now })
+  local best
+  for id in pairs(sel.ids) do
+    local s = db.sessions[id]
+    if s and s.start and (not best or s.start > best.start or (s.start == best.start and s.id > best.id)) then
+      best = s
+    end
+  end
+  if not best then return nil end
+  local stop = best["end"]
+  if not stop then
+    if db.open and db.open[best.char] == best.id then stop = now else stop = best.last or best.start end
+  end
+  return best, math.max(stop, best.start)
+end
+
+-- The dates the range shows, oldest first, as { day, t, weekly }.
+local function datePlan(m, range, now)
+  local fmt, mk = dateFn(), timeFn()
+  local today = ns.DayKey(now)
+  local x = fmt("*t", now)
+  local function back(n)
+    local t = mk({ year = x.year, month = x.month, day = x.day - n, hour = 12 })
+    return ns.DayKey(t), t
+  end
+  local plan = {}
+  if range == "week" then
+    for n = 6, 0, -1 do
+      local day, t = back(n)
+      if day >= m.first then plan[#plan + 1] = { day = day, t = t } end
+    end
+    return plan
+  end
+  -- All time: a date each, or every 7th date back from today when there are more than 60.
+  local n = 0
+  while back(n) >= m.first do n = n + 1 end  -- n dates from today back to the first
+  local step = n > 60 and 7 or 1
+  for k = n - 1, 0, -1 do
+    if k % step == 0 then
+      local day, t = back(k)
+      plan[#plan + 1] = { day = day, t = t, weekly = step == 7 }
+    end
+  end
+  return plan
+end
+
+-- The points for the window's range: `opts = { range, char, sessionID, now }`.
+function Wealth.Series(db, opts)
+  opts = opts or {}
+  local now = opts.now or timeFn()()
+  local range = opts.sessionID and "session" or opts.range or "all"
+  local m = Wealth.Model(db, opts.char)
+  local out = { points = {}, hasWarband = m.hasWarband }
+  if not m.first then return out end
+
+  local points = out.points
+  if range == "today" then
+    local x = dateFn()("*t", now)
+    local midnight = timeFn()({ year = x.year, month = x.month, day = x.day, hour = 0, min = 0, sec = 0 })
+    points = hourPoints(m, logByDate(db), midnight, now)
+  elseif range == "session" then
+    local s, stop = newestSession(db, opts, now)
+    if s then points = hourPoints(m, logByDate(db), s.start, stop) end
+  else
+    for _, p in ipairs(datePlan(m, range, now)) do
+      local pt = datePoint(m, p.day, p.t, p.weekly and "Week to " or nil)
+      if pt then points[#points + 1] = pt end
+    end
+  end
+
+  out.points = points
+  local last = points[#points]
+  if last then
+    out.total, out.warband = last.total, last.warband
+    out.change = last.total - points[1].total
+  end
+  return out
+end
+
+-- The axis for the bars: from a little under the lowest total up to the highest. Returns bottom, top,
+-- low, high.
+function Wealth.Scale(points)
+  local low, high
+  for _, p in ipairs(points) do
+    if not low or p.total < low then low = p.total end
+    if not high or p.total > high then high = p.total end
+  end
+  if not low then return 0, 1, 0, 0 end
+  local pad = low == high and math.floor(high / 20) or math.floor((high - low) / 5)
+  local bottom = math.max(0, low - pad)
+  local top = high
+  if top <= bottom then top = bottom + 1 end
+  return bottom, top, low, high
+end
+
+-- The line under the cards: the gold now, the warband bank, and the change over the period.
+function Wealth.SubText(series)
+  local Money = ns.Format.Money
+  local change = series.change or 0
+  local parts = { "Now " .. Money(series.total or 0) }
+  if series.hasWarband and series.warband then parts[#parts + 1] = "warband " .. Money(series.warband) end
+  parts[#parts + 1] = (change >= 0 and "+" or "-") .. Money(math.abs(change)) .. " this period"
+  return table.concat(parts, " · ")
+end

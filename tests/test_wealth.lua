@@ -144,3 +144,205 @@ test("wealth: a reading must be a number of copper", function()
   ns.Wealth.Reading(db, 2, t + 60)
   eq(db.warbandGold[ns.DayKey(t)], 2)
 end)
+
+-- The points for each range. Sessions, cash and the log are built by Coffer's own writers.
+local NOW = at("20261218", 15, 30)
+local Ann, Bob = "Ann-Realm", "Bob-Realm"
+
+local function begin(db, key, t) return ns.Sessions.Begin(db, key, t, true) end
+local function rec(db, s, t, d, cat, ch)
+  ns.Sessions.Touch(s, t)
+  ns.Sessions.Record(db, s, { { t = t, d = d, cat = cat, ch = ch } })
+end
+local function close(db, s) s["end"] = s.last; db.open[s.char] = nil end
+local function totals(series)
+  local out = {}
+  for i, p in ipairs(series.points) do out[i] = p.total end
+  return out
+end
+local function labels(series)
+  local out = {}
+  for i, p in ipairs(series.points) do out[i] = p.label end
+  return out
+end
+local function M(c) return ns.Format.Money(c) end
+
+-- Ann's gold by date: 16th 9250, 17th 10750, 18th 10000. The 17th's session runs past midnight.
+local function weekDb(early)
+  local db = newdb()
+  char(db, Ann, 10000)
+  if early then
+    local e = begin(db, Ann, at(early, 9))
+    rec(db, e, at(early, 9, 30), 100, "other")
+  end
+  local a = begin(db, Ann, at("20261216", 12))
+  rec(db, a, at("20261216", 12, 30), 3000, "other")
+  local b = begin(db, Ann, at("20261217", 12))
+  rec(db, b, at("20261217", 12, 30), 2000, "ah")
+  rec(db, b, at("20261217", 13), -500, "repair")
+  rec(db, b, at("20261218", 0, 30), 250, "other")
+  local c = begin(db, Ann, at("20261218", 12))
+  rec(db, c, at("20261218", 12, 30), -1000, "transfer", "warband")
+  close(db, c)
+  return db
+end
+
+test("wealth: Week has one point per date from the first date", function()
+  local db = weekDb()
+  local series = ns.Wealth.Series(db, { range = "week", char = Ann, now = NOW })
+  eq(labels(series), { "Dec 16", "Dec 17", "Dec 18" })
+  eq(totals(series), { 9250, 10750, 10000 })
+  eq(series.total, 10000)
+  eq(series.change, 750)
+  series = ns.Wealth.Series(weekDb("20261201"), { range = "week", char = Ann, now = NOW })
+  eq(#series.points, 7)
+  eq(series.points[1].label, "Dec 12")
+end)
+
+test("wealth: a day with no login keeps the day before", function()
+  local db = newdb()
+  char(db, Ann, 1000)
+  local a = begin(db, Ann, at("20261216", 12))
+  rec(db, a, at("20261216", 12, 30), 300, "other")
+  local b = begin(db, Ann, at("20261218", 12))
+  rec(db, b, at("20261218", 12, 30), 200, "other")
+  eq(totals(ns.Wealth.Series(db, { range = "week", now = NOW })), { 800, 800, 1000 })
+end)
+
+local function longDb(daysBack)
+  local db = newdb()
+  char(db, Ann, 5000)
+  local old = os.date("%Y%m%d", NOW - daysBack * 86400)
+  local a = begin(db, Ann, at(old, 12))
+  rec(db, a, at(old, 12, 30), 100, "other")
+  local b = begin(db, Ann, at("20261218", 12))
+  rec(db, b, at("20261218", 12, 30), 100, "other")
+  return db
+end
+
+test("wealth: All time turns weekly past 60 dates", function()
+  local series = ns.Wealth.Series(longDb(70), { range = "all", now = NOW })
+  eq(#series.points, 11)
+  eq(series.points[11].label, "Dec 18")
+  eq(series.points[11].title, "Week to Dec 18")
+  eq(series.points[1].title, "Week to " .. series.points[1].label)
+  series = ns.Wealth.Series(longDb(59), { range = "all", now = NOW })
+  eq(#series.points, 60)
+  eq(series.points[60].title, series.points[60].label)
+  eq(series.points[1].title, series.points[1].label)
+end)
+
+-- Ann with 10000 now. Session 1 ran 09:00 to 11:00 (+200 at 10:30); session 2 opened at 13:20 (-50 at 14:10).
+local function todayDb()
+  local db = newdb()
+  char(db, Ann, 10000)
+  local s1 = begin(db, Ann, at("20261218", 9))
+  rec(db, s1, at("20261218", 10, 30), 200, "other")
+  ns.Sessions.Touch(s1, at("20261218", 11))
+  local s2 = begin(db, Ann, at("20261218", 13, 20))
+  rec(db, s2, at("20261218", 14, 10), -50, "repair")
+  return db, s2
+end
+
+test("wealth: Today has one point per hour, from the log", function()
+  local db = todayDb()
+  eq(db.sessions[1]["end"], at("20261218", 11))
+  local series = ns.Wealth.Series(db, { range = "today", now = NOW })
+  eq(#series.points, 16)
+  eq(series.points[1].label, "00:00")
+  eq(series.points[16].label, "15:00")
+  eq(series.points[1].total, 9850)
+  eq(series.points[11].total, 10050)
+  eq(series.points[14].total, 10050)
+  eq(series.points[15].total, 10000)
+  eq(series.points[16].total, 10000)
+  eq(series.points[11].title, "Dec 18 10:00")
+end)
+
+test("wealth: Session has the session's hours", function()
+  local db, s2 = todayDb()
+  eq(totals(ns.Wealth.Series(db, { range = "session", now = NOW })), { 10050, 10000, 10000 })
+  ns.Sessions.Touch(s2, at("20261218", 14, 50))
+  close(db, s2)
+  eq(totals(ns.Wealth.Series(db, { sessionID = 2, now = NOW })), { 10050, 10000 })
+end)
+
+test("wealth: a session older than the log shows its date's end-of-day gold", function()
+  local db = newdb()
+  char(db, Ann, 1000)
+  local a = begin(db, Ann, at("20261101", 12))
+  rec(db, a, at("20261101", 12, 30), 400, "other")
+  ns.Sessions.Touch(a, at("20261101", 14, 30))
+  begin(db, Ann, at("20261218", 12))
+  ns.Sessions.PruneLog(db, NOW)
+  eq(#db.events, 0)
+  local series = ns.Wealth.Series(db, { sessionID = 1, now = NOW })
+  eq(totals(series), { 1000, 1000, 1000 })
+end)
+
+test("wealth: the warband layer in the points", function()
+  local db = newdb()
+  char(db, Ann, 1000)
+  local a = begin(db, Ann, at("20261216", 12))
+  rec(db, a, at("20261216", 12, 30), 300, "other")
+  local b = begin(db, Ann, at("20261218", 12))
+  rec(db, b, at("20261218", 12, 30), 200, "other")
+  local series = ns.Wealth.Series(db, { range = "week", now = NOW })
+  eq(series.hasWarband, false)
+  eq(series.points[1].warband, nil)
+  eq(totals(series), { 800, 800, 1000 })
+  ns.Wealth.Reading(db, 50000, NOW)
+  series = ns.Wealth.Series(db, { range = "week", now = NOW })
+  eq(series.hasWarband, true)
+  for _, p in ipairs(series.points) do
+    eq(p.warband, 50000)
+    eq(p.total, p.chars + 50000)
+  end
+  eq(series.warband, 50000)
+  eq(series.total, 51000)
+end)
+
+test("wealth: the warband by the hour follows the transfers after it", function()
+  local db = newdb()
+  char(db, Ann, 1000)
+  local a = begin(db, Ann, at("20261218", 9))
+  rec(db, a, at("20261218", 10, 30), -400, "transfer", "warband")
+  ns.Wealth.Reading(db, 50000, NOW)
+  local series = ns.Wealth.Series(db, { range = "today", now = NOW })
+  eq(series.points[10].warband, 49600)  -- 09:00 ends before the deposit
+  eq(series.points[11].warband, 50000)
+  eq(series.points[10].chars, 1400)
+end)
+
+test("wealth: All characters points carry each character's gold", function()
+  local db = newdb()
+  char(db, Ann, 4000)
+  char(db, Bob, 1600)
+  begin(db, Ann, at("20261216", 12))
+  begin(db, Bob, at("20261216", 13))
+  local a = begin(db, Ann, at("20261217", 12))
+  rec(db, a, at("20261217", 12, 30), -600, "transfer", "mail")
+  local b = begin(db, Bob, at("20261218", 12))
+  rec(db, b, at("20261218", 12, 30), 600, "transfer", "mail")
+  local series = ns.Wealth.Series(db, { range = "week", now = NOW })
+  eq(series.points[3].byChar, { [Ann] = 4000, [Bob] = 1600 })
+  eq(series.points[1].total, 5600)
+end)
+
+test("wealth: the scale sits a little below the lowest total", function()
+  eq({ ns.Wealth.Scale({ { total = 950000 }, { total = 982000 } }) }, { 943600, 982000, 950000, 982000 })
+  eq({ ns.Wealth.Scale({ { total = 5000 }, { total = 5000 } }) }, { 4750, 5000, 5000, 5000 })
+  eq({ ns.Wealth.Scale({ { total = 0 } }) }, { 0, 1, 0, 0 })
+end)
+
+test("wealth: the sub line", function()
+  eq(ns.Wealth.SubText({ total = 982000, warband = 200000, change = 32000, hasWarband = true }),
+     "Now " .. M(982000) .. " · warband " .. M(200000) .. " · +" .. M(32000) .. " this period")
+  eq(ns.Wealth.SubText({ total = 982000, change = -5000, hasWarband = false }),
+     "Now " .. M(982000) .. " · -" .. M(5000) .. " this period")
+end)
+
+test("wealth: nothing in scope gives no points", function()
+  eq(#ns.Wealth.Series(newdb(), { range = "all", now = NOW }).points, 0)
+  eq(#ns.Wealth.Series(newdb(), { range = "today", now = NOW }).points, 0)
+end)
