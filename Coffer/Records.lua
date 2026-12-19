@@ -97,21 +97,23 @@ local function ownedBy(d, char)
   return count == 1 and only == char
 end
 
--- Per played date in scope: { earned, net, played } (played = active seconds), plus the dates in
--- order. A date is played when a session bucket or an own daily total holds it. Pooled days count
--- when char is nil. Streaks share this.
+-- Per played date in scope: { earned, net, played, moved } (played = active seconds; moved = money
+-- changed hands that date, transfers aside), plus the dates in order. A date is played when a session
+-- bucket or an own daily total holds it. Pooled days count when char is nil. Streaks share this.
 local function dateData(db, char)
   local by, dates = {}, {}
   local function add(day, bucket)
     if not day then return end
     local x = by[day]
     if not x then
-      x = { earned = 0, net = 0, played = 0 }
+      x = { earned = 0, net = 0, played = 0, moved = false }
       by[day] = x
       dates[#dates + 1] = day
     end
     x.earned = x.earned + ns.Query.Earned(bucket)
-    x.net = x.net + ns.Query.CashNet(bucket)
+    local net, moved = ns.Query.CashNet(bucket)
+    x.net = x.net + net
+    x.moved = x.moved or moved
     x.played = x.played + (bucket.active or 0)
   end
   for _, s in pairs(db.sessions or {}) do
@@ -182,9 +184,10 @@ local function sessionRecords(db, char)
   return best, rate
 end
 
--- The streaks over played periods (dates or reset weeks, oldest first): { key, net }. A profitable
--- period has net above 0; an unplayed one is simply absent; a played one that isn't profitable
--- breaks the run. The current run ends at the last period, except that today, while not yet
+-- The streaks over periods (dates or reset weeks, oldest first): { key, net }, only those where
+-- money moved. A profitable period has net above 0; any other is simply absent (a few minutes past
+-- midnight, or gold moved between your own characters, is no day at all); one where money moved
+-- without profit breaks the run. The current run ends at the last period, except that today, while not yet
 -- profitable, is left out and the run before it stays alive. A tie keeps the earlier longest run.
 local function streaks(items, todayKey)
   local out = { current = 0, longest = 0, played = #items > 0 }
@@ -224,21 +227,24 @@ function Records.View(db, opts)
   r.session, r.rate = sessionRecords(db, char)
 
   local by, dates = dateData(db, char)
-  local weeks, nets, weekOrder, dayItems = {}, {}, {}, {}
+  local weeks, nets, moved, weekOrder, dayItems = {}, {}, {}, {}, {}
   for _, day in ipairs(dates) do
     local e = by[day].earned
     if e > 0 and (not r.day or e > r.day.earned) then r.day = { earned = e, day = day } end
-    dayItems[#dayItems + 1] = { key = day, net = by[day].net }
+    if by[day].moved then dayItems[#dayItems + 1] = { key = day, net = by[day].net } end
     local first = Records.WeekStart(day, resetWday)
     if not weeks[first] then weeks[first] = 0; nets[first] = 0; weekOrder[#weekOrder + 1] = first end
     weeks[first] = weeks[first] + e
-    nets[first] = nets[first] + by[day].net
+    if by[day].moved then
+      nets[first] = nets[first] + by[day].net
+      moved[first] = true
+    end
   end
   table.sort(weekOrder)
   local today = ns.DayKey(now)
   local weekItems = {}
   for _, first in ipairs(weekOrder) do
-    weekItems[#weekItems + 1] = { key = first, net = nets[first] }
+    if moved[first] then weekItems[#weekItems + 1] = { key = first, net = nets[first] } end
   end
   r.days = streaks(dayItems, today)
   r.weeks = streaks(weekItems, Records.WeekStart(today, resetWday))

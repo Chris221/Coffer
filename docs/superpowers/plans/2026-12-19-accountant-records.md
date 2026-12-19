@@ -71,7 +71,7 @@
     - a grey first line `All time · <This character | All characters | name>`;
     - a grey `Records` heading, then the six records;
     - a grey `Streaks` heading, then the two streaks.
-    
+
     Each record row has its label and a grey detail on the left and its value on the right. A streak row shows `current N` on the right and `longest M · <dates>` in grey on the left.
 13. **Character names** show in record details on All characters only, as History does. A session's name, when it has one, shows in quotes.
 14. **No cache.** Records are rebuilt on each window refresh, as the Wealth tab is. A year of data must take under 20 ms on both Luas, which is checked after the build.
@@ -178,7 +178,7 @@ end
     - a gear sale +200 (`cat = "vendor"`, `o = "gear"`, `item = 765`, `n = 1`);
     - a repair −50;
     - a warband transfer −300 (`cat = "transfer"`, `ch = "warband"`).
-    
+
     Expect `Q.Earned(s) == 500`, `Q.CashNet(s) == 750 == Q.View(db, {}).net` and `Q.Sessions(db)[1].earned == 500`.
   - In `tests/test_chars.lua`, `chars: deleting a character drops its saved records`. Fold a session of Alt through `S.Compact`, so `db.records.Alt` exists. Then `Chars.Delete(db, "Alt", "Main")` leaves `db.records.Alt == nil` and `db.records.Main` unchanged.
 - [ ] **Step 2: Run the suite on Lua 5.4.** Expected: the new tests FAIL (`Records` is nil, and so are `Query.Earned` and `CashNet`).
@@ -208,7 +208,7 @@ end
   - `r.gold = { total, day, chars, warband }`, where `warband` is nil when there is no reading;
   - `r.sale`: the `db.sales` entry itself;
   - `r.resetWday`.
-  
+
   Each record is nil when ruling 2 leaves it empty. Saved bests take `char` from their `db.records` key.
 
 - [ ] **Step 1: Write the failing tests** (fixtures through `play`, `S.Record`, `Sales.Add`, `Wealth.Reading` and `S.Compact`):
@@ -413,14 +413,15 @@ end
 Load the branch: `git -C C:\Users\Chris\Documents\GitHub\Coffer switch --detach origin/feat/accountant-records`, then `/reload`. On each of the five clients:
 
 - [ ] **Tab fit:** at the smallest window size (drag the corner in all the way), all seven tabs sit inside the window's width and every label is readable or cleanly cut.
+- [ ] **Tab fit after a reopen:** with the window as small as it goes, close and reopen it: the tabs still fit. Then `/reload`: they still fit.
 - [ ] **The tab:** Records sits after Wealth on the bar. Its first line says `All time · This character` and follows the picker. Switching Session, Today, Week or All time doesn't change it, while the cards still follow the range.
 - [ ] **The records look plausible:**
-  - Best session matches the top of History.
-  - Best day matches the Earned card on Today for that date.
+  - Clicking Best session opens the session its detail names (the date, and the name when it has one). History lists only the latest sessions, newest first, so it may not show it.
+  - On a day that sets a new best, Best day shows today, and its figure is Today's Earned card less Other income and Gear resold.
   - Best week spans reset day to the day before the next.
 - [ ] **Best week's tip names the right reset weekday:** Tuesday in the Americas, Wednesday in Europe.
   - On Era and TBC, first run `/dump C_DateAndTime and C_DateAndTime.GetSecondsUntilWeeklyReset and C_DateAndTime.GetSecondsUntilWeeklyReset()`. A number means the game's countdown runs there; nil means Coffer uses the region.
 - [ ] **Clicking:** clicking Best session (and Best gold/hour) opens the session, and Back returns to Records.
-- [ ] **Most gold** matches the Wealth tab's highest bar on All time. **Biggest AH sale** matches the AH Sales tab.
+- [ ] **Most gold** is at least the Wealth tab's highest bar on All time, and equal to it while All time has 60 dates or fewer (past 60 dates the bars are weekly). **Biggest AH sale** matches the AH Sales tab.
 - [ ] **Profitable days:** a day of spending only, today, leaves the current streak as it was.
 - [ ] **No Lua errors** on any client: Retail, Mists, Era, TBC Anniversary, Forever.

@@ -322,19 +322,24 @@ function Query.Earned(bucket)
   return total
 end
 
--- In cells are positive and out cells negative, so the sum is cash in minus spent.
+-- In cells are positive and out cells negative, so the sum is cash in minus spent. Gold moved
+-- between your own characters (transfer) is left out. The second value is whether any money
+-- moved at all, transfers aside.
 function Query.CashNet(bucket)
-  local net = 0
+  local net, moved = 0, false
   for _, cats in pairs(bucket.cash or {}) do
     for cat, chans in pairs(cats) do
       if cat ~= "transfer" then
         for _, items in pairs(chans) do
-          for _, e in pairs(items) do net = net + e[1] end
+          for _, e in pairs(items) do
+            net = net + e[1]
+            moved = true
+          end
         end
       end
     end
   end
-  return net
+  return net, moved
 end
 
 function Query.View(db, opts)

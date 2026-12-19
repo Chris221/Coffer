@@ -304,6 +304,47 @@ test("records: transfers are left out of a day's net", function()
   eq(d.to, "20261202")
 end)
 
+test("records: a few minutes past midnight don't break a streak", function()
+  local db = newdb()
+  streakDay(db, "Ann-R", "20261201", 100)
+  local night = S.Begin(db, "Ann-R", at("20261202", 22), true, false)
+  S.Record(db, night, { { t = at("20261202", 22) + 60, d = 100, cat = "quest", o = "quest" } })
+  for m = 5, 130, 5 do S.Touch(night, at("20261202", 22) + m * 60, false) end
+  truthy(night.extraDays and night.extraDays["20261203"], "the run reached the next date")
+  streakDay(db, "Ann-R", "20261204", 100)
+  local d = R.View(db, { now = at("20261206", 12) }).days
+  eq(d.current, 3)
+  eq(d.from, "20261201")
+  eq(d.to, "20261204")
+  eq(d.longest, 3)
+end)
+
+test("records: a played date where only gold moved between your characters is a day off", function()
+  local db = newdb()
+  streakDay(db, "Ann-R", "20261201", 100)
+  local t = at("20261202", 12)
+  local s = S.Begin(db, "Ann-R", t, true, false)
+  S.Record(db, s, { { t = t + 60, d = 5000, cat = "transfer", ch = "warband" } })
+  for m = 5, 10, 5 do S.Touch(s, t + m * 60, false) end
+  streakDay(db, "Ann-R", "20261203", 100)
+  local d = R.View(db, { now = at("20261205", 12) }).days
+  eq(d.current, 2)
+  eq(d.from, "20261201")
+  eq(d.to, "20261203")
+end)
+
+test("records: a date that made exactly what it spent breaks a streak", function()
+  local db = newdb()
+  streakDay(db, "Ann-R", "20261201", 100)
+  streakDay(db, "Ann-R", "20261202", 100, 100)
+  streakDay(db, "Ann-R", "20261203", 100)
+  local d = R.View(db, { now = at("20261205", 12) }).days
+  eq(d.longest, 1)
+  eq(d.first, "20261201")
+  eq(d.current, 1)
+  eq(d.from, "20261203")
+end)
+
 test("records: today counts once it is profitable", function()
   local db = newdb()
   streakDay(db, "Ann-R", "20261201", 100)
@@ -398,6 +439,35 @@ test("records: the weekly streak counts profitable reset weeks", function()
   eq(w.to, "20261215")
   eq(w.longest, 3)
   eq(w.played, true)
+end)
+
+test("records: an earlier weekly run longer than the current one keeps its weeks", function()
+  local db = newdb()
+  for _, day in ipairs({ "20261117", "20261124", "20261201" }) do streakDay(db, "Ann-R", day, 100) end
+  streakDay(db, "Ann-R", "20261208", 50, 80)
+  streakDay(db, "Ann-R", "20261215", 100)
+  local w = R.View(db, { now = at("20261220", 12), resetWday = 3 }).weeks
+  eq(w.longest, 3)
+  eq(w.first, "20261117")
+  eq(w.last, "20261201")
+  eq(w.current, 1)
+  eq(w.from, "20261215")
+  eq(w.to, "20261215")
+end)
+
+test("records: a week counts through its dates where money moved", function()
+  local db = newdb()
+  streakDay(db, "Ann-R", "20261201", 100)
+  -- Dec 9 is played with only a transfer; its week (from Dec 8) has no counted date and is skipped.
+  local t = at("20261209", 12)
+  local s = S.Begin(db, "Ann-R", t, true, false)
+  S.Record(db, s, { { t = t + 60, d = 5000, cat = "transfer", ch = "warband" } })
+  for m = 5, 10, 5 do S.Touch(s, t + m * 60, false) end
+  streakDay(db, "Ann-R", "20261215", 100)
+  local w = R.View(db, { now = at("20261220", 12), resetWday = 3 }).weeks
+  eq(w.current, 2)
+  eq(w.from, "20261201")
+  eq(w.to, "20261215")
 end)
 
 test("records: no play leaves both streaks at 0", function()
