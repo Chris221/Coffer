@@ -25,11 +25,14 @@ local ITEMS = {
   [2321] = { name = "Fine Thread", class = 7, sub = 5, quality = 1, sell = 25 },
 }
 
--- The maps C_Map knows: two zones, a cave in one and a cave below that, and a dungeon's two
--- floors (one map group).
+-- The maps C_Map knows: two continents, three zones, a cave in one and a cave below that, and a
+-- dungeon's two floors (one map group).
 local MAPS = {
+  [1414] = { mapID = 1414, name = "Kalimdor", mapType = 2, parentMapID = 947 },
+  [1415] = { mapID = 1415, name = "Eastern Kingdoms", mapType = 2, parentMapID = 947 },
   [1448] = { mapID = 1448, name = "Felwood", mapType = 3, parentMapID = 1414 },
   [1440] = { mapID = 1440, name = "Ashenvale", mapType = 3, parentMapID = 1414 },
+  [1436] = { mapID = 1436, name = "Westfall", mapType = 3, parentMapID = 1415 },
   [9001] = { mapID = 9001, name = "Shadow Hold", mapType = 5, parentMapID = 1448 },
   [9002] = { mapID = 9002, name = "Shadow Hold Depths", mapType = 5, parentMapID = 9001 },
   [291] = { mapID = 291, name = "The Deadmines", mapType = 4, parentMapID = 52 },
@@ -126,6 +129,9 @@ function new_world(opts)
     containers = {}, -- any other bag ID -> { slots, items = slot -> { id, n } }: see w:container
     timers = {},     -- C_Timer.After callbacks waiting: { at, fn }; w:wait fires them when due
     map = 1448,      -- the player's map (C_Map.GetBestMapForUnit); a test may set w.class and w.level
+    -- w.spot = { on = mapID, x, y, map = mapID }: where the player stands on map `on`, and the map
+    -- C_Map.GetMapInfoAtPosition finds there. w.instance = { name, type, id }: the instance the
+    -- player is in (IsInInstance, GetInstanceInfo); nil outside one.
   }
   local hasWarband = opts.client == "retail" or opts.client == "forever"
   local WARBAND_TAB, WARBAND_SLOTS = 15, 98
@@ -148,7 +154,27 @@ function new_world(opts)
     GetMapInfo = function(id) return MAPS[id] end,
     GetMapGroupID = function(id) return (id == 291 or id == 292) and 7 or nil end,
     GetMapGroupMembersInfo = function(g) if g == 7 then return { { mapID = 292 }, { mapID = 291 } } end end,
+    -- A position as the game gives one: a vector with x and y fields and GetXY.
+    GetPlayerMapPosition = function(id, unit)
+      local s = w.spot
+      if unit ~= "player" or not s or s.on ~= id then return nil end
+      return { x = s.x, y = s.y, GetXY = function(v) return v.x, v.y end }
+    end,
+    GetMapInfoAtPosition = function(id, x, y)
+      local s = w.spot
+      if s and s.on == id and x == s.x and y == s.y then return MAPS[s.map] end
+    end,
   }
+  -- Outside an instance the game names the continent and gives type "none".
+  api.IsInInstance = function()
+    if w.instance then return true, w.instance.type end
+    return false, "none"
+  end
+  api.GetInstanceInfo = function()
+    local i = w.instance
+    if i then return i.name, i.type, 1, "Normal", 5, 0, false, i.id, 5, nil end
+    return "Kalimdor", "none", 0, "", 0, 0, false, 1, 0, nil
+  end
   api.C_Timer = {
     After = function(delay, fn) w.timers[#w.timers + 1] = { at = w.clock + delay, fn = fn } end,
   }

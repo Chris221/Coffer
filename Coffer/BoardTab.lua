@@ -40,7 +40,7 @@ local function stripped(text)
   return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
 end
 
--- Hover a ranked line: every zone of that activity with its rate and time, most time first.
+-- Hover a line: every zone of that activity with its rate and time, most time first.
 local function zoneTip(row)
   return function(tooltip, line)
     tooltip:SetText(stripped(line.text))
@@ -91,7 +91,8 @@ local function lines(ctx)
   local ranked, under = Board.Rows(entries, o)
   for i, row in ipairs(ranked) do out[#out + 1] = rankedLine(i, row) end
   for _, row in ipairs(under) do
-    out[#out + 1] = { text = row.entry.name .. "  " .. UI.ZoneName(row.zone) .. "  under 30 min" }
+    out[#out + 1] = { text = row.entry.name .. "  " .. UI.ZoneName(row.zone) .. "  under 30 min",
+                      tip = zoneTip(row) }
   end
   if #ranked == 0 and #under == 0 then
     local anyone = false

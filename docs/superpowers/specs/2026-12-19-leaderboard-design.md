@@ -163,6 +163,16 @@ in, up to 5 minutes**.
   five clients, named the same way on every client). No map number (a client without `C_Map`, or a
   place the game won't name): zone 0, shown as "Unknown zone". New entries always carry a zone, 0
   included; an entry with no zone at all is from before this version.
+  - **Found in game (Forever, 19 Dec):** inside the Deadmines the game gave no map at all, and in its
+    entrance tunnel it gave the Eastern Kingdoms continent map. So *(Claude's call)*: inside an
+    instance the game gives no map for, the zone is **minus the instance's number** from
+    `GetInstanceInfo()` (its 8th return; minus, so it never meets a map number), and the game's own
+    name for it is kept in `db.instances[number]` while there, so the board names it after you
+    leave. No call names an instance by number on every client, which is why the name is kept.
+    Where the map is a continent or bigger and you're not in an instance, the zone is the map at
+    your spot on it (`C_Map.GetPlayerMapPosition` and `C_Map.GetMapInfoAtPosition`), walked up as
+    above; where the spot finds nothing, the continent stays. Sharing (PR 2) must send an instance's
+    name with its number, since the receiver may never have been inside.
 - **AFK and idle:** a 5-minute gap is the most any piece can add, which matches Coffer's idle rule.
   The clock's state lives in memory for the login; after a `/reload` or relog the next pickup gets only
   its lead-in. *(Claude's call: no saved clock state.)*

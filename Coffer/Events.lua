@@ -441,34 +441,99 @@ local function isCoinShare(kind)
     and ask(manager.IsInteractingWithNpcOfType, kinds.GuildBanker) == true)
 end
 
--- The zone the player is in, as the board counts zones (Farm.ZoneOf); 0 with no map. Then, for the
--- probe, the map the game gave and its map type (nil where it gave none). C_Map is read through ask,
--- and ZoneOf sees only the functions this client has.
+local ZONE = 3 -- the game's map type for a zone; a continent and the world are smaller numbers
+
+-- The saved name of instance id (db.instances, kept from the game while inside it), or nil.
+function E.InstanceName(id)
+  local d = db()
+  local name = d and type(d.instances) == "table" and d.instances[tonumber(id)]
+  if type(name) == "string" and name ~= "" then return name end
+  return nil
+end
+
+-- The instance the player is in, as a zone: minus the game's instance number, so it never meets a
+-- map number; its name is kept in db.instances so the board names it later. Then, for the probe,
+-- the instance's type and number. Nil outside an instance or where the game won't say which.
+local function instanceZone()
+  local api = E.api
+  if not ask(api.IsInInstance) then return nil end
+  local name, kind, _, _, _, _, _, id = ask(api.GetInstanceInfo)
+  id = tonumber(id)
+  if not id or id <= 0 then return nil end
+  local d = db()
+  if type(d) == "table" and type(name) == "string" and name ~= "" then
+    d.instances = type(d.instances) == "table" and d.instances or {}
+    d.instances[id] = name
+  end
+  return -id, "instance " .. tostring(kind or "?") .. " " .. id
+end
+
+-- The map the game finds at the player's spot on map id, or nil.
+local function spotMap(cmap, id)
+  local pos = ask(cmap.GetPlayerMapPosition, id, "player")
+  if type(pos) ~= "table" then return nil end
+  local x, y = tonumber(pos.x), tonumber(pos.y)
+  if not (x and y) then return nil end
+  local info = ask(cmap.GetMapInfoAtPosition, id, x, y)
+  local found = type(info) == "table" and tonumber(info.mapID)
+  if found and found ~= id then return found end
+  return nil
+end
+
+-- The zone the player is in, as the board counts zones (Farm.ZoneOf); 0 with no map. Where that
+-- is no zone at all: inside an instance the game gives no map for (as in Forever's dungeons), the
+-- instance (instanceZone); elsewhere, where the game gives a whole continent (as in a tunnel it
+-- doesn't map), the zone at the player's spot on it, or the continent where the spot finds none.
+-- Then, for the probe, the map the game gave, its map type, and how the zone was found when not
+-- from that map ("instance <type> <number>", "spot <map>"). C_Map is read through ask, and ZoneOf
+-- sees only the functions this client has.
 function E.Zone()
   local api = E.api
   local cmap = api.C_Map
-  if type(cmap) ~= "table" or type(cmap.GetBestMapForUnit) ~= "function" then return 0 end
-  local proxy = {}
-  for _, name in ipairs({ "GetMapInfo", "GetMapGroupID", "GetMapGroupMembersInfo" }) do
-    local fn = cmap[name]
-    if type(fn) == "function" then proxy[name] = function(...) return ask(fn, ...) end end
+  local proxy, raw, zone, micro = {}, nil, 0, nil
+  if type(cmap) == "table" and type(cmap.GetBestMapForUnit) == "function" then
+    for _, name in ipairs({ "GetMapInfo", "GetMapGroupID", "GetMapGroupMembersInfo" }) do
+      local fn = cmap[name]
+      if type(fn) == "function" then proxy[name] = function(...) return ask(fn, ...) end end
+    end
+    local types = api.Enum and api.Enum.UIMapType
+    micro = type(types) == "table" and tonumber(types.Micro) or nil -- nil: ZoneOf's own, 5
+    raw = tonumber((ask(cmap.GetBestMapForUnit, "player")))
+    zone = ns.Farm.ZoneOf(raw, proxy, micro)
   end
-  local types = api.Enum and api.Enum.UIMapType
-  local micro = type(types) == "table" and tonumber(types.Micro) or nil -- nil: ZoneOf's own, 5
-  local raw = tonumber((ask(cmap.GetBestMapForUnit, "player")))
-  local zone = ns.Farm.ZoneOf(raw, proxy, micro)
-  local info = raw and proxy.GetMapInfo and proxy.GetMapInfo(raw)
-  return zone, raw, type(info) == "table" and tonumber(info.mapType) or nil
+  local function mapType(id)
+    local info = id and id ~= 0 and proxy.GetMapInfo and proxy.GetMapInfo(id)
+    return type(info) == "table" and tonumber(info.mapType) or nil
+  end
+  local how
+  local zoneType = mapType(zone)
+  if zone == 0 or (zoneType and zoneType < ZONE) then
+    local inside, note = instanceZone()
+    if inside then
+      zone, how = inside, note
+    elseif zone ~= 0 then
+      local id = zone
+      for _ = 1, 3 do
+        local found = spotMap(cmap, id)
+        if not found then break end
+        id = found
+        if (mapType(id) or ZONE) >= ZONE then break end
+      end
+      if id ~= zone then zone, how = ns.Farm.ZoneOf(id, proxy, micro), "spot " .. id end
+    end
+  end
+  return zone, raw, mapType(raw), how
 end
 
 -- A zone's name for the probe: ? for no zone, else the window's own (UI.ZoneName) where it is
--- loaded, else the map's.
+-- loaded, else the instance's saved name or the map's.
 local function zoneName(z)
   if not z or z == 0 then return "?" end
   local UI = ns.UI
   if type(UI) == "table" and type(UI.ZoneName) == "function" then return UI.ZoneName(z) end
+  if z < 0 then return E.InstanceName(-z) or "?" end
   local cmap = E.api.C_Map
-  local info = type(cmap) == "table" and z and z ~= 0 and ask(cmap.GetMapInfo, z)
+  local info = type(cmap) == "table" and ask(cmap.GetMapInfo, z)
   local name = type(info) == "table" and info.name
   return type(name) == "string" and name ~= "" and name or "?"
 end
@@ -480,13 +545,15 @@ end
 
 -- With the probe on, a saved (not printed) line for one tick of the farming clock (Farm.Clock): the
 -- activity, the seconds added and why, the zone credited (z; the current one when none) and the
--- map the game gave with its type. 0 or ? stand in for what the client doesn't give.
+-- map the game gave with its type, then how the zone was found when not from that map (E.Zone).
+-- 0 or ? stand in for what the client doesn't give.
 function E.ProbeClock(o, added, why, z)
   if not state.probe then return end
-  local zone, raw, mapType = E.Zone()
+  local zone, raw, mapType, how = E.Zone()
   z = tonumber(z) or zone
-  probe(string.format("clock: %s +%ss (%s) zone %s %s map %s type %s", tostring(o or "?"), whole(added) or "0",
-    tostring(why or "?"), whole(z) or "0", zoneName(z), whole(raw) or "0", whole(mapType) or "?"), true)
+  probe(string.format("clock: %s +%ss (%s) zone %s %s map %s type %s%s", tostring(o or "?"), whole(added) or "0",
+    tostring(why or "?"), whole(z) or "0", zoneName(z), whole(raw) or "0", whole(mapType) or "?",
+    how and (" " .. how) or ""), true)
 end
 
 -- Looted coin of a farming activity carries the zone it was looted in; coin from a chest gets none,

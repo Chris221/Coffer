@@ -607,7 +607,7 @@ local function makeList(parent, name, x, y, right, bottom)
       if not line then return end
       if line.kind == "header" then return end
       if line.kind and (line.kind ~= "row" or line.click) then row.hl:Show() end
-      if line.kind == "row" then
+      if line.kind == "row" or (not line.kind and type(line.tip) == "function") then
         if line.tip then
           local tip = _G.GameTooltip
           tip:SetOwner(row, "ANCHOR_RIGHT")
@@ -900,8 +900,10 @@ function UI.OpenDates(range, now, label, from)
   UI.Refresh()
 end
 
--- A zone's name from the game: Unknown zone for zone 0 or a map it can't name.
+-- A zone's name from the game: an instance's saved name for a negative zone (E.Zone), else the
+-- map's; Unknown zone for zone 0 or a place it can't name.
 function UI.ZoneName(z)
+  if type(z) == "number" and z < 0 then return ns.Events.InstanceName(-z) or "Unknown zone" end
   local cmap = ns.Events.api.C_Map
   if z == 0 or type(cmap) ~= "table" then return "Unknown zone" end
   local info = ns.Events.ask(cmap.GetMapInfo, z)

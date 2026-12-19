@@ -1553,6 +1553,17 @@ test("frame: the Board tab ranks your characters", function()
     truthy(bob, "a Bob line")
     eq(bob.kind, nil, "greyed")
     eq(bob.text, "Bob  Felwood  under 30 min")
+    -- Hovering a greyed line lists its zones too, so you can see where the time went.
+    local said = {}
+    _G.GameTooltip = setmetatable({
+      SetText = function(_, t) said[#said + 1] = t end,
+      AddLine = function(_, t) said[#said + 1] = t end,
+    }, { __index = function() return function() end end })
+    local _, bobRow = boardLine(UI, "Bob")
+    bobRow.scripts.OnEnter(bobRow)
+    local bobTip = table.concat(said, "\n")
+    truthy(bobTip:find("Bob  Felwood  under 30 min", 1, true), bobTip)
+    truthy(bobTip:find("\nFelwood  ", 1, true), bobTip)
     -- The board ranks all your characters whatever the character picker says.
     UI.state.who = "all"
     UI.Refresh()

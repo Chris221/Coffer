@@ -235,6 +235,16 @@ end
 
 local function today(w) return w.ns.DayKey(w.api.time()) end
 
+-- The probe's saved clock lines, oldest first (each saved line may start with the time).
+local function clockLines(w)
+  local out = {}
+  for _, line in ipairs(w:db().probe or {}) do
+    local clock = line:match("(clock: .*)$")
+    if clock then out[#out + 1] = clock end
+  end
+  return out
+end
+
 test("farm: a herb carries its zone and a vendor sale credits its pickup date and zone", function()
   local w = new_world()
   w:login()
@@ -274,6 +284,91 @@ test("farm: no map gives zone 0", function()
   nowhere.map = nil -- C_Map is there but gives no map for this place
   herb(nowhere, 1)
   eq(nowhere:char().tally.bags[765][1].z, 0)
+end)
+
+-- A mob looted for `coin` copper: its loot window, the coin, the window closed.
+local function kill(w, coin)
+  loot(w, { { n = 0, guid = "Creature-0-1-2-3-4-5" } })
+  w:pay(coin)
+  w:fire("LOOT_CLOSED")
+end
+
+-- What Forever's game gives inside the Deadmines: no map at all, and the instance by its own number.
+local DEADMINES = { name = "The Deadmines", type = "party", id = 36 }
+
+test("farm: a dungeon the game gives no map for counts as one place by its instance, and keeps its name", function()
+  local w = new_world({ money = 10 })
+  load_addon(w.ns, "Coffer/Query.lua")
+  load_addon(w.ns, "Coffer/UI.lua")
+  w:login()
+  w.ns.state.probe = true
+  w.map = nil
+  w.instance = DEADMINES
+  w:wait(60)
+  kill(w, 37)
+  w:wait(20)
+  herb(w, 1)
+  eq(w:events("loot")[1].z, -36)
+  eq(w:char().tally.bags[765][1].z, -36)
+  eq(w:db().farm["Mainy-Realm"][today(w)].mob[-36], { 60, 37 })
+  eq(w.ns.UI.ZoneName(-36), "The Deadmines")
+  eq(clockLines(w)[1], "clock: mob +60s (lead) zone -36 The Deadmines map 0 type ? instance party 36")
+  -- Out of the dungeon, and in a later login on the same save, the board still names it.
+  w.instance, w.map = nil, 1448
+  eq(w.ns.UI.ZoneName(-36), "The Deadmines")
+  local later = new_world({ db = w:db() })
+  load_addon(later.ns, "Coffer/Query.lua")
+  load_addon(later.ns, "Coffer/UI.lua")
+  later:login()
+  eq(later.ns.UI.ZoneName(-36), "The Deadmines")
+  eq(later.ns.UI.ZoneName(-99), "Unknown zone")
+end)
+
+test("farm: a dungeon the game does map counts by its map, as before", function()
+  local w = new_world({ money = 10 })
+  w:login()
+  w.map = 292
+  w.instance = DEADMINES
+  w:wait(60)
+  kill(w, 37)
+  eq(w:db().farm["Mainy-Realm"][today(w)].mob[291], { 60, 37 })
+end)
+
+test("farm: inside an instance on a client that won't say which, the zone is 0", function()
+  local w = new_world({ money = 10 })
+  w:login()
+  w.api.GetInstanceInfo = nil
+  w.map = nil
+  w.instance = DEADMINES
+  w:wait(60)
+  kill(w, 37)
+  eq(w:db().farm["Mainy-Realm"][today(w)].mob[0], { 60, 37 })
+end)
+
+test("farm: a place the game files under a whole continent counts as the zone at the player's spot", function()
+  local w = new_world({ money = 10 })
+  w:login()
+  w.ns.state.probe = true
+  -- The Deadmines' entrance tunnel, as Forever's game gave it: the Eastern Kingdoms map.
+  w.map = 1415
+  w.spot = { on = 1415, x = 0.4, y = 0.7, map = 1436 }
+  w:wait(60)
+  kill(w, 37)
+  local day = w:db().farm["Mainy-Realm"][today(w)]
+  eq(day.mob[1436], { 60, 37 })
+  eq(clockLines(w)[1], "clock: mob +60s (lead) zone 1436 Westfall map 1415 type 2 spot 1436")
+  -- A spot in a cave counts as the zone around it.
+  w.map = 1414
+  w.spot = { on = 1414, x = 0.5, y = 0.5, map = 9001 }
+  w:wait(30)
+  kill(w, 5)
+  eq(day.mob[1448], { 30, 5 })
+  -- Where the spot finds nothing, the continent stays: it still names the place.
+  w.spot = nil
+  w:wait(30)
+  kill(w, 5)
+  eq(day.mob[1414], { 30, 5 })
+  eq(clockLines(w)[3], "clock: mob +30s (same) zone 1414 Kalimdor map 1414 type 2")
 end)
 
 test("farm: looted coin from a mob counts time and gold at once", function()
@@ -534,16 +629,6 @@ test("farm: a herb listed at the AH and cancelled keeps its zone", function()
   truthy(e, "the herbs are back in the bags")
   eq(e.z, 1448)
 end)
-
--- The probe's saved clock lines, oldest first (each saved line may start with the time).
-local function clockLines(w)
-  local out = {}
-  for _, line in ipairs(w:db().probe or {}) do
-    local clock = line:match("(clock: .*)$")
-    if clock then out[#out + 1] = clock end
-  end
-  return out
-end
 
 test("farm: with the probe on, each pickup's clock step is saved with its seconds and why, not printed", function()
   local w = new_world({ money = 10 })
