@@ -236,12 +236,34 @@ function Bags.Settle(char, counts, slots, units, pickup)
   return true
 end
 
+-- Bought or crafted gear seen worn: as many units as are worn are marked, newest first (sales take
+-- the oldest), so selling one later reads "Gear resold" and the rest still sell as what they are.
+-- A crafted entry whose cost is still pending (mp) has no cost to mark.
+local function costed(e) return e.cost or (e.mc and not e.mp) end
 function Bags.MarkWorn(char, worn)
   local tally = char.tally and char.tally.bags
   if not tally then return end
-  for id in pairs(worn or {}) do
-    for _, e in ipairs(tally[id] or {}) do
-      if e.cost or e.mc then e.worn = true end
+  for id, count in pairs(worn or {}) do
+    local list = tally[id]
+    local need = list and count or 0
+    for _, e in ipairs(list or {}) do
+      if e.worn then need = need - e.n end
+    end
+    for i = #(list or {}), 1, -1 do
+      if need <= 0 then break end
+      local e = list[i]
+      if not e.worn and costed(e) then
+        if e.n <= need then
+          e.worn, need = true, need - e.n
+        else
+          local part = {}
+          for k, v in pairs(e) do part[k] = v end
+          part.n, part.worn = need, true
+          e.n = e.n - need
+          table.insert(list, i + 1, part)
+          need = 0
+        end
+      end
     end
   end
 end
@@ -507,6 +529,19 @@ function Bags.TakeLot(char, itemID, n)
   return math.floor(copper / units), units
 end
 
+-- An outbid refund: the bid's lot (the first lot of exactly that total) never brings items.
+function Bags.DropLot(char, total)
+  for id, l in pairs(char and char.lots or {}) do
+    for i, lot in ipairs(l) do
+      if lot.total == total then
+        table.remove(l, i)
+        if #l == 0 then char.lots[id] = nil end
+        return
+      end
+    end
+  end
+end
+
 function Bags.PruneLots(char, now)
   for id, l in pairs(char and char.lots or {}) do
     for i = #l, 1, -1 do
@@ -540,17 +575,43 @@ local function saveCraft(itemID, breakdown, n)
   end
 end
 
--- What went down in the bags within the craft window is what the craft used: taken from the tally
--- (oldest first) into the craft under way. A product already tallied with its cost pending (it
--- showed before its materials) gets its cost now.
-function Bags.CraftUse(char, decreases)
+-- Items on their way out by another path whose bag update can come first: a vendor sale waiting
+-- for its money, an AH post waiting for its auction, mail attachments. Not craft materials.
+function Bags.Busy()
+  local E = ns.Events
+  local st = E.state
+  local ids = {}
+  for _, s in ipairs(st.sold or {}) do ids[s[1]] = true end
+  for _, p in ipairs(st.pendingPosts or {}) do
+    if p.id then ids[p.id] = true end
+  end
+  if st.legacyPost and st.legacyPost.id then ids[st.legacyPost.id] = true end
+  for _, it in ipairs(st.mailStage and st.mailStage.items or {}) do ids[it[1]] = true end
+  if st.context.mail then
+    for i = 1, tonumber(E.api.ATTACHMENTS_MAX_SEND) or 12 do
+      local _, id = E.ask(E.api.GetSendMailItem, i)
+      if type(id) == "number" then ids[id] = true end
+    end
+  end
+  return ids
+end
+
+-- What went down in the bags within the craft window is what the craft used (less what is busy
+-- elsewhere, Bags.Busy): taken from the tally (oldest first) into the craft under way. A product
+-- already tallied with its cost pending (it showed before its materials) gets its cost now.
+function Bags.CraftUse(char, decreases, busy)
   local st = ns.Events.state
   local pool = st.craft
-  if not pool or next(decreases) == nil then return end
+  if not pool then return end
   local price = ns.Prices and ns.Prices.Value
+  local used = false
   for id, n in pairs(decreases) do
-    ns.Craft.Use(pool, id, ns.Tally.Take(char, "bags", id, n), price)
+    if not (busy and busy[id]) then
+      ns.Craft.Use(pool, id, ns.Tally.Take(char, "bags", id, n), price)
+      used = true
+    end
   end
+  if not used then return end
   local made = st.craftMade
   if made and not ns.Craft.Empty(pool) then
     st.craftMade = nil
@@ -656,6 +717,17 @@ function Bags.Pickup(char, itemID, n)
     if rest < n then st.lastSpend = nil end
     if rest <= 0 then return end
     n = rest
+    -- Bought items that land before their money: at the price quoted (Hooks.lua: buying).
+    local b = st.ahBuy
+    if b and b.id == itemID and b.total and b.n and t - b.at <= E.BUY_WINDOW then
+      local take = math.min(n, b.n - (b.arrived or 0))
+      if take > 0 then
+        add("bought", take, { cost = math.floor(b.total / b.n) })
+        b.arrived = (b.arrived or 0) + take
+        n = n - take
+        if n <= 0 then return end
+      end
+    end
     local s = st.lastSpend
     if s and t - s.at <= Bags.SPEND_WINDOW then
       st.lastSpend = nil
@@ -672,7 +744,10 @@ function Bags.Pickup(char, itemID, n)
   elseif kind == "mail" then
     local m = st.mailTake
     if not (m and t - m.at <= Bags.TAKE_WINDOW) then return end -- attach/detach, not a pickup
-    if m.buyCost then return add("bought", n, { cost = m.buyCost }) end
+    if m.buyCost then
+      Bags.TakeLot(char, itemID, n) -- the invoice has the price; its purchase's lot is used up
+      return add("bought", n, { cost = m.buyCost })
+    end
     -- An "Auction won" mail with no invoice reads as a return by its sender: what was not listed
     -- may be a purchase.
     if m.ahReturn then return guess(fromLot(unlist(char, itemID, n))) end
@@ -712,7 +787,7 @@ function Bags.Update(char)
   if char.bagCounts then
     local st = E.state
     if st.craftAt and E.now() - st.craftAt <= Bags.CAST_WINDOW then
-      Bags.CraftUse(char, Bags.Decreases(char.bagCounts, bags))
+      Bags.CraftUse(char, Bags.Decreases(char.bagCounts, bags), Bags.Busy())
     end
     for id, n in pairs(Bags.Increases(char.bagCounts, bags)) do Bags.Pickup(char, id, n) end
   end
