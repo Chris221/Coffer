@@ -69,3 +69,21 @@ test("chars: credit for its pickups another character sold goes with it; the sel
   local a = Q.View(db, { char = "Alt" })
   eq({ a.earned[1].origin, a.earned[1].copper }, { "herbing", 5 })
 end)
+
+test("chars: deleting a character drops its sales", function()
+  local db = ns.InitDB({})
+  db.chars["Alt-Realm"], db.chars["Main-Realm"] = {}, {}
+  db.sales = {
+    { t = 1, i = 7, n = 1, d = 95, c = "Alt-Realm", sid = 1 },
+    { t = 2, i = 7, n = 1, d = 95, c = "Main-Realm", sid = 2 },
+    { t = 3, i = 8, n = 1, d = 95, sid = 3 },
+  }
+  eq(C.Delete(db, "Alt-Realm", "Main-Realm"), true)
+  eq(db.sales, { { t = 2, i = 7, n = 1, d = 95, c = "Main-Realm", sid = 2 },
+                 { t = 3, i = 8, n = 1, d = 95, sid = 3 } })
+  local bare = ns.InitDB({})
+  bare.chars["Alt-Realm"] = {}
+  bare.sales = nil
+  eq(C.Delete(bare, "Alt-Realm", "Main-Realm"), true)
+  eq(bare.sales, nil)
+end)
