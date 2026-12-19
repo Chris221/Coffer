@@ -1739,3 +1739,45 @@ test("frame: an empty board says how to get on it", function()
     eq(rows[2].line.text, "No one on the board yet. Farm herbs, ore, leather, fish or mobs for 30 minutes to get on it.")
   end, { empty = true })
 end)
+
+test("frame: clicking the Board tab while a session is open closes the session", function()
+  boardWorld(function(w, UI)
+    UI.OpenSession(w:session().id, "history")
+    eq(UI.state.sessionID, w:session().id)
+    UI.frame.tabBar[8].scripts.OnClick()
+    eq(UI.state.tab, "board")
+    eq(UI.state.sessionID, nil)
+    eq(UI.frame.back:IsShown(), false)
+  end)
+end)
+
+test("frame: clicking the Board tab while dates are open closes them", function()
+  boardWorld(function(w, UI)
+    UI.OpenDates("today", w.api.time(), "Today", "records")
+    truthy(UI.state.at, "dates opened")
+    UI.frame.tabBar[8].scripts.OnClick()
+    eq(UI.state.tab, "board")
+    eq(UI.state.at, nil)
+    eq(UI.frame.back:IsShown(), false)
+  end)
+end)
+
+test("frame: a vendor sale's tooltip names the zone its herbs were picked in", function()
+  boardWorld(function(w, UI)
+    UI.state.tab = "log"
+    UI.state.who = "all"
+    UI.Refresh()
+    local found
+    for _, r in ipairs(logRows(UI)) do
+      local lines = {}
+      local tip = setmetatable({}, { __index = function(_, k)
+        return function(_, text) if k == "AddLine" or k == "SetText" then lines[#lines + 1] = text end end
+      end })
+      if r.line.tip then r.line.tip(tip) end
+      local all = table.concat(lines, "\n")
+      if all:find("Picked up in", 1, true) then found = all end
+    end
+    truthy(found, "a sale with a pickup line")
+    truthy(found:find(" on Mainy-Realm, in Felwood", 1, true), found)
+  end)
+end)

@@ -61,6 +61,7 @@ local function pickup(db, ev)
     end
   end
   return "Picked up in " .. (where or "an earlier session") .. (ev.c and (" on " .. ev.c) or "")
+    .. (type(ev.z) == "number" and (", in " .. UI.ZoneName(ev.z)) or "")
 end
 
 local function tip(db, ev, fixable)

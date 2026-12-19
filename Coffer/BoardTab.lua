@@ -18,16 +18,6 @@ local function activity(db)
   return DEFAULT
 end
 
--- A zone's name from the game: Unknown zone for zone 0 or a map it can't name.
-local function zoneName(z)
-  local cmap = ns.Events.api.C_Map
-  if z == 0 or type(cmap) ~= "table" then return "Unknown zone" end
-  local info = ns.Events.ask(cmap.GetMapInfo, z)
-  local name = type(info) == "table" and info.name
-  if type(name) == "string" and name ~= "" then return name end
-  return "Unknown zone"
-end
-
 local function byte(x)
   return math.max(0, math.min(255, math.floor(x * 255 + 0.5)))
 end
@@ -55,7 +45,7 @@ local function zoneTip(row)
   return function(tooltip, line)
     tooltip:SetText(stripped(line.text))
     for _, z in ipairs(row.zones) do
-      tooltip:AddLine(zoneName(z.zone) .. "  " .. UI.Coin(z.perHour) .. "/h  " .. UI.Duration(z.sec), 0.8, 0.8, 0.8)
+      tooltip:AddLine(UI.ZoneName(z.zone) .. "  " .. UI.Coin(z.perHour) .. "/h  " .. UI.Duration(z.sec), 0.8, 0.8, 0.8)
     end
   end
 end
@@ -64,7 +54,7 @@ local function rankedLine(n, row)
   local e = row.entry
   local text = n .. ". " .. colored(e.name, e.class)
   if e.level then text = text .. "  lvl " .. e.level end
-  text = text .. "  " .. zoneName(row.zone)
+  text = text .. "  " .. UI.ZoneName(row.zone)
   if e.you then text = text .. "  (you)" end
   return { kind = "row", text = text, right = UI.Coin(row.perHour) .. "/h · " .. UI.Duration(row.sec),
            tip = zoneTip(row) }
@@ -81,7 +71,7 @@ local function pickerLine(db, o)
   end
   return {
     kind = "row", text = Labels.origins[o] .. " v", right = "last 30 days",
-    click = function(_, row) UI.OpenMenu(row, "Rank by", items) end,
+    click = function(_, row) UI.OpenMenu(row, "Activity", items) end,
     tip = function(tooltip)
       tooltip:SetText(Labels.origins[o])
       tooltip:AddLine("Gold per hour over the last 30 days. Click to pick another activity.", 0.8, 0.8, 0.8, true)
@@ -98,7 +88,7 @@ local function lines(ctx)
   local ranked, under = Board.Rows(entries, o)
   for i, row in ipairs(ranked) do out[#out + 1] = rankedLine(i, row) end
   for _, row in ipairs(under) do
-    out[#out + 1] = { text = row.entry.name .. "  " .. zoneName(row.zone) .. "  under 30 min" }
+    out[#out + 1] = { text = row.entry.name .. "  " .. UI.ZoneName(row.zone) .. "  under 30 min" }
   end
   if #ranked == 0 and #under == 0 then
     local anyone = false

@@ -899,15 +899,26 @@ function UI.OpenDates(range, now, label, from)
   UI.Refresh()
 end
 
--- A range, a tab or a who choice. History and Records ignore an open session or dates (Records, like
--- History, spans every session), so choosing either closes it, and so does a new range.
+-- A zone's name from the game: Unknown zone for zone 0 or a map it can't name.
+function UI.ZoneName(z)
+  local cmap = ns.Events.api.C_Map
+  if z == 0 or type(cmap) ~= "table" then return "Unknown zone" end
+  local info = ns.Events.ask(cmap.GetMapInfo, z)
+  local name = type(info) == "table" and info.name
+  if type(name) == "string" and name ~= "" then return name end
+  return "Unknown zone"
+end
+
+-- A range, a tab or a who choice. History and every all-time tab (Records, Board) ignore an open
+-- session or dates, so choosing one closes it, and so does a new range.
 local function saveChoice(field, value)
   if field == "range" then
     local def = TABS[tabIndex(cur.tab)]
     if def and def.allTime and not cur.sessionID and not cur.at then return end
   end
   cur.logLimit = nil
-  if field == "range" or value == "history" or value == "records"
+  local chosen = field == "tab" and TABS[tabIndex(value)]
+  if field == "range" or value == "history" or (chosen and chosen.allTime)
     or (field == "tab" and cur.at and cur.at.tab and cur.at.tab ~= value) then
     cur.sessionID, cur.at = nil, nil
     UI.frame.list.scroll:SetVerticalScroll(0)
