@@ -199,3 +199,105 @@ test("sales view: reads the cells Sessions.Record really stores", function()
   local row = ns.Sales.View(db, { range = "all", now = NOW })[1]
   eq(row.n, 10); eq(row.copper, 950); eq(row.avg, 95); eq(row.undated, 0)
 end)
+
+-- Seeding runs at ADDON_LOADED, so no saved entry may make it throw or leave a bad sale behind.
+local function seededNextTo(bad, setup)
+  local db = newdb()
+  session(db, 1, "Ann-Realm", 1000)
+  if setup then setup(db) end
+  db.events = { bad, ah(1100, 1, 7, 1, 95) }
+  local ok, res
+  ok, res = pcall(ns.Sales.Seed, db)
+  eq(ok, true, tostring(res))
+  eq(res, true)
+  eq(db.salesSeeded, true)
+  return db
+end
+
+local function onlyGood(db)
+  eq(#db.sales, 1)
+  eq(db.sales[1].t, 1100); eq(db.sales[1].d, 95); eq(db.sales[1].n, 1)
+end
+
+test("sales: seeding skips a logged AH entry with no d", function()
+  local db = seededNextTo({ t = 1050, cat = "ah", ch = "ah", item = 7, n = 1, sid = 1 })
+  onlyGood(db)
+end)
+
+test("sales: seeding skips a logged AH entry with no t", function()
+  local db = seededNextTo({ d = 50, cat = "ah", ch = "ah", item = 7, n = 1, sid = 1 })
+  onlyGood(db)
+end)
+
+test("sales: seeding skips a logged AH entry with a string t", function()
+  local db = seededNextTo({ t = "1050", d = 50, cat = "ah", ch = "ah", item = 7, n = 1, sid = 1 })
+  onlyGood(db)
+  for _, sale in ipairs(db.sales) do eq(type(sale.t), "number") end
+end)
+
+test("sales: seeding keeps a sale whose folded day is not a string, with no seller", function()
+  local db = newdb()
+  db.sessionDay = { [5] = 12345 }
+  db.events = { ah(1100, 5, 7, 1, 95) }
+  eq(ns.Sales.Seed(db), true)
+  eq(db.salesSeeded, true)
+  eq(#db.sales, 1); eq(db.sales[1].c, nil); eq(db.sales[1].d, 95)
+end)
+
+test("sales: seeding keeps a sale with no sid, with no seller", function()
+  local db = newdb()
+  db.events = { ah(1100, nil, 7, 1, 95) }
+  eq(ns.Sales.Seed(db), true)
+  eq(db.salesSeeded, true)
+  eq(#db.sales, 1); eq(db.sales[1].c, nil); eq(db.sales[1].d, 95)
+end)
+
+test("sales: seeding keeps a sale whose folded day does not name a character, with no seller", function()
+  local db = newdb()
+  db.sessionDay = { [5] = "garbage" }
+  db.events = { ah(1100, 5, 7, 1, 95) }
+  eq(ns.Sales.Seed(db), true)
+  eq(db.salesSeeded, true)
+  eq(#db.sales, 1); eq(db.sales[1].c, nil); eq(db.sales[1].d, 95)
+end)
+
+-- The view reads db.sales from the end and stops at a cutoff.
+test("sales view: Today still shows today's sale when an older one is listed before it", function()
+  local db = newdb()
+  cashSession(db, 1, "Ann-Realm", NOW - 3 * 86400 - 3600, { [765] = { 90, 1 } })
+  cashSession(db, 2, "Ann-Realm", NOW - 3600, { [765] = { 100, 1 } })
+  db.sales = {
+    { t = NOW - 3 * 86400, i = 765, n = 1, d = 90, c = "Ann-Realm", sid = 1 },
+    { t = NOW - 300, i = 765, n = 1, d = 100, c = "Ann-Realm", sid = 2 },
+  }
+  local rows = ns.Sales.View(db, { range = "today", now = NOW })
+  eq(#rows, 1); eq(#rows[1].sales, 1); eq(rows[1].sales[1].t, NOW - 300)
+end)
+
+test("sales view: Week shows a sale on the earliest day of the week, not the day before", function()
+  local db = newdb()
+  local first = os.time({ year = 2026, month = 12, day = 4, hour = 0, min = 30 })
+  local before = os.time({ year = 2026, month = 12, day = 3, hour = 23, min = 30 })
+  cashSession(db, 1, "Ann-Realm", before - 3600, { [765] = { 90, 1 } })
+  cashSession(db, 2, "Ann-Realm", first - 600, { [765] = { 100, 1 } })
+  db.sales = {
+    { t = before, i = 765, n = 1, d = 90, c = "Ann-Realm", sid = 1 },
+    { t = first, i = 765, n = 1, d = 100, c = "Ann-Realm", sid = 2 },
+  }
+  local rows = ns.Sales.View(db, { range = "week", now = NOW })
+  eq(#rows[1].sales, 1); eq(rows[1].sales[1].t, first)
+end)
+
+test("sales view: a session's own sale just after its start shows, an older session's does not", function()
+  local db = newdb()
+  local start = NOW - 3600
+  cashSession(db, 1, "Ann-Realm", NOW - 6 * 3600, { [765] = { 200, 2 } })
+  cashSession(db, 2, "Ann-Realm", start, { [765] = { 330, 3 } })
+  db.open = { ["Ann-Realm"] = 2 }
+  db.sales = {
+    { t = start - 1, i = 765, n = 2, d = 200, c = "Ann-Realm", sid = 1 },
+    { t = start + 1, i = 765, n = 3, d = 330, c = "Ann-Realm", sid = 2 },
+  }
+  local rows = ns.Sales.View(db, { range = "session", char = "Ann-Realm", now = NOW })
+  eq(#rows[1].sales, 1); eq(rows[1].sales[1].sid, 2); eq(rows[1].sales[1].t, start + 1)
+end)

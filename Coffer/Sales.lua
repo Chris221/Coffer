@@ -23,7 +23,7 @@ local function sellerOf(db, sid)
   local s = db.sessions and db.sessions[sid]
   if s and s.char then return s.char end
   local day = db.sessionDay and db.sessionDay[sid]
-  if day then return day:match("^%d+:(.+)$") end
+  if type(day) == "string" then return day:match("^%d+:(.+)$") end
   return nil
 end
 
@@ -34,7 +34,8 @@ function Sales.Seed(db)
   db.sales = db.sales or {}
   local byKey, order = {}, {}
   for _, ev in ipairs(db.events or {}) do
-    if ev.cat == "ah" and ev.d >= 0 then
+    if type(ev) == "table" and ev.cat == "ah" and type(ev.d) == "number" and ev.d >= 0
+        and type(ev.t) == "number" then
       local seller = sellerOf(db, ev.sid)
       local key = ev.t .. "\0" .. tostring(ev.item) .. "\0" .. tostring(seller)
       local sale = byKey[key]
