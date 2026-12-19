@@ -30,6 +30,7 @@ Alts.lua
 Chars.lua
 Query.lua
 Log.lua
+Sales.lua
 UI.lua
 LogTab.lua
 Options.lua

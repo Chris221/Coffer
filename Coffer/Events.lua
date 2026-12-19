@@ -488,8 +488,9 @@ local function onMoney()
     local ctx = buildCtx(delta)
     probe(string.format("money %+d copper, context=%s%s%s", delta, ctx.kind or "none",
       ctx.share and " (group share)" or "", ctx.mails and (" (" .. #ctx.mails .. " mails)") or ""))
-    local records = ns.Money.Attribute(delta, ctx, char, isAlt)
+    local records, sales = ns.Money.Attribute(delta, ctx, char, isAlt)
     ns.Sessions.Record(d, state.session, records)
+    ns.Sales.Add(d, state.session, sales)
     if delta < 0 and ctx.kind == "auction" then
       if ctx.ahAction == "post" and E.chargeDeposit() then
         probe(string.format("deposit charged for item %s", tostring(ctx.depositItem)))

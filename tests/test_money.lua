@@ -5,14 +5,14 @@ local T, M = ns.Tally, ns.Money
 
 -- Attribute, then check the wallet invariant: record d sums to delta.
 local function attr(delta, ctx, char, alts)
-  local recs = M.Attribute(delta, ctx, char or {}, alts)
+  local recs, sales = M.Attribute(delta, ctx, char or {}, alts)
   local sum = 0
   for _, r in ipairs(recs) do
     truthy(math.type == nil or math.type(r.d) == "integer", "d must be integer copper")
     sum = sum + r.d
   end
   eq(sum, delta, "records sum to delta")
-  return recs
+  return recs, sales
 end
 
 local function isAlt(name) return name == "Alty" end
@@ -257,4 +257,65 @@ test("money: a sale of a fixed held entry carries the fix", function()
   recs = M.Attribute(10, { kind = "merchant", sold = { { 2589, 1, 10 } }, now = 10 }, char)
   eq(recs[1].o, "bought")
   eq(recs[1].fx, nil)
+end)
+
+test("money: an ah sale mail is one sale, across its pickups", function()
+  local c = {}
+  T.Add(c, 7, { o = "mining", n = 3, s = 2, c = "A" })
+  T.Add(c, 7, { o = "mob", n = 1, s = 4, c = "A" })
+  T.List(c, 7, "Copper Ore", 4)
+  local inv = { name = "Copper Ore", count = 4, gross = 400, cut = 20, deposit = 15 }
+  local r, sales = attr(395, { kind = "mail", invoice = inv, session = 50 }, c)
+  eq(sales, { { t = r[1].t, i = 7, n = 4, d = 380 } })
+end)
+
+test("money: a sale keeps the cost of the units that had one", function()
+  local c = {}
+  T.Add(c, 8, { o = "ah", n = 2, c = "A", cost = 100 })
+  T.Add(c, 8, { o = "mob", n = 3, s = 2, c = "A" })
+  T.List(c, 8, "Thing", 5)
+  local inv = { name = "Thing", count = 5, gross = 500, cut = 25, deposit = 0 }
+  local r, sales = attr(475, { kind = "mail", invoice = inv }, c)
+  eq(sales, { { t = r[1].t, i = 8, n = 5, d = 475, k = 200, kn = 2, kd = 190 } })
+end)
+
+test("money: an estimated craft cost marks the sale", function()
+  local c = {}
+  T.Add(c, 9, { o = "crafted", n = 2, c = "A", mc = 40, mest = true })
+  T.List(c, 9, "Bolt", 2)
+  local inv = { name = "Bolt", count = 2, gross = 300, cut = 15, deposit = 0 }
+  local _, sales = attr(285, { kind = "mail", invoice = inv }, c)
+  eq(sales[1].k, 80); eq(sales[1].kn, 2); eq(sales[1].kd, 285); eq(sales[1].e, true)
+end)
+
+test("money: an unmatched sale keeps the mail's name", function()
+  local inv = { name = "Mystery", count = 2, gross = 100, cut = 5, deposit = 0 }
+  local r, sales = attr(95, { kind = "mail", invoice = inv }, {})
+  eq(r[1].nm, "Mystery")
+  eq(sales, { { t = r[1].t, nm = "Mystery", n = 2, d = 95 } })
+end)
+
+test("money: two sale mails taken at once are two sales", function()
+  local c = {}
+  T.Add(c, 7, { o = "mining", n = 4, s = 2, c = "A" })
+  T.List(c, 7, "Copper Ore", 2)
+  T.List(c, 7, "Copper Ore", 2)
+  local m = function() return { invoice = { name = "Copper Ore", count = 2, gross = 200, cut = 10, deposit = 0 } } end
+  local _, sales = attr(380, { kind = "mail", mails = { m(), m() } }, c)
+  eq(#sales, 2)
+  eq(sales[1].n, 2); eq(sales[1].d, 190); eq(sales[2].n, 2); eq(sales[2].d, 190)
+end)
+
+test("money: money that is not an ah sale has no sales", function()
+  local _, sales = attr(500, { kind = "loot" }, {})
+  eq(sales, {})
+end)
+
+test("money: SaleAdd takes the cost of an old record from its profit", function()
+  local sale = {}
+  M.SaleAdd(sale, { d = 100, n = 1, profit = -25 })
+  eq(sale, { n = 1, d = 100, k = 125, kn = 1, kd = 100 })
+  local plain = {}
+  M.SaleAdd(plain, { d = 40, n = 2 })
+  eq(plain, { n = 2, d = 40 })
 end)
