@@ -29,6 +29,7 @@ Sessions.lua
 Alts.lua
 Chars.lua
 Query.lua
+Log.lua
 UI.lua
 Options.lua
 Bags.lua

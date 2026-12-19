@@ -10,6 +10,7 @@ local FILES = {
   "test_money",
   "test_sessions",
   "test_query",
+  "test_log",
   "test_alts",
   "test_chars",
   "test_events",

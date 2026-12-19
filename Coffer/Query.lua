@@ -122,6 +122,9 @@ local function pick(db, opts)
   return sel
 end
 
+-- The sessions and day filter a view reads from; the Log shares them.
+Query.Select = pick
+
 local function byCopper(a, b)
   if a.copper ~= b.copper then return a.copper > b.copper end
   return tostring(a.origin or a.cat or a.ch or a.itemID) < tostring(b.origin or b.cat or b.ch or b.itemID)
