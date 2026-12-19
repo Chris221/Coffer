@@ -14,6 +14,7 @@ local function optionsWorld(extra, fn, worldOpts)
   S.withFrameApi(function()
     local w = new_world(worldOpts)
     load_addon(w.ns, "Coffer/Query.lua")
+    load_addon(w.ns, "Coffer/Chars.lua")
     load_addon(w.ns, "Coffer/UI.lua")
     load_addon(w.ns, "Coffer/Options.lua")
     local said = {}
@@ -171,5 +172,228 @@ test("slash: settings, options and config open the panel", function()
     w.ns.Events.Slash("options")
     w.ns.Events.Slash("config")
     eq(n, 3)
+  end)
+end)
+
+-- The page's controls. pageWorld wraps CreateFrame to record each widget's template, gives check
+-- buttons a Text and SetChecked/GetChecked, and registers on the legacy API so the panel exists.
+local function pageWorld(extra, fn, worldOpts)
+  extra = extra or {}
+  local base = S.GLOBALS.CreateFrame
+  extra.InterfaceOptions_AddCategory = function() end
+  extra.InterfaceOptionsFrame_OpenToCategory = function() end
+  extra.CreateFrame = function(kind, name, parent, template)
+    local f = base(kind, name)
+    f.ckind, f.template = kind, template
+    if template == "UICheckButtonTemplate" then
+      f.Text = f:CreateFontString()
+      f.checks, f.checked = {}, nil
+      f.SetChecked = function(self, v) self.checks[#self.checks + 1] = v; self.checked = v end
+      f.GetChecked = function(self) return self.checked end
+    elseif kind == "DropdownButton" then
+      f.SetupMenu = function(self, gen) self.menuFn = gen end
+    end
+    return f
+  end
+  local libs, hides, shows = {}, 0, 0
+  libs["LibDataBroker-1.1"] = { NewDataObject = function(_, _, obj) return obj end }
+  libs["LibDBIcon-1.0"] = { Register = function() end,
+    Hide = function() hides = hides + 1 end, Show = function() shows = shows + 1 end }
+  extra.LibStub = function(name) return libs[name] end
+  optionsWorld(extra, function(w, said)
+    w:db().minimap = w:db().minimap or {}
+    w.ns.UI.SetupMinimap()
+    fn(w, said, function() return hides, shows end)
+  end, worldOpts)
+end
+
+local function radioRoot()
+  local radios = {}
+  return { CreateRadio = function(_, text, isSelected, onSelect)
+    radios[#radios + 1] = { text = text, isSelected = isSelected, onSelect = onSelect }
+  end }, radios
+end
+
+local function rowFor(O, key)
+  for _, r in ipairs(O.rows) do if r.key == key then return r end end
+end
+
+test("panel: builds on first show; the minimap box is ticked by default", function()
+  pageWorld({}, function(w)
+    local O = w.ns.Options
+    eq(O.check, nil)
+    O.panel:Show()
+    truthy(O.check, "built")
+    eq(O.check.checks[#O.check.checks], true)
+    eq(O.check.Text.text, "Show minimap button")
+  end)
+end)
+
+test("panel: the minimap box shows and hides the button, and reads /coffer minimap on the next show", function()
+  pageWorld({}, function(w, _, counts)
+    local O = w.ns.Options
+    O.panel:Show()
+    O.check.GetChecked = function() return false end
+    O.check.scripts.OnClick(O.check)
+    eq(w:db().minimap.hide, true)
+    local hides = counts()
+    eq(hides, 1)
+    w.ns.Events.Slash("minimap")  -- shows it again
+    O.panel:Show()
+    eq(O.check.checks[#O.check.checks], true)
+    w.ns.Events.Slash("minimap")  -- hides it
+    O.panel:Show()
+    eq(O.check.checks[#O.check.checks], false)
+  end)
+end)
+
+test("panel: the separator dropdown saves the choice and shows it", function()
+  local xml = { GetTemplateInfo = function(n) if n == "WowStyle1DropdownTemplate" then return {} end end }
+  pageWorld({ C_XMLUtil = xml }, function(w)
+    local O = w.ns.Options
+    O.panel:Show()
+    eq(O.dropdown.ckind, "DropdownButton")
+    eq(O.dropdown.template, "WowStyle1DropdownTemplate")
+    local root, radios = radioRoot()
+    O.dropdown.menuFn(O.dropdown, root)
+    eq(#radios, 6)
+    for i, entry in ipairs(O.SEPARATORS) do eq(radios[i].text, O.EntryText(entry)) end
+    radios[3].onSelect()
+    eq(w:db().settings.separator, ",")
+    eq(radios[3].isSelected(), true)
+    eq(radios[1].isSelected(), false)
+  end)
+end)
+
+test("panel: the dropdown falls back to a MenuUtil menu, then to stepping", function()
+  local root, radios = radioRoot()
+  local owner
+  local menu = { CreateContextMenu = function(o, gen) owner = o; gen(o, root) end }
+  pageWorld({ MenuUtil = menu }, function(w)
+    local O = w.ns.Options
+    O.panel:Show()
+    eq(O.dropdown.template, "UIPanelButtonTemplate")
+    eq(O.dropdown.text, O.EntryText(O.SEPARATORS[1]))
+    O.dropdown.scripts.OnClick(O.dropdown)
+    truthy(owner == O.dropdown)
+    eq(#radios, 6)
+    radios[6].onSelect()
+    eq(w:db().settings.separator, "'")
+    eq(O.dropdown.text, O.EntryText(O.SEPARATORS[6]))
+  end)
+  pageWorld({}, function(w)
+    local O = w.ns.Options
+    O.panel:Show()
+    eq(O.dropdown.template, "UIPanelButtonTemplate")
+    O.dropdown.scripts.OnClick(O.dropdown)
+    eq(w:db().settings.separator, "")
+    eq(O.dropdown.text, O.EntryText(O.SEPARATORS[2]))
+    for _ = 1, 4 do O.dropdown.scripts.OnClick(O.dropdown) end
+    eq(w:db().settings.separator, "'")
+    O.dropdown.scripts.OnClick(O.dropdown)  -- wraps to Game's own
+    eq(w:db().settings.separator, nil)
+    eq(O.dropdown.text, O.EntryText(O.SEPARATORS[1]))
+  end)
+end)
+
+local function popupWorld(fn)
+  local shown = {}
+  local dialogs = {}
+  pageWorld({ StaticPopupDialogs = dialogs, StaticPopup_Show = function(...) shown[#shown + 1] = { ... } end },
+    function(w) fn(w, shown, dialogs) end)
+end
+
+local function seedOld(w)
+  local d = w:db()
+  d.chars["Old-Realm"] = {}
+  d.sessions["old1"] = { char = "Old-Realm", startLabel = "x" }
+end
+
+test("panel: the logged-in character has no Delete; Delete asks, then removes the row and the data", function()
+  popupWorld(function(w, shown, dialogs)
+    seedOld(w)
+    local O = w.ns.Options
+    eq(next(dialogs), nil)  -- nothing defined until it is used
+    O.panel:Show()
+    eq(rowFor(O, "Mainy-Realm").delete.shown, false)
+    local old = rowFor(O, "Old-Realm")
+    eq(old.delete.shown, true)
+    old.delete.scripts.OnClick(old.delete)
+    eq(#shown, 1)
+    eq(shown[1][1], "COFFER_DELETE_CHARACTER")
+    eq(shown[1][2], "Old-Realm")
+    eq(shown[1][3], nil)
+    eq(shown[1][4], "Old-Realm")
+    local dlg = dialogs.COFFER_DELETE_CHARACTER
+    eq(dlg.button1, "Delete")
+    eq(dlg.button2, "Cancel")
+    eq(dlg.hideOnEscape, true)
+    eq(dlg.timeout, 0)
+    eq(dlg.whileDead, true)
+    eq(dlg.showAlert, true)
+    truthy(dlg.text:find("%%s"), "names the character")
+    eq(w:db().chars["Old-Realm"] ~= nil, true)
+    dlg.OnAccept(nil, "Old-Realm")
+    eq(w:db().chars["Old-Realm"], nil)
+    eq(w:db().sessions.old1, nil)
+    eq(rowFor(O, "Old-Realm"), nil)
+    truthy(rowFor(O, "Mainy-Realm"))
+  end)
+end)
+
+test("panel: with no StaticPopup_Show, Delete deletes nothing", function()
+  pageWorld({}, function(w)
+    seedOld(w)
+    local O = w.ns.Options
+    O.panel:Show()
+    local old = rowFor(O, "Old-Realm")
+    old.delete.scripts.OnClick(old.delete)
+    eq(w:db().chars["Old-Realm"] ~= nil, true)
+    eq(O.DeleteCharacter("Mainy-Realm"), false)
+    eq(O.DeleteCharacter("Nobody-Realm"), false)
+  end)
+end)
+
+test("panel: deleting the character the window shows puts it back on This character", function()
+  pageWorld({}, function(w)
+    seedOld(w)
+    local O, UI = w.ns.Options, w.ns.UI
+    w:db().ui = { who = "Old-Realm" }
+    UI.state.who, UI.state.sessionID = "Old-Realm", "old1"
+    O.panel:Show()
+    eq(O.DeleteCharacter("Old-Realm"), true)
+    eq(UI.state.who, "me")
+    eq(UI.state.sessionID, nil)
+    eq(w:db().ui.who, "me")
+  end)
+end)
+
+test("panel: the reset button resets the window", function()
+  pageWorld({}, function(w)
+    w:db().ui = { w = 700 }
+    local O = w.ns.Options
+    O.panel:Show()
+    O.resetButton.scripts.OnClick(O.resetButton)
+    eq(w:db().ui, nil)
+  end)
+end)
+
+test("panel: without a minimap button the box is disabled", function()
+  optionsWorld({ InterfaceOptions_AddCategory = function() end,
+                 InterfaceOptionsFrame_OpenToCategory = function() end }, function(w)
+    local O = w.ns.Options
+    local disabled = 0
+    local base = _G.CreateFrame
+    _G.CreateFrame = function(kind, name, parent, template)
+      local f = base(kind, name)
+      if template == "UICheckButtonTemplate" then
+        f.Text = f:CreateFontString()
+        f.Disable = function() disabled = disabled + 1 end
+      end
+      return f
+    end
+    O.panel:Show()
+    _G.CreateFrame = base
+    eq(disabled, 1)
   end)
 end)
