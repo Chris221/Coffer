@@ -408,3 +408,209 @@ test("frame: plain tab buttons never get the PanelTemplates calls", function()
     eq(lit, { spent = true })
   end)
 end)
+
+-- The Log tab and its fix chooser.
+local function loadLog(w)
+  load_addon(w.ns, "Coffer/Query.lua")
+  load_addon(w.ns, "Coffer/UI.lua")
+  load_addon(w.ns, "Coffer/LogTab.lua")
+  return w.ns.UI
+end
+
+local function logRows(UI)
+  local out = {}
+  for _, r in ipairs(UI.frame.list.rows) do
+    if rawget(r, "line") and r.shown ~= false then out[#out + 1] = r end
+  end
+  return out
+end
+
+local function pickButton(UI, text)
+  for _, b in ipairs(UI.FixMenu.buttons) do
+    if b:IsShown() and (b:GetText() or ""):find(text, 1, true) then return b end
+  end
+end
+
+local function shownButtons(UI)
+  local n = 0
+  for _, b in ipairs(UI.FixMenu.buttons) do
+    if b:IsShown() then n = n + 1 end
+  end
+  return n
+end
+
+-- A world with a guessed vendor sale (Silverleaf was in the bags at login) and the Log tab open.
+local function guessedSale(fn)
+  withFrameApi(function()
+    local w = new_world({ money = 1000 })
+    w.bag[1] = { id = 765, n = 5 }
+    w:login()
+    local UI = loadLog(w)
+    w:fire("MERCHANT_SHOW")
+    w:sell(765)
+    w:fire("MERCHANT_CLOSED")
+    local sale = w:events("vendor")[1]
+    UI.Toggle()
+    UI.state.tab = "log"
+    UI.Refresh()
+    fn(w, UI, sale)
+  end)
+end
+
+test("frame: the Log tab lists gold changes newest first", function()
+  withFrameApi(function()
+    local w = new_world({ money = 1000 })
+    w:login()
+    local UI = loadLog(w)
+    local function loot(guid)
+      w.loot = { { n = 0, guid = guid } }
+      w:fire("LOOT_READY", false)
+      w:fire("LOOT_OPENED", false)
+      w:pay(37)
+      w:fire("LOOT_CLOSED")
+    end
+    loot("Creature-0-1-2-3-4-5")
+    w:wait(20)
+    loot("Creature-0-1-2-3-4-6")
+    w:add(2589, 5)
+    w:fire("MERCHANT_SHOW")
+    w:sell(2589)
+    w.hooks.RepairAllItems()
+    w:pay(-120)
+    w:fire("MERCHANT_CLOSED")
+    UI.Toggle()
+    UI.state.tab = "log"
+    UI.Refresh()
+    local rows = logRows(UI)
+    eq(#rows, 3)
+    truthy(rows[1].label:GetText():find("Repairs", 1, true), rows[1].label:GetText())
+    truthy(rows[3].label:GetText():find("Looted coin ×2 · Mob drops", 1, true), rows[3].label:GetText())
+    truthy(rows[1].money:GetText():find(UI.Coin(120), 1, true), rows[1].money:GetText())
+    truthy(rows[2].money:GetText():find(UI.Coin(65), 1, true), rows[2].money:GetText())
+    truthy(rows[3].money:GetText():find(UI.Coin(74), 1, true), rows[3].money:GetText())
+    rows[3].scripts.OnEnter(rows[3])
+  end)
+end)
+
+test("frame: clicking a sale opens the chooser and a pick files it elsewhere", function()
+  guessedSale(function(w, UI, sale)
+    truthy(sale.est, "the sale is a guess")
+    local row = logRows(UI)[1]
+    row.scripts.OnMouseUp(row)
+    truthy(UI.FixMenu:IsShown(), "chooser open")
+    eq(shownButtons(UI), 12)
+    truthy(UI.FixMenu.buttons[12]:GetText():find("(Coffer's)", 1, true), UI.FixMenu.buttons[12]:GetText())
+    pickButton(UI, "Quests").scripts.OnClick()
+    eq(sale.o, "quest")
+    eq(UI.FixMenu:IsShown(), false)
+    truthy(logRows(UI)[1].label:GetText():find("*", 1, true), "the marker")
+    UI.state.tab = "earned"
+    UI.Refresh()
+    local found
+    for _, r in ipairs(logRows(UI)) do
+      if r.line.key == "quest" then found = r.line end
+    end
+    truthy(found, "a Quests row")
+    eq(found.copper, sale.d)
+    UI.state.tab = "log"
+    UI.Refresh()
+    row = logRows(UI)[1]
+    row.scripts.OnMouseUp(row)
+    pickButton(UI, "(Coffer's)").scripts.OnClick()
+    eq(sale.fx, nil)
+    eq(sale.o, "herbing")
+    eq(logRows(UI)[1].label:GetText():find("*", 1, true), nil, "the marker is gone")
+    UI.state.tab = "earned"
+    UI.Refresh()
+    local still
+    for _, r in ipairs(logRows(UI)) do
+      if r.line.key == "quest" then still = r.line end
+    end
+    eq(still, nil, "no Quests row any more")
+  end)
+end)
+
+test("frame: a refresh while the chooser is open doesn't change the pick", function()
+  guessedSale(function(w, UI, sale)
+    local row = logRows(UI)[1]
+    row.scripts.OnMouseUp(row)
+    w:pay(-10)
+    UI.Refresh()
+    truthy(UI.FixMenu:IsShown(), "still open")
+    pickButton(UI, "Mob drops").scripts.OnClick()
+    eq(sale.o, "mob")
+    local last = w:db().events[#w:db().events]
+    eq(last.d, -10)
+    eq(last.fx, nil)
+    eq(last.o, nil)
+  end)
+end)
+
+test("frame: the chooser closes with the window, a refused pick and Escape", function()
+  guessedSale(function(w, UI, sale)
+    local function open()
+      local row = logRows(UI)[1]
+      row.scripts.OnMouseUp(row)
+      truthy(UI.FixMenu:IsShown())
+    end
+    local before = #_G.UISpecialFrames
+    open()
+    eq(_G.UISpecialFrames[#_G.UISpecialFrames], "CofferFixMenu")
+    eq(#_G.UISpecialFrames, before + 1)
+    UI.frame.scripts.OnHide()
+    eq(UI.FixMenu:IsShown(), false, "hides with the window")
+    open()
+    pickButton(UI, "(Coffer's)").scripts.OnClick()  -- the entry's current one: refused
+    eq(UI.FixMenu:IsShown(), false)
+    eq(sale.fx, nil)
+    open()
+    UI.FixMenu.catcher.scripts.OnClick()
+    eq(UI.FixMenu:IsShown(), false, "a click elsewhere closes it")
+    open()
+    eq(#_G.UISpecialFrames, before + 1, "registered once")
+  end)
+end)
+
+test("frame: Show 200 more", function()
+  withFrameApi(function()
+    local w = new_world({ money = 1000 })
+    w:login()
+    local UI = loadLog(w)
+    local db = w:db()
+    local now = w.api.time()
+    for i = 1, 250 do
+      w.ns.Sessions.Record(db, w:session(), { { t = now - i, d = -1, cat = "other", ch = "-" } })
+    end
+    UI.Toggle()
+    UI.state.tab = "log"
+    UI.state.range = "all"
+    UI.Refresh()
+    eq(#logRows(UI), 201)
+    local more = logRows(UI)[201]
+    truthy(more.label:GetText():find("Show 200 more", 1, true))
+    more.scripts.OnMouseUp(more)
+    eq(#logRows(UI), 250)
+    UI.frame.tabs[2].scripts.OnClick()
+    eq(UI.state.logLimit, nil)
+    UI.state.range = "all"
+    UI.Refresh()
+    eq(#logRows(UI), 201)
+  end)
+end)
+
+test("frame: a warband transfer row has no click", function()
+  withFrameApi(function()
+    local w = new_world({ money = 1000 })
+    w:login()
+    local UI = loadLog(w)
+    w.ns.Sessions.Record(w:db(), w:session(), { { t = w.api.time(), d = 500, cat = "transfer", ch = "warband" } })
+    UI.Toggle()
+    UI.state.tab = "log"
+    UI.Refresh()
+    local rows = logRows(UI)
+    eq(#rows, 1)
+    eq(rows[1].line.click, nil)
+    eq(rows[1].line.kind, "row")
+    rows[1].scripts.OnEnter(rows[1])
+  end)
+end)

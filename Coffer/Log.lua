@@ -101,6 +101,21 @@ function Log.Text(ev, itemName)
   return base .. " · Other income"
 end
 
+-- Read-only twins of Sessions.Bucket and Sessions.Target: nil instead of creating a bucket.
+local function peekBucket(s, day)
+  if day == s.startDay then return s end
+  return s.extraDays and s.extraDays[day]
+end
+
+local function peekTarget(db, current, ev)
+  if not ev.s or not ev.item then return current end
+  local source = db.sessions[ev.s]
+  if source then return peekBucket(source, ev.day or source.startDay) end
+  local key = db.sessionDay and db.sessionDay[ev.s]
+  if ev.day and ev.c then key = ns.Sessions.ArchiveKey(ev.day, ev.c) end
+  return db.days[key] or current
+end
+
 -- Where an entry can be moved, by its original classification (so the list stays the same after a
 -- fix). Nil when it can't be: its session or a sale's pickup home is gone, or it is a warband or
 -- guild transfer, a flipped sale or gear resold.
@@ -125,7 +140,7 @@ function Log.Targets(db, ev)
     spent(); add("transfer")
   elseif isSale then
     if ev.cost or orig.o == "bought" or orig.o == "gear" then return nil end
-    if ev.s and ev.item and not ns.Sessions.Target(db, nil, ev) then return nil end
+    if ev.s and ev.item and not peekTarget(db, nil, ev) then return nil end
     activities()
   elseif orig.o then
     activities(); add("income")
@@ -191,21 +206,6 @@ local function place(db, ev, sign)
   elseif ev.d > 0 and ev.cat ~= "transfer" then
     bump(bucket.activity, Sessions.INCOME, ev.cat, 0, ev.d, n, sign)
   end
-end
-
--- Read-only twins of Sessions.Bucket and Sessions.Target: nil instead of creating a bucket.
-local function peekBucket(s, day)
-  if day == s.startDay then return s end
-  return s.extraDays and s.extraDays[day]
-end
-
-local function peekTarget(db, current, ev)
-  if not ev.s or not ev.item then return current end
-  local source = db.sessions[ev.s]
-  if source then return peekBucket(source, ev.day or source.startDay) end
-  local key = db.sessionDay and db.sessionDay[ev.s]
-  if ev.day and ev.c then key = ns.Sessions.ArchiveKey(ev.day, ev.c) end
-  return db.days[key] or current
 end
 
 local function holds(root, a, b, c, copper, n)
