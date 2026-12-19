@@ -32,7 +32,7 @@ local function netOf(cash)
 end
 
 -- A date -> net map as sorted dates with running sums from the end: after(day) is the net of every
--- date after day.
+-- date after day, from(day) of every date from day on.
 local function series(nets)
   local dates = {}
   for d in pairs(nets) do dates[#dates + 1] = d end
@@ -42,18 +42,19 @@ local function series(nets)
   suffix[n + 1] = 0
   for i = n, 1, -1 do suffix[i] = suffix[i + 1] + nets[dates[i]] end
   local s = { dates = dates, first = dates[1] }
-  -- Index of the first date after day (n + 1 when none).
-  local function firstAfter(day)
+  -- Index of the first date after day, or on or after it with `on` (n + 1 when none).
+  local function index(day, on)
     local lo, hi = 1, n + 1
     while lo < hi do
       local mid = math.floor((lo + hi) / 2)
-      if dates[mid] > day then hi = mid else lo = mid + 1 end
+      if dates[mid] > day or (on and dates[mid] == day) then hi = mid else lo = mid + 1 end
     end
     return lo
   end
-  function s.after(day) return suffix[firstAfter(day)] end
+  function s.after(day) return suffix[index(day)] end
+  function s.from(day) return suffix[index(day, true)] end
   -- Net of every date up to and including day.
-  function s.upTo(day) return suffix[1] - suffix[firstAfter(day)] end
+  function s.upTo(day) return suffix[1] - suffix[index(day)] end
   return s
 end
 
@@ -106,22 +107,28 @@ function Wealth.Model(db, char)
     if f and (not m.first or f < m.first) then m.first = f end
   end
 
-  function m.gold(day)
+  -- The characters counted on day: each one's gold now less the nets `part` gives ("after" day, or
+  -- "from" day on), never below 0; on All characters, less the pooled nets too.
+  local function sum(day, part)
     if not m.first or day < m.first then return nil end
     local total, by = 0, {}
     for _, key in ipairs(order) do
       local c = counted[key]
       if day >= c.s.first then
-        local g = c.now - c.s.after(day)
+        local g = c.now - c.s[part](day)
         if g < 0 then g = 0 end
         by[key] = g
         total = total + g
       end
     end
-    if poolS then total = total - poolS.after(day) end
+    if poolS then total = total - poolS[part](day) end
     if total < 0 then total = 0 end
     return total, by
   end
+
+  -- The gold at the end of day, and at its start.
+  function m.gold(day) return sum(day, "after") end
+  function m.before(day) return sum(day, "from") end
 
   -- The warband bank: the reading nearest after the day (else the last before it), carried to the day
   -- over the warband transfers in between. W(D) = W(R) + net(<= R) - net(<= D) either way.
@@ -137,6 +144,13 @@ function Wealth.Model(db, char)
       if d >= day then r = d; break end
     end
     return db.warbandGold[r] + wS.upTo(r) - wS.upTo(day)
+  end
+
+  -- The warband bank at the start of day: its end-of-day balance with that date's transfers undone.
+  function m.warbandBefore(day)
+    local w = m.warband(day)
+    if w == nil then return nil end
+    return w + (wnet[day] or 0)
   end
 
   return m
@@ -240,7 +254,8 @@ local function newestSession(db, opts, now)
   return best, math.max(math.min(stop, now), best.start)
 end
 
--- The dates the range shows, oldest first, as { day, t, weekly }.
+-- The dates the range shows, oldest first, as { day, t, weekly }, and the first date the first
+-- point covers (the range's change counts from the start of it).
 local function datePlan(m, range, now)
   local fmt, mk = dateFn(), timeFn()
   local today = ns.DayKey(now)
@@ -255,7 +270,7 @@ local function datePlan(m, range, now)
       local day, t = back(n)
       if day >= m.first then plan[#plan + 1] = { day = day, t = t } end
     end
-    return plan
+    return plan, plan[1] and plan[1].day
   end
   -- All time: a date each, or every 7th date back from today when there are more than 60.
   local n = 0
@@ -267,7 +282,8 @@ local function datePlan(m, range, now)
       plan[#plan + 1] = { day = day, t = t, weekly = step == 7 }
     end
   end
-  return plan
+  -- The first point is the first date, or a week that holds it: either way it covers m.first.
+  return plan, m.first
 end
 
 -- The points for the window's range: `opts = { range, char, sessionID, now, live }`, live being the
@@ -280,26 +296,40 @@ function Wealth.Series(db, opts)
   local out = { points = {}, hasWarband = m.hasWarband }
   if not m.first then return out end
 
-  local points = out.points
-  if range == "today" then
-    local x = dateFn()("*t", now)
-    local midnight = timeFn()({ year = x.year, month = x.month, day = x.day, hour = 0, min = 0, sec = 0 })
-    points = hourPoints(m, logByDate(db), midnight, now)
-  elseif range == "session" then
-    local s, stop = newestSession(db, opts, now)
-    if s then points = hourPoints(m, logByDate(db), s.start, stop) end
+  -- start: the total at the start of the range, as the points work it out (the change counts from it)
+  local points, start = out.points, nil
+  if range == "today" or range == "session" then
+    local first, stop
+    if range == "today" then
+      local x = dateFn()("*t", now)
+      first = timeFn()({ year = x.year, month = x.month, day = x.day, hour = 0, min = 0, sec = 0 })
+      stop = now
+    else
+      local s
+      s, stop = newestSession(db, opts, now)
+      first = s and s.start
+    end
+    if first then
+      local log = logByDate(db)
+      points = hourPoints(m, log, first, stop)
+      local p = hourPoint(m, log, first, first)
+      start = p and p.total
+    end
   else
-    for _, p in ipairs(datePlan(m, range, now)) do
+    local plan, from = datePlan(m, range, now)
+    for _, p in ipairs(plan) do
       local pt = datePoint(m, p.day, p.t, p.weekly and "Week to " or nil)
       if pt then points[#points + 1] = pt end
     end
+    local chars = from and m.before(from)
+    if chars then start = chars + (m.warbandBefore(from) or 0) end
   end
 
   out.points = points
   local last = points[#points]
   if last then
     out.total, out.warband = last.total, last.warband
-    out.change = last.total - points[1].total
+    out.change = last.total - (start or points[1].total)
   end
   return out
 end
