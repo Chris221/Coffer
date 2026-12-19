@@ -13,7 +13,8 @@ local function stub(kind)
   end })
 end
 
--- Sizes are recorded (and returned by GetWidth/GetHeight, 560x440 until set); resize-bound calls
+-- Sizes are recorded (and returned by GetWidth/GetHeight, 560 wide until set; 440 tall, except the
+-- frameStub default of 270 tall, set below); resize-bound calls
 -- are kept as f.calls[name] = { ... }.
 local function sized(f)
   f.calls = {}
@@ -33,7 +34,12 @@ local function frameStub()
   f.Show = function(self) self.shown = true; if self.scripts.OnShow then self.scripts.OnShow(self) end end
   f.Hide = function(self) self.shown = false end
   f.IsShown = function(self) return self.shown end
-  f.GetFrameLevel = function() return 1 end
+  f.GetFrameLevel = function(self) return rawget(self, "level") or 1 end
+  f.SetFrameLevel = function(self, n) self.level = n end
+  f.HookScript = function(self, name, fn)  -- runs after an existing script, as the game does
+    local old = self.scripts[name]
+    self.scripts[name] = old and function(...) old(...); fn(...) end or fn
+  end
   f.SetScript = function(self, name, fn) self.scripts[name] = fn end
   f.GetScript = function(self, name) return self.scripts[name] end
   f.CreateTexture = function() return stub("texture") end
