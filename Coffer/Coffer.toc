@@ -33,6 +33,7 @@ Log.lua
 Sales.lua
 Wealth.lua
 Records.lua
+Farm.lua
 UI.lua
 LogTab.lua
 SalesTab.lua
