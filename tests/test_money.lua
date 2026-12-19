@@ -210,3 +210,36 @@ test("money: spending records carry their detail", function()
   local alt = attr(-130, { kind = "mail", recipient = "Alty", sendMoney = 100, now = 0 }, nil, isAlt)
   eq({ alt[1].cat, alt[1].ch, alt[2].cat, alt[2].ch }, { "transfer", nil, "postage", "Alty" })
 end)
+
+test("money: a crafted sale credits the profit and carries its cost", function()
+  local char = {}
+  T.Add(char, 4313, { o = "crafted", n = 2, mc = 1736, mest = true, s = 1 })
+  T.List(char, 4313, "Red Woolen Boots", 2, 2293)
+  local r = attr(4360, { kind = "mail", invoice = { name = "Red Woolen Boots", count = 2, gross = 4586, cut = 226,
+    deposit = 0 } }, char)
+  eq({ r[1].o, r[1].d, r[1].cost, r[1].profit, r[1].costEst, r[1].p }, { "crafted", 4360, 3472, 4360 - 3472, true, 2293 })
+end)
+
+test("money: a crafted sale with no material cost is credited whole", function()
+  local char = {}
+  T.Add(char, 4313, { o = "crafted", n = 1 })
+  local r = attr(50, { kind = "merchant", sold = { { 4313, 1, 50 } } }, char)
+  eq({ r[1].o, r[1].d, r[1].profit, r[1].cost }, { "crafted", 50, nil, nil })
+  T.Add(char, 4313, { o = "crafted", n = 1, mc = 0, mp = true })
+  r = attr(50, { kind = "merchant", sold = { { 4313, 1, 50 } } }, char)
+  eq({ r[1].profit, r[1].cost }, { nil, nil }, "a cost still pending is not a cost of 0")
+end)
+
+test("money: bought items carry their cost too", function()
+  local char = {}
+  T.Add(char, 2318, { o = "bought", n = 2, cost = 30 })
+  local r = attr(100, { kind = "merchant", sold = { { 2318, 2, 100 } } }, char)
+  eq({ r[1].o, r[1].cost, r[1].profit }, { "bought", 60, 40 })
+end)
+
+test("money: worn crafted gear sold later is Gear resold at the full price", function()
+  local char = {}
+  T.Add(char, 4313, { o = "crafted", n = 1, mc = 1736, worn = true })
+  local r = attr(300, { kind = "merchant", sold = { { 4313, 1, 300 } } }, char)
+  eq({ r[1].o, r[1].d, r[1].profit, r[1].cost }, { "gear", 300, nil, nil })
+end)
