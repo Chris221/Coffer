@@ -754,6 +754,29 @@ test("events: two kinds of item shown before their materials both get a share of
   eq({ a.mc, a.mp, b.mc, b.mp }, { 100, nil, 100, nil })
 end)
 
+test("events: a product shown first, then the materials with a second product: both get a share", function()
+  local w = crafter({ { 765, 500, 5 } })
+  w:fire("TRADE_SKILL_SHOW")
+  cast(w)
+  w:add(2589, 3)                                           -- the first product alone
+  w:wait(0.3)
+  w:remove(765, 5, false); w:add(4470, 2)                  -- then the materials and the second product
+  local a, b = w:char().tally.bags[2589][1], w:char().tally.bags[4470][1]
+  eq({ a.mc, a.mp, b.mc, b.mp }, { 100, nil, 100, nil })   -- by count: 300c for 3, 200c for 2
+  eq({ w:db().crafts[2589].others, w:db().crafts[4470].others }, { 1, 1 })
+end)
+
+test("events: one item shown before and after its materials shares the cost per unit and has no others", function()
+  local w = crafter({ { 765, 500, 5 } })
+  w:fire("TRADE_SKILL_SHOW")
+  cast(w)
+  w:add(2589, 3)                                           -- 3 shown first
+  w:wait(0.3)
+  w:remove(765, 5, false); w:add(2589, 2)                  -- then the materials with 2 more
+  for _, e in ipairs(w:char().tally.bags[2589]) do eq({ e.mc, e.mp, e.mest }, { 100, nil, nil }) end
+  eq(w:db().crafts[2589].others, 0)
+end)
+
 test("events: a craft that made two kinds of item and never showed its materials leaves neither pending", function()
   local w = crafter()
   w:fire("TRADE_SKILL_SHOW")
