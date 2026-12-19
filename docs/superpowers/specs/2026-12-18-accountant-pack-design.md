@@ -1,6 +1,6 @@
 # Coffer accountant pack: design
 
-Date: 2026-12-18. Status: draft for Chris's approval.
+Date: 2026-12-18. Status: for Chris's approval.
 
 ## Intent
 
@@ -26,7 +26,8 @@ and a records tab with streaks; this design borrows those ideas, not their look 
   folded into one line.
 - **Fixing an entry moves that entry and the rest of its batch** (option 2 of 3): the same item from
   the same pickup, whether still held or already sold in other logged entries. No per-item rule for
-  future guesses.
+  future guesses. For items with no known pickup, the batch is every untraced unit of that item on
+  the same character, and that character's logged sales of them (option 1 of 3).
 - **Tabs along the bottom edge**, like the character and auction house windows ("A I guess": mild,
   so anything awkward about it in game is worth raising).
 - **AH Sales: one line per item, click to see its sales** (option 2 of 3). No sell-through or
@@ -189,13 +190,17 @@ character and auction house windows:
   log when all of these hold:
   - same session (`sid`);
   - same activity (`o`, and the same guess mark `est`);
-  - no more than 5 minutes after that entry's last coin.
+  - no more than 5 minutes after that entry's last coin;
+  - the same hour of the same local date as that entry's first coin. A run always ends at the top
+    of the hour, so a folded entry never spans two dates (the session's totals split by date, and
+    a fix moves the whole entry from one date's bucket) and hourly wealth points stay right.
+    *(Claude's call, from the builder check.)*
 - Other entries in between don't stop a run. The search goes back only to the newest coin entry.
 - A folded entry keeps its first time `t`, and gains the count of coins folded and the time of the
   last one (field names are the builder's).
 - Totals are unaffected: the session's cash and activity roll-up still happens per coin, exactly
   as now. Only the log copy folds.
-- On Chris's data this turns 1,299 coin entries into 31.
+- On Chris's data this turns 1,299 coin entries into 37.
 - `/coffer bug` reports show a folded entry as one line, with its count.
 
 #### The Log tab
@@ -227,17 +232,30 @@ character and auction house windows:
 
 **What can be fixed, and where it can go:**
 
+The activities a fix can pick are: Herbing, Mining, Skinning, Fishing, Mob drops, Chests &
+containers, Quests, Crafted, Trades, Mail, Already owned.
+
 | Entry | Can move to |
 |---|---|
-| Income with an activity Coffer had no cost for: Herbing, Mining, Skinning, Fishing, Mob drops, Chests & containers, Quests, Trades, Mail, Already owned, Crafted with no known cost, any guess `(est.)`, looted coin | any of those activities, Other income, or Transfer |
-| Other income (mail from players, trades, refunds, other) | any of the activities above, or Transfer |
+| A sale (vendor or AH) under an activity Coffer had no cost for, including any guess `(est.)` and Crafted with no known cost | another activity |
+| Looted coin, quest rewards | another activity, or Other income |
+| Other income (mail from players, trades, refunds, other) | an activity, or Transfer |
 | Spending, any category | any other spending category, or Transfer |
-| A transfer in | any income target above |
-| A transfer out | any spending category |
+| A transfer in by mail or trade | an activity, or Other income |
+| A transfer out by mail or trade | any spending category |
 
-- **Not fixable:** sales whose activity came from a cost Coffer saw. These are Flipping (bought),
-  Crafted with a known material cost, and Gear resold. Coffer saw the purchase or the craft, so they
-  aren't guesses, and their credit is a profit that only means something under that activity.
+- **Not fixable:**
+  - Sales whose activity came from a cost Coffer saw: Flipping (bought), Crafted with a known
+    material cost, and Gear resold. Coffer saw the purchase or the craft, so they aren't guesses,
+    and their credit is a profit that only means something under that activity.
+  - Warband and guild bank gold moves. Coffer saw the bank call, so they aren't guesses, and the
+    wealth graph rebuilds the warband bank from exactly these. *(Claude's call, from the builder
+    check.)*
+- **Sales stay sales** *(Claude's call, from the builder check)*. A sale can only move to another
+  activity, never to Other income or Transfer. The units still held from its batch take that
+  activity, and a later sale of them is an ordinary sale under it. Transfer and Other income are
+  not activities an item can carry. This also keeps the AH Sales list and the daily totals' AH cash
+  in step.
 - **The chooser:** a small Coffer-drawn list anchored at the clicked line, with the current choice
   marked. It closes on a pick, Escape, or a click elsewhere. It works on every client and lets the
   player pick any target directly; stepping through choices one click at a time, like the
@@ -249,6 +267,18 @@ character and auction house windows:
   (`s`), pickup date (`day`) and picker (`c`), under the same activity and guess mark;
 - held entries wherever they are: every character's bags and bank, AH listings, `db.transit`, and
   `db.warband`.
+
+**Items Coffer never saw picked up** (Chris's decision, option 1 of 3): units with no pickup
+session, such as "Already owned" and anything that turned up without Coffer seeing it arrive. Their
+entries carry no `s`, `day` or `c`, only the activity and the guess mark. For those, the batch is
+everything of that item Coffer couldn't trace **on the same character**, under the same activity and
+guess mark:
+- the untraced units in that character's bags, bank and AH listings;
+- that character's logged sales of untraced units of it. Each of those sales was credited to its
+  own selling session's bucket, so each moves there.
+
+Untraced units on other characters, in mail between characters and in the warband bank stay as they
+are, because their history is likely different.
 
 Coin, quest rewards, other income, spending and transfers have no batch: only the entry moves.
 
@@ -295,7 +325,9 @@ transfers included) never changes.
 - **Recording:** the AH sale path (`Money.lua` `ahSale`) keeps `inv.name` on unmatched sales from
   now on. The sale's records are summed into one list entry when Coffer records them.
 - **Seeding:** the first time Coffer loads with this, the AH sale entries already in the log are
-  copied in, grouped the same way, once.
+  copied in, once. The log keeps no mail id, so entries with the same time and item count as one
+  sale; two mails of the same item taken in the same second merge into one. That affects only the
+  seeded month, and is accepted. *(Claude's call, from the builder check.)*
 - **Deleting a character** removes its sales.
 
 #### The AH Sales tab
@@ -304,7 +336,7 @@ transfers included) never changes.
 Swiftthistle      sold 140   avg 1g 08s (95s-1g 20s)            151g 20s
   Dec 18 19:40  ×20  1g 10s each                                22g 00s
   Dec 17 22:05  ×40  1g 02s each                                40g 80s
-  + 80 earlier sales, no dates
+  + 80 earlier units sold, no dates
 Bolt of Silk      sold 25    avg 4g 05s · profit +1g 10s each    101g 25s
 ```
 
@@ -322,7 +354,7 @@ Bolt of Silk      sold 25    avg 4g 05s · profit +1g 10s each    101g 25s
     the name from the mail.
 - **Click an item** to see its dated sales in range, newest first: date and time, units, price
   each, net. If the daily totals count more units than the dated sales cover, a last line says
-  "+ N earlier sales, no dates".
+  "+ N earlier units sold, no dates". The count never goes below zero.
 - **Empty:** "No auction sales yet."
 
 ### Part 3: Wealth (PR 3)
@@ -479,10 +511,13 @@ tabs get smoke tests in `test_frame.lua`'s style, with `tests/frame_stub.lua`.
   - a guessed sale moves its credit, and the batch's other logged sale and held items follow
     (bags, listed, transit, warband);
   - a later sale of a fixed held item lands under the new activity with the marker;
+  - an untraced sale (no pickup) moves that character's untraced units and logged sales of the item,
+    each sale in its own bucket, and leaves other characters', transit and warband units alone;
   - a sale credited to a folded daily total is fixed there;
-  - other income to an activity; income to Transfer and back; spending between categories and to
+  - other income to an activity and to Transfer and back; coin to Other income; spending between categories and to
     Transfer;
-  - not-fixable entries refuse;
+  - not-fixable entries refuse (cost-backed sales, warband and guild bank moves), and a sale is
+    never offered Other income or Transfer;
   - fix then undo restores the saved data exactly;
   - the invariant: cash net unchanged, earned changes only as described.
 - Tab bar on each client branch: `PanelTabButtonTemplate`; only `CharacterFrameTabButtonTemplate`;
@@ -525,13 +560,15 @@ look plausible.
 
 ## Calls Claude made, for Chris to check
 
-- Coin folds within 5 minutes, same session and activity; the log shows 200 lines at a time; a
-  20,000-entry safety cap.
-- What can be fixed and where it can go (the table above), and that Flipping, Crafted with a known
-  cost and Gear resold can't be fixed.
+- Coin folds within 5 minutes, same session and activity, and never across the top of an hour (37
+  lines instead of 31 on Chris's data); the log shows 200 lines at a time; a 20,000-entry safety cap.
+- What can be fixed and where it can go (the table above). Flipping, Crafted with a known cost,
+  Gear resold, and warband and guild bank gold moves can't be fixed.
+- A sale can only move to another activity, never to Other income or Transfer.
 - A fixed batch also moves its other logged sales, not only the held units.
-- Fixing income to Transfer takes it out of Earned; a transfer fixed to income is filed as "other"
+- Other income fixed to Transfer leaves Earned; a transfer fixed to income is filed as "other"
   cash.
+- Seeding the sales list from the log may merge two mails of one item taken in the same second.
 - "< Back" at the top replaces "< History".
 - AH Sales shows net after the AH cut, sorted by total; "Biggest AH sale" in records.
 - The wealth graph uses stacked bars instead of a line; weekly points past 60 days; hourly points
