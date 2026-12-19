@@ -489,6 +489,14 @@ local function makeList(parent, name, x, y, right, bottom)
   -- Blizzard's scroll range handler hides the bar (arrows too) while everything fits.
   scroll.scrollBarHideable = true
   local list = { scroll = scroll, content = content, rows = {} }
+  -- The scroll frame says its own width once it is laid out; the rows follow it.
+  local function follow(_, width)
+    if width and width > 0 then
+      content:SetWidth(width)
+      if list.lines then list:Show(list.lines) end
+    end
+  end
+  if scroll.HookScript then scroll:HookScript("OnSizeChanged", follow) else scroll:SetScript("OnSizeChanged", follow) end
 
   function list:Row(i)
     local r = self.rows[i]
@@ -906,6 +914,7 @@ local function build()
   body:SetAllPoints(f)
   body:SetFrameLevel((f.Inset or f):GetFrameLevel() + 1)
   f.body = body
+  gear:SetFrameLevel(body:GetFrameLevel() + 2)
 
   -- Summary cards.
   f.cards = {}
@@ -937,6 +946,7 @@ local function build()
   local grip = _G.CreateFrame("Button", nil, f)
   grip:SetSize(16, 16)
   grip:SetPoint("BOTTOMRIGHT", -4, 4)
+  grip:SetFrameLevel(body:GetFrameLevel() + 2)
   grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
   grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
   grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
@@ -1074,7 +1084,7 @@ function UI.Reset()
   cur.sessionID = nil
   cur.range, cur.who, cur.tab, cur.expanded = "session", "me", "earned", {}
   if UI.frame then
-    UI.frame:SetSize(SIZE.w, SIZE.h)
+    UI.frame:SetSize(UI.FitSize(nil, nil, screenSize()))
     placeFrame(UI.frame)
     UI.Refresh()
   end

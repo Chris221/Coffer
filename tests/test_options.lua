@@ -185,6 +185,7 @@ local function pageWorld(extra, fn, worldOpts)
   extra.CreateFrame = function(kind, name, parent, template)
     local f = base(kind, name)
     f.ckind, f.template = kind, template
+    if extra.onFrame then extra.onFrame(f, name) end
     if template == "UICheckButtonTemplate" then
       f.Text = f:CreateFontString()
       f.checks, f.checked = {}, nil
@@ -408,5 +409,68 @@ test("panel: deleting a character the saved window choice names, before the wind
     eq(w:db().ui.who, "me")
     UI.Toggle()
     eq(UI.state.who, "me")
+  end)
+end)
+
+test("panel: Register hides a panel that starts shown, and OnRefresh builds the page", function()
+  pageWorld({ onFrame = function(f, name)
+    if name == "CofferOptionsPanel" then f.shown = true end  -- the real CreateFrame shows frames
+  end }, function(w)
+    local O = w.ns.Options
+    eq(O.panel:IsShown(), false)
+    eq(O.check, nil)
+    truthy(rawget(O.panel, "OnRefresh"), "OnRefresh")
+    O.panel.OnRefresh(O.panel)
+    truthy(O.check, "built by OnRefresh")
+    O.panel.OnRefresh(O.panel)  -- again: built once
+  end)
+end)
+
+test("panel: the list's content width follows its scroll frame's own size change", function()
+  pageWorld({}, function(w)
+    local O = w.ns.Options
+    O.panel:Show()
+    truthy(O.scroll.scripts.OnSizeChanged, "scroll frame hook")
+    O.scroll.scripts.OnSizeChanged(O.scroll, 512, 300)
+    eq(O.content.width, 512)
+  end)
+end)
+
+test("panel: with no character key nothing can be deleted", function()
+  popupWorld(function(w, shown)
+    seedOld(w)
+    local O = w.ns.Options
+    w.ns.state.charKey = nil
+    O.panel:Show()
+    for _, r in ipairs(O.rows) do
+      if r.frame:IsShown() then eq(r.delete.shown, false) end
+    end
+    eq(O.DeleteCharacter("Old-Realm"), false)
+    eq(w:db().chars["Old-Realm"] ~= nil, true)
+  end)
+end)
+
+test("panel: the minimap label is grey while its box is disabled, normal when enabled", function()
+  pageWorld({}, function(w)
+    local O = w.ns.Options
+    local label
+    w.ns.UI.MinimapShown = function() return nil end
+    O.panel:Show()
+    label = O.check.Text
+    local colors = {}
+    label.SetTextColor = function(_, r, g, b) colors[#colors + 1] = { r, g, b } end
+    O.RefreshPanel()
+    eq(colors[#colors], { 0.5, 0.5, 0.5 })
+    w.ns.UI.MinimapShown = function() return true end
+    O.RefreshPanel()
+    eq(colors[#colors], { 1, 1, 1 })
+  end)
+end)
+
+test("panel: the delete dialog sets preferredIndex", function()
+  popupWorld(function(w, shown, dialogs)
+    seedOld(w)
+    w.ns.Options.ConfirmDelete("Old-Realm")
+    eq(dialogs.COFFER_DELETE_CHARACTER.preferredIndex, 3)
   end)
 end)

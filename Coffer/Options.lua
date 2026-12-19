@@ -78,7 +78,10 @@ end
 function Options.DeleteCharacter(key)
   local d = db()
   if not (d and ns.Chars) then return false end
-  if not ns.Chars.Delete(d, key, ns.state and ns.state.charKey) then return false end
+  -- Without the logged-in key nothing says which character must stay.
+  local current = ns.state and ns.state.charKey
+  if current == nil then return false end
+  if not ns.Chars.Delete(d, key, current) then return false end
   if ns.UI and ns.UI.ForgetCharacter then ns.UI.ForgetCharacter(key) end
   Options.RefreshPanel()
   return true
@@ -101,6 +104,7 @@ function Options.ConfirmDelete(key)
       timeout = 0,
       whileDead = true,
       showAlert = true,
+      preferredIndex = 3,  -- keeps the popup off the slots other addons' popups can taint
     }
   end
   show("COFFER_DELETE_CHARACTER", key, nil, key)
@@ -122,6 +126,7 @@ local function buildCheck(panel)
     label:SetPoint("LEFT", check, "RIGHT", 4, 0)
   end
   label:SetText("Show minimap button")
+  Options.checkLabel = label
   check:SetScript("OnClick", function(self)
     if ns.UI and ns.UI.SetMinimapShown then ns.UI.SetMinimapShown(self:GetChecked() and true or false) end
     Options.RefreshPanel()
@@ -200,6 +205,15 @@ function Options.Build()
   Options.content = CreateFrame("Frame", nil, Options.scroll)
   Options.content:SetSize(400, ROW_H)
   Options.scroll:SetScrollChild(Options.content)
+  -- The scroll frame says its own width once laid out, and again when the settings window resizes.
+  local function follow(_, width)
+    if width and width > 0 then Options.content:SetWidth(width) end
+  end
+  if Options.scroll.HookScript then
+    Options.scroll:HookScript("OnSizeChanged", follow)
+  else
+    Options.scroll:SetScript("OnSizeChanged", follow)
+  end
   Options.rows = {}
 end
 
@@ -220,14 +234,15 @@ local function makeRow(i)
 end
 
 local function refreshRows(d)
-  local list = ns.Chars.List(d, ns.state and ns.state.charKey)
+  local current = ns.state and ns.state.charKey
+  local list = ns.Chars.List(d, current)
   local rows = Options.rows
   for i, entry in ipairs(list) do
     local row = rows[i] or makeRow(i)
     rows[i] = row
     row.key = entry.key
     row.label:SetText(entry.current and (entry.key .. " (logged in)") or entry.key)
-    if entry.current then row.delete:Hide() else row.delete:Show() end
+    if entry.current or current == nil then row.delete:Hide() else row.delete:Show() end
     row.frame:Show()
   end
   for i = #list + 1, #rows do
@@ -249,6 +264,11 @@ function Options.RefreshPanel()
   else
     Options.check:Enable()
     Options.check:SetChecked(shown)
+  end
+  -- Disable() may leave the label's colour alone, so set it.
+  local label = Options.checkLabel
+  if label and label.SetTextColor then
+    if shown == nil then label:SetTextColor(0.5, 0.5, 0.5) else label:SetTextColor(1, 1, 1) end
   end
   local d = db()
   if not d then return end
@@ -285,8 +305,11 @@ function Options.Register()
     and _G.InterfaceOptions_AddCategory
   if not _G.CreateFrame or not (canvas or legacy) then return nil end
   local panel = _G.CreateFrame("Frame", "CofferOptionsPanel")
+  -- CreateFrame returns a shown frame; hidden, the game's Show fires OnShow on the first visit.
+  panel:Hide()
   panel.name = "Coffer"
   panel:SetScript("OnShow", onShow)
+  panel.OnRefresh = onShow  -- the settings window calls this on every display
   Options.panel = panel
   if canvas then
     local category = canvas(panel, "Coffer")

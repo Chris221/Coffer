@@ -197,6 +197,7 @@ test("frame: the grip saves the size; reset restores 560x440", function()
     grip.scripts.OnMouseUp(grip)
     eq(db.ui.w, 700)
     eq(db.ui.h, 520)
+    o.w.api.DEFAULT_CHAT_FRAME = { AddMessage = function() end }
     o.w.ns.Events.Slash("reset ui")
     eq({ f:GetWidth(), f:GetHeight() }, { 560, 440 })
     eq(db.ui, nil)
@@ -241,5 +242,30 @@ test("frame: a saved size bigger than the screen opens shrunk", function()
   end
   openWindow(extra, function(w) w.ns.Events.db().ui = { w = 1600, h = 1000 } end, function(o)
     eq(last, { 1024, 700 })
+  end)
+end)
+
+test("frame: reset on a screen smaller than the default fits the screen", function()
+  openWindow(screen(500, 400), nil, function(o)
+    o.f:SetSize(500, 400)
+    o.UI.Reset()
+    eq({ o.f:GetWidth(), o.f:GetHeight() }, { 500, 400 })
+  end)
+end)
+
+test("frame: the list's content width follows its scroll frame's own size change", function()
+  openWindow(nil, nil, function(o)
+    local scroll, content = o.f.list.scroll, o.f.list.content
+    truthy(scroll.scripts.OnSizeChanged, "scroll frame hook")
+    scroll.scripts.OnSizeChanged(scroll, 433, 200)
+    eq(content.width, 433)
+  end)
+end)
+
+test("frame: the grip and the gear draw and click above the body", function()
+  openWindow(nil, nil, function(o)
+    local f = o.f
+    truthy(f.grip:GetFrameLevel() > f.body:GetFrameLevel(), "grip above body")
+    truthy(f.gear:GetFrameLevel() > f.body:GetFrameLevel(), "gear above body")
   end)
 end)
