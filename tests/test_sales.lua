@@ -82,3 +82,108 @@ test("sales: seeding keeps the cost of the costed units, old profit-only records
   eq(db.sales[1], { t = 1100, i = 7, n = 6, d = 600, c = "Ann-Realm", sid = 1, k = 245, kn = 3, kd = 300 })
   eq(db.sales[2].e, true)
 end)
+
+-- The tab's rows.
+local NOW = os.time({ year = 2026, month = 12, day = 10, hour = 15 })
+
+local function bucket(cash)
+  return { cash = { ["in"] = { ah = { ah = cash } } }, activity = {}, active = 0 }
+end
+
+-- A session of char with start, its day and the AH cash it took.
+local function cashSession(db, id, char, start, cash)
+  local s = bucket(cash)
+  s.id, s.char, s.start, s.startDay = id, char, start, ns.DayKey(start)
+  db.sessions[id] = s
+  return s
+end
+
+local function foldedDay(db, day, char, cash)
+  local d = bucket(cash)
+  d.day, d.chars = day, { [char] = true }
+  db.days[day .. ":" .. char] = d
+end
+
+test("sales view: totals come from the daily totals, folded days included", function()
+  local db = newdb()
+  cashSession(db, 1, "Ann-Realm", NOW - 3600, { [765] = { copper = 950, n = 10 } })
+  foldedDay(db, "20261208", "Ann-Realm", { [765] = { copper = 500, n = 5 } })
+  local rows = ns.Sales.View(db, { range = "all", now = NOW })
+  eq(#rows, 1)
+  eq(rows[1].item, 765); eq(rows[1].n, 15); eq(rows[1].copper, 1450); eq(rows[1].avg, 96)
+  eq(rows[1].low, nil); eq(rows[1].profit, nil); eq(rows[1].sales, {}); eq(rows[1].undated, 15)
+end)
+
+test("sales view: low-high and profit from the dated sales; undated units", function()
+  local db = newdb()
+  cashSession(db, 1, "Ann-Realm", NOW - 3600, { [100] = { copper = 15120, n = 140 } })
+  db.sales = {
+    { t = NOW - 100, i = 100, n = 20, d = 2200, c = "Ann-Realm", sid = 1 },
+    { t = NOW - 50, i = 100, n = 40, d = 4080, c = "Ann-Realm", sid = 1, k = 2400, kn = 40, kd = 4080, e = true },
+  }
+  local row = ns.Sales.View(db, { range = "all", now = NOW })[1]
+  eq(row.avg, 108); eq(row.low, 102); eq(row.high, 110)
+  eq(row.profit, 42); eq(row.profitEst, true); eq(row.costed, 40)
+  eq(row.sales[1].t, NOW - 50); eq(row.sales[2].t, NOW - 100)
+  eq(row.undated, 80)
+end)
+
+test("sales view: the Session range takes only that session's sales", function()
+  local db = newdb()
+  cashSession(db, 1, "Ann-Realm", NOW - 6 * 3600, { [765] = { copper = 200, n = 2 } })
+  cashSession(db, 2, "Ann-Realm", NOW - 3600, { [765] = { copper = 330, n = 3 } })
+  db.open = { ["Ann-Realm"] = 2 }
+  db.sales = {
+    { t = NOW - 5 * 3600, i = 765, n = 2, d = 200, c = "Ann-Realm", sid = 1 },
+    { t = NOW - 600, i = 765, n = 3, d = 330, c = "Ann-Realm", sid = 2 },
+  }
+  local rows = ns.Sales.View(db, { sessionID = 2, now = NOW })
+  eq(#rows[1].sales, 1); eq(rows[1].sales[1].sid, 2); eq(rows[1].n, 3); eq(rows[1].undated, 0)
+  rows = ns.Sales.View(db, { range = "session", char = "Ann-Realm", now = NOW })
+  eq(#rows[1].sales, 1); eq(rows[1].sales[1].sid, 2)
+  rows = ns.Sales.View(db, { range = "today", now = NOW })
+  eq(#rows[1].sales, 2); eq(rows[1].n, 5)
+end)
+
+test("sales view: range and character filter the dated sales", function()
+  local db = newdb()
+  local yesterday = NOW - 86400
+  cashSession(db, 1, "Ann-Realm", yesterday - 3600, { [765] = { copper = 90, n = 1 } })
+  cashSession(db, 2, "Ann-Realm", NOW - 3600, { [765] = { copper = 100, n = 1 } })
+  cashSession(db, 3, "Bob-Realm", NOW - 3600, { [765] = { copper = 120, n = 1 } })
+  db.sales = {
+    { t = yesterday, i = 765, n = 1, d = 90, c = "Ann-Realm", sid = 1 },
+    { t = NOW - 300, i = 765, n = 1, d = 100, c = "Ann-Realm", sid = 2 },
+    { t = NOW - 200, i = 765, n = 1, d = 120, c = "Bob-Realm", sid = 3 },
+  }
+  eq(#ns.Sales.View(db, { range = "today", char = "Ann-Realm", now = NOW })[1].sales, 1)
+  eq(#ns.Sales.View(db, { range = "week", char = "Ann-Realm", now = NOW })[1].sales, 2)
+  eq(#ns.Sales.View(db, { range = "week", now = NOW })[1].sales, 3)
+end)
+
+test("sales view: unmatched sales gather on item 0 and keep their names", function()
+  local db = newdb()
+  cashSession(db, 1, "Ann-Realm", NOW - 3600, { [0] = { copper = 135, n = 3 } })
+  db.sales = {
+    { t = NOW - 200, nm = "Mystery", n = 2, d = 95, c = "Ann-Realm", sid = 1 },
+    { t = NOW - 100, n = 1, d = 40, c = "Ann-Realm", sid = 1 },
+  }
+  local row = ns.Sales.View(db, { range = "all", now = NOW })[1]
+  eq(row.item, 0); eq(row.n, 3); eq(row.sales[1].nm, nil); eq(row.sales[2].nm, "Mystery")
+end)
+
+test("sales view: odd data never goes negative or divides by zero", function()
+  local db = newdb()
+  cashSession(db, 1, "Ann-Realm", NOW - 3600, {
+    [765] = { copper = 200, n = 2 }, [0] = { copper = 0, n = 0 },
+  })
+  db.sales = {
+    { t = NOW - 200, i = 765, n = 5, d = 500, c = "Ann-Realm", sid = 1 },
+    { t = NOW - 100, i = 999, n = 3, d = 300, c = "Ann-Realm", sid = 1 },
+  }
+  local rows = ns.Sales.View(db, { range = "all", now = NOW })
+  eq(#rows, 3)
+  eq(rows[1].item, 999); eq(rows[1].n, 3); eq(rows[1].copper, 300); eq(rows[1].avg, 100); eq(rows[1].undated, 0)
+  eq(rows[2].item, 765); eq(rows[2].n, 2); eq(rows[2].undated, 0)
+  eq(rows[3].item, 0); eq(rows[3].avg, nil); eq(rows[3].undated, 0)
+end)
