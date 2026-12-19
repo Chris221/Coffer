@@ -4,6 +4,7 @@ load_addon(ns, "Coffer/Sessions.lua")
 load_addon(ns, "Coffer/Query.lua")
 load_addon(ns, "Coffer/Chars.lua")
 load_addon(ns, "Coffer/Wealth.lua")
+load_addon(ns, "Coffer/Records.lua")
 local S, Q, C = ns.Sessions, ns.Query, ns.Chars
 
 local DAY = 86400
@@ -100,4 +101,22 @@ test("chars: deleting a character drops its sales", function()
   bare.sales = nil
   eq(C.Delete(bare, "Alt-Realm", "Main-Realm"), true)
   eq(bare.sales, nil)
+end)
+
+test("chars: deleting a character drops its saved records", function()
+  local db = ns.InitDB({})
+  local alt = S.Begin(db, "Alt", NOW, true, false)
+  S.Record(db, alt, { { t = NOW, d = 100, o = "quest", cat = "quest" } })
+  local main = S.Begin(db, "Main", NOW, true, false)
+  S.Record(db, main, { { t = NOW, d = 200, o = "quest", cat = "quest" } })
+  local later = NOW + 100 * DAY
+  S.Begin(db, "Main", later, true, false)
+  S.Begin(db, "Alt", later, true, false)
+  S.Compact(db, later)
+  truthy(db.records.Alt and db.records.Main, "both kept a best")
+  local mainRecords = deepcopy(db.records.Main)
+  db.chars.Main, db.chars.Alt = {}, {}
+  eq(C.Delete(db, "Alt", "Main"), true)
+  eq(db.records.Alt, nil)
+  eq(db.records.Main, mainRecords)
 end)

@@ -452,3 +452,19 @@ test("query: earned items carry costed units, cost, gross and prices", function(
      { 4313, 3, 1133, 2, 3472, 4555, true })
   eq(it.prices, { [2375] = 1, [2180] = 1 })
 end)
+
+test("query: Earned and CashNet agree with the views", function()
+  local db = ns.InitDB({})
+  local s = S.Begin(db, "Main", NOW, true, false)
+  S.Record(db, s, {
+    { t = NOW, d = 500, cat = "quest", o = "quest" },
+    { t = NOW, d = 100, cat = "mail" },
+    { t = NOW, d = 200, cat = "vendor", o = "gear", item = 765, n = 1 },
+    { t = NOW, d = -50, cat = "repair" },
+    { t = NOW, d = -300, cat = "transfer", ch = "warband" },
+  })
+  eq(Q.Earned(s), 500)
+  eq(Q.CashNet(s), 750)
+  eq(Q.View(db, {}).net, 750)
+  eq(Q.Sessions(db)[1].earned, 500)
+end)

@@ -32,6 +32,7 @@ Query.lua
 Log.lua
 Sales.lua
 Wealth.lua
+Records.lua
 UI.lua
 LogTab.lua
 SalesTab.lua

@@ -60,6 +60,7 @@ function Chars.Delete(db, key, currentKey)
   end
   db.chars[key] = nil
   if db.alts then db.alts[key] = nil end
+  if db.records then db.records[key] = nil end
   if db.open then db.open[key] = nil end
   if db.transit then db.transit[key] = nil end
   if db.transitAt then db.transitAt[key] = nil end

@@ -300,6 +300,19 @@ local function perHour(earned, active)
   return math.floor(earned * 3600 / active)
 end
 
+-- What a bucket (a session, an extraDays bucket or a daily total) earned: its activity cells, leaving out
+-- other income and gear resold, as View's total does. Cash net is every cash cell but transfers, as
+-- View's net does. The Records tab and the Earned and Spent tabs share these.
+function Query.Earned(bucket)
+  local _, total = earnedRows({ list = { bucket } }, {})
+  return total
+end
+
+function Query.CashNet(bucket)
+  local cashIn, spent = cashTotals({ bucket })
+  return cashIn - spent
+end
+
 function Query.View(db, opts)
   opts = opts or {}
   local sel = pick(db, opts)
