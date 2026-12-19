@@ -684,6 +684,16 @@ local function setBounds(f, maxW, maxH)
   if f.SetMaxResize and maxW and maxH then f:SetMaxResize(maxW, maxH) end
 end
 
+local function settingsAvailable()
+  return ns.Options ~= nil and ns.Options.Available() == true
+end
+
+-- A click on the minimap button or the addon compartment: right-click opens settings where there
+-- is a page, anything else toggles the window.
+function UI.Click(button)
+  if button == "RightButton" and settingsAvailable() then ns.Options.Open() else UI.Toggle() end
+end
+
 local function saveFrame(f)
   local point, _, relPoint, x, y = f:GetPoint()
   local u = uiSaved()
@@ -721,6 +731,21 @@ local function build()
   -- combat. Hide the frame directly so the X works at any time (Escape already does).
   local close = f.CloseButton or _G.CofferFrameCloseButton
   if close then close:SetScript("OnClick", function() f:Hide() end) end
+
+  -- The gear opens the settings page; Refresh hides it where there is no page.
+  local gear = _G.CreateFrame("Button", nil, f)
+  gear:SetSize(20, 20)
+  if close then gear:SetPoint("RIGHT", close, "LEFT", -2, 0) else gear:SetPoint("TOPRIGHT", -28, -4) end
+  gear:SetNormalTexture("Interface\\Buttons\\UI-OptionsButton")
+  gear:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+  gear:SetScript("OnClick", function() if ns.Options then ns.Options.Open() end end)
+  gear:SetScript("OnEnter", function(self)
+    _G.GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    _G.GameTooltip:SetText("Settings")
+    _G.GameTooltip:Show()
+  end)
+  gear:SetScript("OnLeave", function() _G.GameTooltip:Hide() end)
+  f.gear = gear
 
   -- Range buttons and the character picker along the top.
   f.tabs = buttonRow(f, RANGES, 12, -28, 78, "range")
@@ -844,6 +869,7 @@ function UI.Refresh()
   if not (f and f:IsShown()) then return end
   local d = db()
   if not d then return end
+  if settingsAvailable() then f.gear:Show() else f.gear:Hide() end
   local char = charFilter()
   local run = d.sessions[cur.sessionID]
   local v = ns.Query.View(d, { range = cur.range, char = char, sessionID = cur.sessionID,
@@ -938,7 +964,7 @@ function UI.Reset()
 end
 
 -- Addon compartment (TOC: AddonCompartmentFunc).
-function _G.Coffer_OnCompartmentClick() UI.Toggle() end
+function _G.Coffer_OnCompartmentClick(_, button) UI.Click(button) end
 
 -- Minimap button tooltip for a view: { left, right } pairs, the best-paying activity last.
 function UI.ButtonLines(view)
@@ -970,7 +996,7 @@ function UI.SetupMinimap()
     type = "launcher",
     label = "Coffer",
     icon = BUTTON_ICON,
-    OnClick = function() UI.Toggle() end,
+    OnClick = function(_, button) UI.Click(button) end,
     OnTooltipShow = function(tip)
       tip:AddLine("Coffer")
       local data = db()
@@ -979,7 +1005,8 @@ function UI.SetupMinimap()
         local v = ns.Query.View(data, { range = "session", char = me(), price = ns.Prices and ns.Prices.Value })
         for _, l in ipairs(UI.ButtonLines(v)) do tip:AddDoubleLine(l[1], l[2], 0.8, 0.8, 0.8, 1, 1, 1) end
       end
-      tip:AddLine("Click to open or close the window.", 0.5, 0.8, 1)
+      tip:AddLine(settingsAvailable() and "Click to open or close the window. Right-click for settings."
+                  or "Click to open or close the window.", 0.5, 0.8, 1)
     end,
   })
   Icon:Register("Coffer", UI.broker, d.minimap)

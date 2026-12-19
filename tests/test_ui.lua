@@ -367,6 +367,54 @@ test("minimap: registers one launcher with the saved position table", function()
   if not ok then error(err, 0) end
 end)
 
+test("minimap: right-click opens settings; left-click toggles the window", function()
+  local w = new_world()
+  w:login()
+  local prior = _G.Coffer_OnCompartmentClick
+  load_addon(w.ns, "Coffer/Query.lua")
+  load_addon(w.ns, "Coffer/UI.lua")
+  local compartment = _G.Coffer_OnCompartmentClick  -- this world's, not an earlier test's
+  local made = {}
+  local libs = {
+    ["LibDataBroker-1.1"] = { NewDataObject = function(_, name, obj) made[name] = obj; return obj end },
+    ["LibDBIcon-1.0"] = { Register = function() end, Hide = function() end, Show = function() end },
+  }
+  local old = _G.LibStub
+  _G.LibStub = function(name) return libs[name] end
+  local ok, err = pcall(function()
+    local opens, toggles = 0, 0
+    w.ns.Options = { Available = function() return true end, Open = function() opens = opens + 1 end }
+    w.ns.UI.Toggle = function() toggles = toggles + 1 end
+    w.ns.UI.SetupMinimap()
+    made.Coffer.OnClick(nil, "RightButton")
+    eq(opens, 1)
+    eq(toggles, 0)
+    made.Coffer.OnClick(nil, "LeftButton")
+    eq(toggles, 1)
+    eq(opens, 1)
+    compartment("Coffer", "RightButton")
+    eq(opens, 2)
+    compartment("Coffer", "LeftButton")
+    eq(toggles, 2)
+    local lines = {}
+    made.Coffer.OnTooltipShow({
+      AddLine = function(_, t) lines[#lines + 1] = t end,
+      AddDoubleLine = function() end,
+    })
+    eq(lines[#lines], "Click to open or close the window. Right-click for settings.")
+    w.ns.Options.Available = function() return false end
+    made.Coffer.OnClick(nil, "RightButton")
+    eq(opens, 2)
+    eq(toggles, 3)
+    lines = {}
+    made.Coffer.OnTooltipShow({ AddLine = function(_, t) lines[#lines + 1] = t end, AddDoubleLine = function() end })
+    eq(lines[#lines], "Click to open or close the window.")
+  end)
+  _G.LibStub = old
+  _G.Coffer_OnCompartmentClick = prior
+  if not ok then error(err, 0) end
+end)
+
 test("slash: minimap toggles the button, or says it is unavailable", function()
   local w, said = slashWorld()
   local shown = true

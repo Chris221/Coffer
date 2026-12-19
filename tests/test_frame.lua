@@ -155,6 +155,31 @@ test("frame: the grip saves the size; reset restores 560x440", function()
   end)
 end)
 
+test("frame: the gear opens settings, and hides without them", function()
+  local available, opened = true, 0
+  openWindow(nil, function(w)
+    w.ns.Options = {
+      Available = function() return available end,
+      Open = function() opened = opened + 1 end,
+    }
+  end, function(o)
+    local gear = o.f.gear
+    truthy(gear, "gear")
+    truthy(gear:IsShown())
+    gear.scripts.OnClick(gear)
+    eq(opened, 1)
+    available = false
+    o.UI.Refresh()
+    eq(gear:IsShown(), false)
+    available = true
+    o.UI.Refresh()
+    truthy(gear:IsShown())
+    o.w.ns.Options = nil
+    o.UI.Refresh()
+    eq(gear:IsShown(), false)
+  end)
+end)
+
 test("frame: a saved size bigger than the screen opens shrunk", function()
   local last
   local gf = S.GLOBALS.CreateFrame

@@ -2,6 +2,8 @@
 
 ## Changes
 ### Unreleased
+- A settings page under Options → AddOns → Coffer (also `/coffer settings`, the gear on the window, or right-click the minimap button): show or hide the minimap button, a thousands separator for gold, delete a renamed or deleted character's data, reset the window
+- The window can be resized from its bottom-right corner
 - Report a problem from the window or with `/coffer bug`: Snag makes a report with Coffer's recent activity to paste at bugs.chrissiena.com. Retail, Mists, Classic Era and TBC Anniversary are new, so please report anything odd there
 - Works on Retail, Mists of Pandaria Classic, Classic Era (with Hardcore and Season of Discovery) and Burning Crusade Anniversary, as well as WoW Forever
 - Gold moved to or from the warband bank or guild bank is a transfer, not spending or income
