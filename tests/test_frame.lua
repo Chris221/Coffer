@@ -1261,6 +1261,19 @@ test("frame: clicking the best session opens it, and Back returns to Records", f
   end)
 end)
 
+test("frame: clicking the Records tab while a session is open closes the session", function()
+  recordsWorld(function(w, UI, d, s)
+    UI.OpenSession(s.id, "history")
+    eq(UI.state.sessionID, s.id)
+    eq(UI.state.tab, "earned")
+    UI.frame.tabBar[7].scripts.OnClick()
+    eq(UI.state.tab, "records")
+    eq(UI.state.sessionID, nil)
+    eq(UI.frame.back:IsShown(), false)
+    truthy(recordLine(UI, "Best session"), "the records, not the session's cards")
+  end)
+end)
+
 test("frame: the reset weekday comes from the game's countdown, else the region", function()
   local names = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" }
   recordsWorld(function(w, UI)

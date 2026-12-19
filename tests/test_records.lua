@@ -92,6 +92,22 @@ test("records: a folding session keeps its character's best session and gold per
   eq(nameless.records["Ann-R"].best, { earned = 1000, active = 1800, id = E.id, start = E.start, day = E.startDay })
 end)
 
+test("records: a session that crossed midnight keeps both dates' earned and active time", function()
+  local db = newdb()
+  local t = at("20260101", 22)
+  local night = S.Begin(db, "Ann-R", t, true, false)
+  S.Record(db, night, { { t = t + 60, d = 100, cat = "quest", o = "quest" },
+                        { t = t + 3 * 3600, d = 250, cat = "quest", o = "quest" } })
+  for m = 5, 130, 5 do S.Touch(night, t + m * 60, false) end
+  truthy(night.extraDays and night.extraDays["20260102"], "the run reached the next date")
+  local later = at("20260601", 12)
+  S.Begin(db, "Ann-R", later, true, false)
+  S.Compact(db, later)
+  eq(db.records["Ann-R"].best, { earned = 350, active = 7800, id = night.id, start = night.start, day = "20260101" })
+  eq(db.records["Ann-R"].rate.earned, 350)
+  eq(db.records["Ann-R"].rate.active, 7800)
+end)
+
 test("records: a tie keeps the earlier session", function()
   local db = newdb()
   local first = play(db, "Ann-R", "20260101", 12, 30, 1000)

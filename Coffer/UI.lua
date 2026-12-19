@@ -806,9 +806,11 @@ function UI.OpenSession(id, from)
   UI.Refresh()
 end
 
+-- A range, a tab or a who choice. History and Records ignore an open session (Records, like History,
+-- spans every session), so choosing either closes it, and so does a new range.
 local function saveChoice(field, value)
   cur.logLimit = nil
-  if field == "range" or value == "history" then
+  if field == "range" or value == "history" or value == "records" then
     cur.sessionID = nil
     UI.frame.list.scroll:SetVerticalScroll(0)
   end
@@ -1043,8 +1045,7 @@ local function build()
   f.back:SetText("< Back")
   f.back:SetScript("OnClick", function()
     local from = cur.from or "history"
-    cur.sessionID, cur.from = nil, nil
-    UI.frame.list.scroll:SetVerticalScroll(0)
+    cur.from = nil
     saveChoice("tab", from)
   end)
 
