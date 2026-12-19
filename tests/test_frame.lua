@@ -269,3 +269,18 @@ test("frame: the grip and the gear draw and click above the body", function()
     truthy(f.gear:GetFrameLevel() > f.body:GetFrameLevel(), "gear above body")
   end)
 end)
+
+-- In game (Forever, ButtonFrameTemplate) the close button sits at level 510, above the template's
+-- border and title bar; the gear at body + 2 (level 4) drew underneath them and could not be seen.
+test("frame: the gear and the grip draw at the close button's level, above the template's border", function()
+  local gf = S.GLOBALS.CreateFrame
+  openWindow({ CreateFrame = function(kind, name, ...)
+    local f = gf(kind, name, ...)
+    if name == "CofferFrame" then f.CloseButton:SetFrameLevel(510) end
+    return f
+  end }, nil, function(o)
+    local f = o.f
+    truthy(f.gear:GetFrameLevel() >= 510, "gear level " .. f.gear:GetFrameLevel())
+    truthy(f.grip:GetFrameLevel() >= 510, "grip level " .. f.grip:GetFrameLevel())
+  end)
+end)

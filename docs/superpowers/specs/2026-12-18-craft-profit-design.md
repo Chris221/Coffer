@@ -235,6 +235,35 @@ those levels.
 - Whether the craft pool is per character (it is per session state; one character crafts at a
   time).
 
+## Known limits found in the 2026-12-19 review
+
+A review of all changes since 1.0.0 found these. Each one is left as is, for the reason given.
+Fixed in the same pass: a craft that makes several kinds of item now shares its cost among them
+(`Craft.Split`: by auction value when every product has a price, else by count, marked
+estimated), including products that showed before their materials.
+
+- **A craft within 10 s of a loading screen gets no material cost.** Inside the settle window
+  (`Bags.Settle`), `Bags.Update` returns before `Bags.CraftUse`, so the product is credited whole
+  at sale. Left as is: the window stops loading screens from doubling bag items, which matters
+  more. Narrow edge: a cast within 1 s before the window's forced read could take items already
+  sold or posted during the window as materials.
+- **A sale or post whose money comes before its bag update could count as a material.** This
+  happens only with a merchant or the AH open during a craft. `Bags.Busy` protects a sale only
+  until its money arrives, and a post until `AUCTION_HOUSE_AUCTION_CREATED`. The event order
+  seen so far is bag update first (tested). Check it with the probe before changing anything.
+- **Reagents taken straight from the bank are not costed,** and a craft made with the bank open
+  is not recorded as Crafted (see Crafting: costing a craft). On Retail many crafts will do
+  this, so it is the most likely of these to come up. The README says the cost stays unknown.
+- **Enchanting on Classic Era and TBC is not a tradeskill context.** It uses the Craft frame
+  (`CRAFT_SHOW` / `CRAFT_CLOSE`), not `TRADE_SKILL_SHOW`, so wands, rods and oils are guessed.
+  It is the same as 1.0.0 on Forever. Adding it means registering the Craft frame's events where
+  they exist.
+- **A product mailed or moved to the warband bank before its materials showed keeps "cost
+  pending" there.** `CraftUse` and `CraftSettle` only touch the crafter's bags. The gap is under a
+  second.
+- **Upgrading players see the game's thousands separator** (on enUS Retail, 12345g becomes
+  12,345g) until they pick another. Intended; the CHANGELOG says the game's own is the default.
+
 ## In-game checks (after merge, with `/coffer probe` on)
 
 1. Buy a commodity reagent: an "AH buy" probe line, the Spent detail line, and a bought cost on
@@ -244,3 +273,7 @@ those levels.
 3. Post two of an item at once: two deposits, both under AH deposits.
 4. Cancel an auction: the probe says where it came back, and relisting keeps Crafted.
 5. Train a skill, take a flight, send mail: each Spent detail line.
+6. A craft that makes two or more kinds of item (Retail mass milling or prospecting, a transmute
+   with a bonus): the probe's craft lines, each product with a share of the cost marked ~, and
+   the tooltip's "along with N other items".
+7. Create All: products before materials still get their cost.

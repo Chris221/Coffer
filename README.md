@@ -29,7 +29,7 @@ Two numbers answer different questions:
 
 **(est.)** after an activity means Coffer had to guess where those items came from by the item's type (for example items already in your bags before Coffer was installed); **(some est.)** means part of it was guessed. **Already owned** is money from items Coffer could not place at all. **Gear resold** is gear you bought or crafted, wore and then sold: the full sale price, since what it cost is already under Spent. It does not count toward gold per hour, and neither does Other income.
 
-**Crafted** counts the profit on what you craft and sell: the sale minus what its materials cost. Materials you bought cost what you paid (a crafted material, like a bolt of cloth, carries its own cost into the next craft); drops and gathered materials cost nothing; anything Coffer cannot place is valued at its auction price, marked ~. Expand Crafted to see, under each item, what one sold for, what it cost and the profit on one; hover the item for every price it sold for and what one craft used.
+**Crafted** counts the profit on what you craft and sell: the sale minus what its materials cost. Materials you bought cost what you paid (a crafted material, like a bolt of cloth, carries its own cost into the next craft); drops and gathered materials cost nothing; anything Coffer cannot place is valued at its auction price, marked ~. When one craft makes several kinds of item (mass milling, say), they share its cost by auction value, or by count without prices, marked ~. Materials Coffer never sees leave your bags, such as reagents a craft takes straight from the bank, leave the item's cost unknown. Expand Crafted to see, under each item, what one sold for, what it cost and the profit on one; hover the item for every price it sold for and what one craft used.
 
 Gold you move between your own characters by mail or trade shows as a transfer under the cards, and so does gold you put in or take out of the warband bank or a guild bank. Postage counts toward Spent, even when you only send items. Items you mail to an alt, or move through the warband bank to another of your characters, keep the activity they came from. Coffer learns characters as you log in with them. Use `/coffer alt add` for alts on another realm or account. Without a realm (`/coffer alt add Name`), the alt is taken to be on your current realm.
 
@@ -42,7 +42,7 @@ Open Options → AddOns → Coffer, type `/coffer settings`, click the gear on t
 - **Show minimap button** to show or hide the minimap button.
 - **Thousands separator** to pick how gold is written: the game's own, none, comma, period, space or apostrophe. Each choice shows an example.
 - **Reset window size and position**, which puts the window back in the middle of the screen at its default size. `/coffer reset ui` does the same, and neither touches your totals or your other settings.
-- **Characters**, a list of every character Coffer knows. **Delete** removes one character's data, for characters you renamed or deleted. It asks first, and it can't be undone.
+- **Characters**, a list of every character Coffer knows. **Delete** removes one character's data, for characters you renamed or deleted, and takes it off your alt list. The credit for anything it gathered that your other characters already sold goes with it; anything they still hold counts for whoever sells it. It asks first, and it can't be undone.
 
 ## Commands
 

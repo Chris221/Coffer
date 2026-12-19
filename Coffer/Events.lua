@@ -60,7 +60,8 @@ local state = {
   tradePartner = nil, tradeSnap = nil, tradeDoneAt = nil,
   craftAt = nil, openedAt = nil,
   craft = nil,        -- the craft under way: its materials so far (Craft.New), from the cast on
-  craftMade = nil,    -- a product tallied before its materials showed: { id, n } (Bags.CraftUse)
+  craftMade = nil,    -- products tallied before their materials showed: { { id, n } } (Bags.CraftUse)
+  craftShares = nil,  -- during one bag update: each product's share of a craft that made several (Bags.Update)
   settleUntil = nil,  -- loading screen: bag reads never lower the bags as last seen till then (Bags.Settle)
   bagsRead = nil,     -- the last carried read's { slots, units }, for the probe (Bags.Settle)
   bankMoves = nil,    -- the bank is open: half moves waiting for their other side (Bags.AtBank)
