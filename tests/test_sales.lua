@@ -106,8 +106,8 @@ end
 
 test("sales view: totals come from the daily totals, folded days included", function()
   local db = newdb()
-  cashSession(db, 1, "Ann-Realm", NOW - 3600, { [765] = { copper = 950, n = 10 } })
-  foldedDay(db, "20261208", "Ann-Realm", { [765] = { copper = 500, n = 5 } })
+  cashSession(db, 1, "Ann-Realm", NOW - 3600, { [765] = { 950, 10 } })
+  foldedDay(db, "20261208", "Ann-Realm", { [765] = { 500, 5 } })
   local rows = ns.Sales.View(db, { range = "all", now = NOW })
   eq(#rows, 1)
   eq(rows[1].item, 765); eq(rows[1].n, 15); eq(rows[1].copper, 1450); eq(rows[1].avg, 96)
@@ -116,7 +116,7 @@ end)
 
 test("sales view: low-high and profit from the dated sales; undated units", function()
   local db = newdb()
-  cashSession(db, 1, "Ann-Realm", NOW - 3600, { [100] = { copper = 15120, n = 140 } })
+  cashSession(db, 1, "Ann-Realm", NOW - 3600, { [100] = { 15120, 140 } })
   db.sales = {
     { t = NOW - 100, i = 100, n = 20, d = 2200, c = "Ann-Realm", sid = 1 },
     { t = NOW - 50, i = 100, n = 40, d = 4080, c = "Ann-Realm", sid = 1, k = 2400, kn = 40, kd = 4080, e = true },
@@ -130,8 +130,8 @@ end)
 
 test("sales view: the Session range takes only that session's sales", function()
   local db = newdb()
-  cashSession(db, 1, "Ann-Realm", NOW - 6 * 3600, { [765] = { copper = 200, n = 2 } })
-  cashSession(db, 2, "Ann-Realm", NOW - 3600, { [765] = { copper = 330, n = 3 } })
+  cashSession(db, 1, "Ann-Realm", NOW - 6 * 3600, { [765] = { 200, 2 } })
+  cashSession(db, 2, "Ann-Realm", NOW - 3600, { [765] = { 330, 3 } })
   db.open = { ["Ann-Realm"] = 2 }
   db.sales = {
     { t = NOW - 5 * 3600, i = 765, n = 2, d = 200, c = "Ann-Realm", sid = 1 },
@@ -148,9 +148,9 @@ end)
 test("sales view: range and character filter the dated sales", function()
   local db = newdb()
   local yesterday = NOW - 86400
-  cashSession(db, 1, "Ann-Realm", yesterday - 3600, { [765] = { copper = 90, n = 1 } })
-  cashSession(db, 2, "Ann-Realm", NOW - 3600, { [765] = { copper = 100, n = 1 } })
-  cashSession(db, 3, "Bob-Realm", NOW - 3600, { [765] = { copper = 120, n = 1 } })
+  cashSession(db, 1, "Ann-Realm", yesterday - 3600, { [765] = { 90, 1 } })
+  cashSession(db, 2, "Ann-Realm", NOW - 3600, { [765] = { 100, 1 } })
+  cashSession(db, 3, "Bob-Realm", NOW - 3600, { [765] = { 120, 1 } })
   db.sales = {
     { t = yesterday, i = 765, n = 1, d = 90, c = "Ann-Realm", sid = 1 },
     { t = NOW - 300, i = 765, n = 1, d = 100, c = "Ann-Realm", sid = 2 },
@@ -163,7 +163,7 @@ end)
 
 test("sales view: unmatched sales gather on item 0 and keep their names", function()
   local db = newdb()
-  cashSession(db, 1, "Ann-Realm", NOW - 3600, { [0] = { copper = 135, n = 3 } })
+  cashSession(db, 1, "Ann-Realm", NOW - 3600, { [0] = { 135, 3 } })
   db.sales = {
     { t = NOW - 200, nm = "Mystery", n = 2, d = 95, c = "Ann-Realm", sid = 1 },
     { t = NOW - 100, n = 1, d = 40, c = "Ann-Realm", sid = 1 },
@@ -175,7 +175,7 @@ end)
 test("sales view: odd data never goes negative or divides by zero", function()
   local db = newdb()
   cashSession(db, 1, "Ann-Realm", NOW - 3600, {
-    [765] = { copper = 200, n = 2 }, [0] = { copper = 0, n = 0 },
+    [765] = { 200, 2 }, [0] = { 0, 0 },
   })
   db.sales = {
     { t = NOW - 200, i = 765, n = 5, d = 500, c = "Ann-Realm", sid = 1 },
@@ -186,4 +186,16 @@ test("sales view: odd data never goes negative or divides by zero", function()
   eq(rows[1].item, 999); eq(rows[1].n, 3); eq(rows[1].copper, 300); eq(rows[1].avg, 100); eq(rows[1].undated, 0)
   eq(rows[2].item, 765); eq(rows[2].n, 2); eq(rows[2].undated, 0)
   eq(rows[3].item, 0); eq(rows[3].avg, nil); eq(rows[3].undated, 0)
+end)
+
+test("sales view: reads the cells Sessions.Record really stores", function()
+  local db = newdb()
+  local s = { id = 1, char = "Ann-Realm", start = NOW - 3600, last = NOW - 100, cash = {}, activity = {}, active = 0 }
+  s.startDay = ns.DayKey(s.start)
+  db.sessions[1] = s
+  local rec = { t = NOW - 100, d = 950, cat = "ah", ch = "ah", item = 765, n = 10, o = "herbing" }
+  ns.Sessions.Record(db, s, { rec })
+  ns.Sales.Add(db, s, { { t = NOW - 100, i = 765, n = 10, d = 950 } })
+  local row = ns.Sales.View(db, { range = "all", now = NOW })[1]
+  eq(row.n, 10); eq(row.copper, 950); eq(row.avg, 95); eq(row.undated, 0)
 end)

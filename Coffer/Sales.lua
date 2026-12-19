@@ -114,8 +114,8 @@ function Sales.View(db, opts)
     for _, chans in pairs(inc and inc.ah or {}) do
       for item, cell in pairs(chans) do
         local row = rowFor(item)
-        row.n = row.n + (cell.n or 0)
-        row.copper = row.copper + (cell.copper or 0)
+        row.n = row.n + (cell[2] or 0)
+        row.copper = row.copper + (cell[1] or 0)
       end
     end
   end
