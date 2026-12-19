@@ -297,3 +297,26 @@ test("log: a fixed coin entry stays a coin entry and takes no later coin", funct
   truthy(L.Fix(db, db.events[1], L.OriginalKey(db.events[1])))
   eq(db.events[1], first)
 end)
+
+test("log: a fix refuses an entry whose cash cell is gone", function()
+  local db, s = world()
+  S.Record(db, s, { { t = NOW - 60, d = 500, cat = "mail" } })
+  s.cash["in"] = {}
+  local start = deepcopy(db)
+  eq(L.Fix(db, db.events[1], "mob"), false)
+  eq(db, start)
+  -- a day key that no bucket holds (the clock moved): nothing is created either
+  db.events[1].t = NOW + 3 * 86400
+  start = deepcopy(db)
+  eq(L.Fix(db, db.events[1], "mob"), false)
+  eq(db, start)
+end)
+
+test("log: a fix refuses an entry whose activity cell holds less than the entry", function()
+  local db, s = world()
+  S.Record(db, s, { { t = NOW - 60, d = 500, cat = "mail" } })
+  s.activity.income.mail[0][1] = 200
+  local start = deepcopy(db)
+  eq(L.Fix(db, db.events[1], "mob"), false)
+  eq(db, start)
+end)

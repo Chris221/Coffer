@@ -193,6 +193,52 @@ local function place(db, ev, sign)
   end
 end
 
+-- Read-only twins of Sessions.Bucket and Sessions.Target: nil instead of creating a bucket.
+local function peekBucket(s, day)
+  if day == s.startDay then return s end
+  return s.extraDays and s.extraDays[day]
+end
+
+local function peekTarget(db, current, ev)
+  if not ev.s or not ev.item then return current end
+  local source = db.sessions[ev.s]
+  if source then return peekBucket(source, ev.day or source.startDay) end
+  local key = db.sessionDay and db.sessionDay[ev.s]
+  if ev.day and ev.c then key = ns.Sessions.ArchiveKey(ev.day, ev.c) end
+  return db.days[key] or current
+end
+
+local function holds(root, a, b, c, copper, n)
+  local x = root and root[a]
+  local y = x and x[b]
+  local e = y and y[c]
+  if not e then return false end
+  return e[1] * copper >= 0 and math.abs(e[1]) >= math.abs(copper) and e[2] >= n
+end
+
+-- True when every cell the entry sits in is there and holds at least the entry's share. Changes
+-- nothing, creates nothing.
+local function placed(db, ev)
+  local Sessions = ns.Sessions
+  local session = db.sessions[ev.sid]
+  if not session then return false end
+  local bucket = peekBucket(session, ns.DayKey(math.max(session.start, ev.t)))
+  if not bucket then return false end
+  local n = ev.n or 0
+  local dir = ev.d < 0 and "out" or "in"
+  if not holds(bucket.cash and bucket.cash[dir], ev.cat, ev.ch or "-", ev.item or 0, ev.d, n) then
+    return false
+  end
+  if ev.o then
+    local target = peekTarget(db, bucket, ev)
+    return target ~= nil and holds(target.activity, ev.o .. (ev.est and "*" or ""),
+      ev.ch or ev.cat, ev.item or 0, ev.profit or ev.d, n)
+  elseif ev.d > 0 and ev.cat ~= "transfer" then
+    return holds(bucket.activity, Sessions.INCOME, ev.cat, 0, ev.d, n)
+  end
+  return true
+end
+
 -- Moves one entry to the activity or category `key` names (see Log.Targets), or back to where it
 -- was logged. False, changing nothing, when the entry doesn't offer the key or is already there.
 function Log.Fix(db, ev, key)
@@ -202,7 +248,7 @@ function Log.Fix(db, ev, key)
   for _, k in ipairs(targets) do
     if k == key then ok = true; break end
   end
-  if not ok then return false end
+  if not ok or not placed(db, ev) then return false end
   place(db, ev, -1)
   if key == Log.OriginalKey(ev) then
     local fx = ev.fx
