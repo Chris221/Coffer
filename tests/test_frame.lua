@@ -127,3 +127,41 @@ test("frame: builds and shows every tab without errors", function()
     truthy(not UI.frame:IsShown(), "toggled closed")
   end)
 end)
+
+test("frame: a crafted item shows its cost line and its tooltip lists the craft", function()
+  withFrameApi(function()
+    local w = new_world({ money = 100000, client = "forever" })
+    w:login()
+    w:wait(11)
+    w.merchant[1] = { id = 2320, price = 100, stack = 1 }
+    w:fire("MERCHANT_SHOW"); w:buy(1); w:fire("MERCHANT_CLOSED")
+    w:fire("TRADE_SKILL_SHOW")
+    w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 2963)
+    w:remove(2320, 1, false); w:add(4313, 1)
+    w:fire("TRADE_SKILL_CLOSE")
+    w:wait(5)
+    w:fire("MERCHANT_SHOW"); w:sell(4313); w:fire("MERCHANT_CLOSED")
+    load_addon(w.ns, "Coffer/Query.lua")
+    load_addon(w.ns, "Coffer/UI.lua")
+    local UI = w.ns.UI
+    UI.Toggle()
+    local function find(test)
+      for _, r in ipairs(UI.frame.list.rows) do
+        local l = rawget(r, "line")
+        if l and test(l) then return r end
+      end
+    end
+    local crafted = find(function(l) return l.key == "crafted" end)
+    truthy(crafted, "a Crafted row")
+    crafted.scripts.OnMouseUp(crafted)
+    local detail = find(function(l) return l.kind == "detail" end)
+    truthy(detail and detail.label:GetText():find("each: sold 2s 20c · cost 1s · profit +1s 20c", 1, true),
+      "the cost line under the item")
+    local added = {}
+    _G.GameTooltip = setmetatable({ AddLine = function(_, t) added[#added + 1] = t end },
+      { __index = function() return function() end end })
+    local item = find(function(l) return l.kind == "item" end)
+    item.scripts.OnEnter(item)
+    truthy(table.concat(added, "\n"):find("One craft used:", 1, true), "the tooltip lists the craft")
+  end)
+end)

@@ -111,6 +111,16 @@ local function mergeRows(earned)
         t.listed = (t.listed or 0) + it.listed
       end
       t.copper = t.copper + (it.copper or 0)
+      if it.costed then
+        t.costed = (t.costed or 0) + it.costed
+        t.cost = (t.cost or 0) + it.cost
+        t.costGross = (t.costGross or 0) + it.costGross
+        if it.costEst then t.costEst = true end
+      end
+      for unit, n in pairs(it.prices or {}) do
+        t.prices = t.prices or {}
+        t.prices[unit] = (t.prices[unit] or 0) + n
+      end
     end
   end
   for _, m in ipairs(order) do
@@ -172,7 +182,11 @@ function UI.Lines(view, expanded)
     if open then
       for _, it in ipairs(row.items) do
         lines[#lines + 1] = { kind = "item", itemID = it.itemID, n = it.n, text = "item:" .. it.itemID,
-                              indent = 1, copper = it.copper, held = it.held, listed = it.listed }
+                              indent = 1, copper = it.copper, held = it.held, listed = it.listed,
+                              costed = it.costed, cost = it.cost, costGross = it.costGross, costEst = it.costEst,
+                              prices = it.prices }
+        local cost = UI.CostText(it)
+        if cost then lines[#lines + 1] = { kind = "detail", indent = 2, text = cost } end
       end
     end
   end
@@ -202,6 +216,62 @@ function UI.SpentLines(view, expanded)
     end
   end
   return lines
+end
+
+-- The line under an item sold with a known cost (crafted or bought): what one sold for, what one
+-- cost ("~" when part of it was estimated) and the profit on one; nil when no sale had a cost.
+function UI.CostText(it)
+  local k = it.costed or 0
+  if k <= 0 then return nil end
+  local sold, cost = math.floor(it.costGross / k), math.floor(it.cost / k)
+  local text = "each: sold " .. Money(sold) .. " · cost " .. (it.costEst and "~" or "") .. Money(cost)
+    .. " · profit " .. UI.Signed(sold - cost)
+  local unknown = (it.n or 0) - k
+  if unknown > 0 then text = text .. " · cost unknown for " .. unknown end
+  return text
+end
+
+local HOW = { bought = "bought", crafted = "crafted", free = "free", market = "~market", unpriced = "unpriced",
+              mixed = "mixed" }
+
+-- Lines for an item's tooltip after the game's own: each price it sold for, what its last craft
+-- used (db.crafts), cost and profit, and what is still listed (char's tally; nil: not shown).
+-- nameOf(itemID) gives a material's name. Returns { { text, r, g, b } }.
+function UI.ItemTip(line, db, char, nameOf)
+  local out = {}
+  local function add(text, r, g, b) out[#out + 1] = { text = text, r = r or 0.8, g = g or 0.8, b = b or 0.8 } end
+  local units = {}
+  for unit in pairs(line.prices or {}) do units[#units + 1] = unit end
+  table.sort(units, function(a, b) return a > b end)
+  if #units > 0 then
+    local parts = {}
+    for i, unit in ipairs(units) do
+      local n = line.prices[unit]
+      parts[i] = Money(unit) .. (n > 1 and (" ×" .. n) or "")
+    end
+    add("Sold for: " .. table.concat(parts, ", "))
+  end
+  local craft = db and db.crafts and db.crafts[line.itemID]
+  if craft and #(craft.mats or {}) > 0 then
+    add((craft.n or 1) > 1 and ("One craft (made " .. craft.n .. ") used:") or "One craft used:", 1, 0.82, 0)
+    for _, m in ipairs(craft.mats) do
+      add("  " .. m.n .. "× " .. (nameOf(m.id) or ("item:" .. m.id)) .. " "
+        .. Money(math.floor(m.copper / math.max(m.n, 1))) .. " each (" .. (HOW[m.how] or tostring(m.how)) .. ")")
+    end
+  end
+  local k = line.costed or 0
+  if k > 0 then
+    local sold, cost = math.floor(line.costGross / k), math.floor(line.cost / k)
+    add("Cost each " .. (line.costEst and "~" or "") .. Money(cost) .. " · profit " .. UI.Signed(sold - cost)
+      .. " each, " .. UI.Signed(line.costGross - line.cost) .. " total", 1, 1, 1)
+  end
+  if char and (line.listed or 0) > 0 and ns.Tally then
+    local lo, hi = ns.Tally.ListedPrice(char, line.itemID)
+    if lo then
+      add("Still listed: " .. line.listed .. " at " .. Money(lo) .. (hi ~= lo and (" to " .. Money(hi)) or ""))
+    end
+  end
+  return out
 end
 
 -- A spending detail line's text: the item (its link, given by the frame) or the label, then
@@ -464,6 +534,13 @@ local function makeList(parent, name, x, y, w, h)
       tip:SetOwner(row, "ANCHOR_RIGHT")
       if isItem then
         if tip.SetItemByID then tip:SetItemByID(line.itemID) else tip:SetHyperlink("item:" .. line.itemID) end
+        if line.kind == "item" then
+          local d, key = db(), charFilter()
+          local char = d and key and d.chars[key]
+          for _, l in ipairs(UI.ItemTip(line, d, char, function(id) return (itemText(id)) end)) do
+            tip:AddLine(l.text, l.r, l.g, l.b)
+          end
+        end
       else
         tip:SetText(line.text)
         if line.copper and line.copper ~= 0 then
@@ -490,8 +567,8 @@ local function makeList(parent, name, x, y, w, h)
       local r = self:Row(i)
       r.line = line
       local kind = line.kind
-      local sub = kind == "item" or kind == "spentitem"
-      local left = 4 + (sub and 22 or 0)
+      local sub = kind == "item" or kind == "spentitem" or kind == "detail"
+      local left = 4 + (kind == "detail" and 44 or sub and 22 or 0)
       local text, icon = line.text, nil
       local bar = kind == "origin" or kind == "spent"
       r.icon:Hide()
@@ -553,7 +630,7 @@ local function makeList(parent, name, x, y, w, h)
       else
         r.label:SetPoint("RIGHT", r, "RIGHT", -4, 0)
       end
-      if kind == nil then r.label:SetTextColor(0.6, 0.6, 0.6) else r.label:SetTextColor(1, 1, 1) end
+      if kind == nil or kind == "detail" then r.label:SetTextColor(0.6, 0.6, 0.6) else r.label:SetTextColor(1, 1, 1) end
       r.label:SetText(text)
       r:Show()
     end
