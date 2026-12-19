@@ -299,6 +299,32 @@ test("farm: a party member's coin share is mob coin in the zone; coin from a che
   eq(next(c:db().farm), nil)
 end)
 
+test("farm: coin from a loot window whose source was guessed counts nothing", function()
+  local w = new_world({ money = 0 })
+  w:login()
+  w:wait(60)
+  loot(w, { { id = 765, n = 1 }, { n = 0 } }) -- the source could not be read, and no cast
+  w:pay(25)
+  w:add(765, 1)
+  w:fire("LOOT_CLOSED")
+  local r = w:events("loot")
+  eq(#r, 1)
+  eq({ r[1].o, r[1].d, r[1].est, r[1].z }, { "herbing", 25, nil, nil })
+  local e = w:char().tally.bags[765][1]
+  eq({ e.o, e.est, e.z }, { "herbing", true, nil })
+  eq(next(w:db().farm), nil)
+
+  local c = new_world({ money = 0 })
+  c:login()
+  c:wait(60)
+  loot(c, { { n = 0 } })                     -- coin alone, the source could not be read
+  c:pay(12)
+  c:fire("LOOT_CLOSED")
+  r = c:events("loot")
+  eq({ r[1].o, r[1].d, r[1].est, r[1].z }, { "mob", 12, nil, nil })
+  eq(next(c:db().farm), nil)
+end)
+
 test("farm: guessed pickups and items from before this version credit nothing", function()
   local w = new_world()
   w:login()

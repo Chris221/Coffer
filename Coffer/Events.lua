@@ -39,6 +39,7 @@ local state = {
   taxiAt = nil,       -- TakeTaxiNode called (the flight is paid after TAXIMAP_CLOSED)
   pendingLoot = {},   -- itemID -> { o, est, at } from the last loot windows
   lootOrigin = nil, lootClosedAt = nil,
+  lootEst = nil,      -- lootOrigin is a guess (Origin.FromLoot): its coin gets no zone (Farm)
   sold = {},          -- merchant sales waiting for their money: { itemID, n, price } (FIFO)
   buys = {},          -- itemID -> { cost } bought at the open merchant
   repair = false, lastSpend = nil,
@@ -282,7 +283,7 @@ local function handleLoot()
   local n = tonumber(ask(api.GetNumLootItems)) or 0
   state.lootOpen = n > 0 -- nothing to read yet on LOOT_READY: LOOT_OPENED tries again
   state.context.loot = true
-  state.lootOrigin = nil
+  state.lootOrigin, state.lootEst = nil, nil
   activity()
   local fishing = ask(api.IsFishingLoot) == true
   local spell, age
@@ -302,7 +303,7 @@ local function handleLoot()
       guidKind = kind, spell = spell, spellAge = age, isFishing = fishing,
       itemClass = class, itemSubClass = sub, quality = quality, itemID = itemID,
     })
-    state.lootOrigin = state.lootOrigin or origin
+    if not state.lootOrigin then state.lootOrigin, state.lootEst = origin, est or nil end
     if itemID then state.pendingLoot[itemID] = { o = origin, est = est, at = now() } end
     probe(string.format("loot slot %d: guid=%s spell=%s age=%s fishing=%s -> %s%s  %s %s",
       slot, tostring(kind or "unreadable"), tostring(spell or "none"),
@@ -446,9 +447,9 @@ function E.Zone()
 end
 
 -- Looted coin of a farming activity carries the zone it was looted in; coin from a chest gets none,
--- which keeps the log small.
+-- which keeps the log small. A guessed origin gets none either: guesses don't count on the board.
 local function farmZone(ctx)
-  if ns.Farm.BOARD[ctx.lootOrigin] then ctx.zone = E.Zone() end
+  if ns.Farm.BOARD[ctx.lootOrigin] and not ctx.lootEst then ctx.zone = E.Zone() end
   return ctx
 end
 
@@ -463,7 +464,7 @@ local function buildCtx(delta)
     kind = kind ~= "none" and kind or nil, now = epoch(), session = state.session.id,
     repair = state.repair, recipient = state.recipient, cod = state.cod,
     sendMoney = state.sendMoney,
-    tradePartner = state.tradePartner, lootOrigin = state.lootOrigin,
+    tradePartner = state.tradePartner, lootOrigin = state.lootOrigin, lootEst = state.lootEst,
     bankCh = kind == "bankmoney" and state.bankMoney.ch or nil,
   }
   if kind == "loot" then farmZone(ctx) end
