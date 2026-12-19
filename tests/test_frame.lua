@@ -1026,16 +1026,22 @@ test("frame: sixty bars fit the smallest window and follow a resize", function()
   local w
   withFrameApi(function()
     w = new_world({ money = 100000 })
-    w:login()
-    local UI = loadWealth(w)
     local ns = w.ns
-    local d, s = ns.Events.db(), ns.state.session
-    local key = ns.state.session.char
-    for i = 1, 59 do
-      local sess = ns.Sessions.Begin(d, key, s.start - i * 86400, true)
-      ns.Sessions.Record(d, sess, { { t = sess.start + 60, d = 100, cat = "loot", ch = "coin", o = "mining" } })
+    -- a login a day for 60 days, oldest first; each login closes the session before it
+    w:login()
+    for _ = 1, 59 do
+      local sess = w:session()
+      ns.Sessions.Record(w:db(), sess, { { t = sess.start + 60, d = 100, cat = "loot", ch = "coin", o = "mining" } })
       ns.Sessions.Touch(sess, sess.start + 600)
+      w:wait(86400)
+      w:login()
     end
+    local d = w:db()
+    eq(d.open[w:key()], w:session().id)
+    for id, sess in pairs(d.sessions) do
+      truthy(id == w:session().id or sess["end"], "only today's session is open")
+    end
+    local UI = loadWealth(w)
     UI.Toggle()
     UI.state.tab, UI.state.range = "wealth", "all"
     UI.Refresh()
@@ -1046,6 +1052,7 @@ test("frame: sixty bars fit the smallest window and follow a resize", function()
     local n = #bars
     truthy(n >= 55 and n <= 60, "about sixty bars, got " .. n)
     for _, b in ipairs(bars) do truthy(b:GetWidth() >= 1, "bar width " .. tostring(b:GetWidth())) end
+    barsInside(panel, bars)
     local narrow = bars[1]:GetWidth()
     panel:SetWidth(900)
     panel.scripts.OnSizeChanged(panel, 900, 270)
