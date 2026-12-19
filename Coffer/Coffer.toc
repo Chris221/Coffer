@@ -33,11 +33,14 @@ Log.lua
 Sales.lua
 Wealth.lua
 Records.lua
+Farm.lua
+Board.lua
 UI.lua
 LogTab.lua
 SalesTab.lua
 WealthTab.lua
 RecordsTab.lua
+BoardTab.lua
 Options.lua
 Bags.lua
 Report.lua

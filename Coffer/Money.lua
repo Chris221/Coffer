@@ -42,6 +42,7 @@ local function fromEntries(out, t, copper, itemID, entries, cat)
     if e.s then r.h = true end
     r.day, r.c = e.day, e.c
     if e.est then r.est = true end
+    if e.z then r.z = e.z end -- the zone it was picked up in (a farming activity's loot)
     if e.worn and (e.cost or e.mc) then
       -- Bought or crafted gear you wore: money back on what it cost, not a flip or a craft. Full
       -- price, no profit.
@@ -179,7 +180,9 @@ end
 local function positive(out, sales, t, delta, ctx, char, alts)
   local k = ctx.kind
   if k == "loot" then
-    return { t = t, d = delta, cat = "loot", ch = "coin", o = ctx.lootOrigin or "unknown", s = ctx.session }
+    -- zone: where coin of a farming activity was looted (nil for any other).
+    return { t = t, d = delta, cat = "loot", ch = "coin", o = ctx.lootOrigin or "unknown", s = ctx.session,
+             z = ctx.zone }
   elseif k == "quest" then
     return { t = t, d = delta, cat = "quest", ch = "reward", o = "quest", s = ctx.session }
   elseif k == "merchant" then

@@ -32,6 +32,12 @@ Type `/coffer`, click the chest on the minimap, or (on Retail and Forever) click
   - Click the best session or best gold per hour to open that session, and the best day or week to open those dates on every tab but History and Records; Back returns to Records. Most gold opens the Wealth tab and the biggest sale the AH Sales tab, both on All time for a look: the range you picked stays, Back returns to Records, and any other tab goes back to your range. Coffer archives old sessions as daily totals, but keeps your best session and best gold per hour with its date, so from this version on those records survive; an archived one can't be opened.
   - A reset week runs from one weekly reset day to the day before the next. Coffer asks the game when the reset is; where it can't, it uses the usual day for your region: Tuesday in the Americas, Wednesday in Europe, Thursday in Korea, Taiwan and China, as read in your local time.
   - A profitable day or week is one where the cash you made was more than you spent. Days or weeks when no money changed hands, other than gold moved between your own characters, are skipped and don't break a streak. A day where you spent at least as much as you made breaks it. Today doesn't count against your current streak until it ends, unless it is already profitable.
+- **Board** ranks your characters by gold per hour at one farming activity over the last 30 days: Herbing, Mining, Skinning, Fishing or Mob drops, picked from the line at the top (Coffer remembers your pick). Each line shows the character's level, the zone where it does that activity best, its gold per hour and its time; hover a line for every zone. It always covers the last 30 days, so the cards above show All time and the other range buttons grey out while it's open, and it ranks all your characters whatever the character picker says.
+  - Coffer times each activity by zone: the time between two pickups of the same activity counts when they are no more than 5 minutes apart, and a pickup after a longer gap adds up to 5 minutes since your last pickup of anything (or since you logged in), so time in town counts for no more than those 5 minutes and two activities done together, such as killing and skinning, both count the time. A cave counts as the zone around it, and a dungeon counts as one place, whichever floor you're on.
+  - What the loot sells for, at a vendor or on the auction house, is credited back to the character that picked it up, on the date and in the zone where it was picked up; looted coin counts at once. Items whose source Coffer had to guess don't count.
+  - A character needs 30 minutes of an activity in those 30 days to be ranked. Your characters with less show greyed at the bottom with "under 30 min".
+  - Only farming from this version on counts, so the board starts empty and fills as you play.
+  - Sharing the board with your guild and friends comes in a later version.
 
 **Today** follows your computer's local calendar. **Week** includes today and the six previous dates. A run that crosses midnight stays together in Session and History. Daily totals split active time and cash at midnight, and a sale counts on the day you sold it. New records keep their original local dates when you travel.
 
@@ -74,7 +80,7 @@ Open Options → AddOns → Coffer, type `/coffer settings`, click the gear on t
 | `/coffer minimap` | Show or hide the minimap button |
 | `/coffer help` | List the commands |
 | `/coffer bug` | Open Snag's report box with Coffer's recent activity, to paste at bugs.chrissiena.com |
-| `/coffer probe` | Turn debug output for loot and money events on or off |
+| `/coffer probe` | Turn debug output for loot and money events on or off; it stays on across logins and reloads until turned off |
 | `/coffer probe dump` | Print the latest saved debug lines |
 
 The probe commands are only for working out why something was filed under the wrong activity.

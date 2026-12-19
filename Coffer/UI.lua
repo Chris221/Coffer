@@ -439,8 +439,9 @@ local SIZE = UI.SIZE
 
 -- A saved (or missing) window size, kept between the minimum and the screen. When the screen is
 -- smaller than the minimum, the screen wins: a window off the edge is worse than a cramped one.
-function UI.FitSize(w, h, maxW, maxH)
-  w, h = math.max(w or SIZE.w, SIZE.minW), math.max(h or SIZE.h, SIZE.minH)
+-- minW: a wider minimum width than SIZE.minW (the one the window's tabs need), when known.
+function UI.FitSize(w, h, maxW, maxH, minW)
+  w, h = math.max(w or SIZE.w, SIZE.minW, minW or 0), math.max(h or SIZE.h, SIZE.minH)
   if maxW then w = math.min(w, maxW) end
   if maxH then h = math.min(h, maxH) end
   return w, h
@@ -606,7 +607,7 @@ local function makeList(parent, name, x, y, right, bottom)
       if not line then return end
       if line.kind == "header" then return end
       if line.kind and (line.kind ~= "row" or line.click) then row.hl:Show() end
-      if line.kind == "row" then
+      if line.kind == "row" or (not line.kind and type(line.tip) == "function") then
         if line.tip then
           local tip = _G.GameTooltip
           tip:SetOwner(row, "ANCHOR_RIGHT")
@@ -899,15 +900,28 @@ function UI.OpenDates(range, now, label, from)
   UI.Refresh()
 end
 
--- A range, a tab or a who choice. History and Records ignore an open session or dates (Records, like
--- History, spans every session), so choosing either closes it, and so does a new range.
+-- A zone's name from the game: an instance's saved name for a negative zone (E.Zone), else the
+-- map's; Unknown zone for zone 0 or a place it can't name.
+function UI.ZoneName(z)
+  if type(z) == "number" and z < 0 then return ns.Events.InstanceName(-z) or "Unknown zone" end
+  local cmap = ns.Events.api.C_Map
+  if z == 0 or type(cmap) ~= "table" then return "Unknown zone" end
+  local info = ns.Events.ask(cmap.GetMapInfo, z)
+  local name = type(info) == "table" and info.name
+  if type(name) == "string" and name ~= "" then return name end
+  return "Unknown zone"
+end
+
+-- A range, a tab or a who choice. History and every all-time tab (Records, Board) ignore an open
+-- session or dates, so choosing one closes it, and so does a new range.
 local function saveChoice(field, value)
   if field == "range" then
     local def = TABS[tabIndex(cur.tab)]
     if def and def.allTime and not cur.sessionID and not cur.at then return end
   end
   cur.logLimit = nil
-  if field == "range" or value == "history" or value == "records"
+  local chosen = field == "tab" and TABS[tabIndex(value)]
+  if field == "range" or value == "history" or (chosen and chosen.allTime)
     or (field == "tab" and cur.at and cur.at.tab and cur.at.tab ~= value) then
     cur.sessionID, cur.at = nil, nil
     UI.frame.list.scroll:SetVerticalScroll(0)
@@ -944,81 +958,120 @@ local function buttonRow(parent, items, x, y, w, field)
 end
 
 -- The bottom tab bar's template, by client (a missing template makes CreateFrame error, so no
--- guessing): the same picks BugSack makes. Without a known client, plain buttons.
+-- guessing). Without a known client, plain buttons.
+local MAINLINE_TAB, CLASSIC_TAB = "PanelTabButtonTemplate", "CharacterFrameTabButtonTemplate"
 local function tabTemplate()
   local interface = _G.GetBuildInfo and select(4, _G.GetBuildInfo())
   local client = interface and ns.Report and ns.Report.Client and ns.Report.Client(interface)
-  if client == "retail" or client == "forever" then return "PanelTabButtonTemplate" end
-  if client == "era" or client == "tbc" or client == "mists" then return "CharacterFrameTabButtonTemplate" end
+  if client == "retail" or client == "forever" then return MAINLINE_TAB end
+  if client == "era" or client == "tbc" or client == "mists" then return CLASSIC_TAB end
   return "UIPanelButtonTemplate"
 end
+
+-- The classic tab's own OnShow sizes it with padding 0, a floor of 36 on its label part and a cap of
+-- its parent's maxTabWidth, else 88 (Era and TBC: Classic/CharacterFrameTemplates.xml; Mists:
+-- Cata/CharacterFrameTemplates.xml).
+local CLASSIC_FLOOR, CLASSIC_CAP = 36, 88
+-- How far the last tab's art reaches past its right edge: the selected tab's end cap sits 8 px out on
+-- Retail and Forever; classic art ends at the edge, so 8 covers both.
+local TAB_OVERHANG = 8
+local TAB_MARGIN = 24
 
 -- Tabs hanging below the frame's bottom edge, named CofferFrameTab<i> so PanelTemplates_* find them.
 local function buildTabBar(f)
   local template = tabTemplate()
   local plain = template == "UIPanelButtonTemplate"
+  local inset = plain and 12 or 8
+  -- On Retail and Forever, PanelTemplates_SetNumTabs anchors each tab after the first TOPLEFT to the
+  -- one before's TOPRIGHT, 3 px on; Coffer sets that same anchor, so a tab has one and no conflict.
+  local gap = plain and 4 or (template == MAINLINE_TAB and 3 or -16)
   local out = {}
   for i, t in ipairs(TABS) do
     local b = _G.CreateFrame("Button", "CofferFrameTab" .. i, f, template)
     b:SetID(i)
     b:SetText(t.label)
-    if plain then b:SetSize(90, 22) end
+    if plain then
+      b:SetSize(90, 22)
+      b.natural = b:GetWidth()
+    end
     if i == 1 then
-      b:SetPoint("TOPLEFT", f, "BOTTOMLEFT", plain and 12 or 8, plain and -2 or 2)
+      b:SetPoint("TOPLEFT", f, "BOTTOMLEFT", inset, plain and -2 or 2)
+    elseif template == MAINLINE_TAB then
+      b:SetPoint("TOPLEFT", out[i - 1], "TOPRIGHT", gap, 0)
     else
-      b:SetPoint("LEFT", out[i - 1], "RIGHT", plain and 4 or (template == "PanelTabButtonTemplate" and -5 or -16), 0)
+      b:SetPoint("LEFT", out[i - 1], "RIGHT", gap, 0)
     end
     b:SetScript("OnClick", function() saveChoice("tab", t.key) end)
     b.value = t.key
     out[i] = b
   end
   -- The PanelTemplates_* functions work on the tab templates' textures; plain buttons have none.
-  f.tabTemplated = not plain
-  f.tabGap = plain and 4 or (template == "PanelTabButtonTemplate" and -5 or -16)
+  f.tabTemplate, f.tabTemplated = template, not plain
+  f.tabGap, f.tabInset = gap, inset
+  f.tabMinW = 0  -- the width the tabs need; set by sizeTabs on a templated client
   if not plain and _G.PanelTemplates_SetNumTabs then _G.PanelTemplates_SetNumTabs(f, #out) end
-  -- The template sizes a tab again each time it shows, reading the padding and the width limits from
-  -- its parent, so those fields are what fitTabs steers; padding 0 matches the call below.
+  -- The Mainline template sizes a tab again each time it shows, with its parent's tabPadding,
+  -- minTabWidth and maxTabWidth: padding 0 and no limits, as sizeTabs sizes it.
   if not plain then f.tabPadding = 0 end
-  if not plain and _G.PanelTemplates_TabResize then
-    for _, b in ipairs(out) do _G.PanelTemplates_TabResize(b, 0) end
-  end
-  for _, b in ipairs(out) do
-    b.natural = b:GetWidth()
-    -- What the tab is wider than its label: the end caps. A cap on the label has to leave room for it.
-    local label = b.Text or (b.GetFontString and b:GetFontString())
-    local kind = type(label)
-    local text = (kind == "table" or kind == "userdata") and label.GetStringWidth and label:GetStringWidth()
-    b.overhead = type(text) == "number" and math.max(0, b.natural - text) or 0
-  end
   -- Keep the tabs on screen with the window.
   if f.SetClampRectInsets then f:SetClampRectInsets(0, 0, 0, plain and -22 or -32) end
   return out
 end
 
--- When the tabs and the gaps between them are wider than the window less 24 px, every tab is
--- capped at an equal share; at a width where they fit again they go back to their own size. On a
--- templated client the cap goes through f.maxTabWidth, which the template reads again whenever it
--- resizes a tab (on every open); it limits the label alone, so the tab ends are taken off the share.
+-- How wide a tab's label is drawn, 0 when the client can't say.
+local function labelWidth(b)
+  local label = b.GetFontString and b:GetFontString()
+  local kind = type(label)
+  if kind ~= "table" and kind ~= "userdata" then
+    label = b.Text
+    kind = type(label)
+  end
+  local w = (kind == "table" or kind == "userdata") and label.GetStringWidth and label:GetStringWidth()
+  return type(w) == "number" and w or 0
+end
+
+-- A templated client's tabs never shrink: each is sized at its own width, its label whole, with the
+-- arguments the template's own OnShow uses, so the next open (or a display change) sizes it the same.
+-- On Retail and Forever that is padding 0 and no limits. A classic tab always gets the 36 floor and
+-- a cap of maxTabWidth or 88, so the cap is raised over a label wider than 88. Then f.tabMinW is the
+-- width the window needs to hold them: the first tab's inset, the tabs and the gaps (or overlaps)
+-- between them, the art past the last one and the margin.
+local function sizeTabs(f)
+  local tabs, resize = f.tabBar, _G.PanelTemplates_TabResize
+  local classic = f.tabTemplate == CLASSIC_TAB
+  local cap
+  if classic then
+    local widest = 0
+    for _, b in ipairs(tabs) do widest = math.max(widest, labelWidth(b)) end
+    if widest > CLASSIC_CAP then cap = math.ceil(widest) + 2 end
+  else
+    f.minTabWidth = nil
+  end
+  f.maxTabWidth = cap
+  local need = f.tabInset + f.tabGap * (#tabs - 1) + TAB_OVERHANG + TAB_MARGIN
+  for _, b in ipairs(tabs) do
+    if resize and classic then
+      resize(b, 0, nil, CLASSIC_FLOOR, cap or CLASSIC_CAP)
+    elseif resize then
+      resize(b, 0)
+    end
+    need = need + b:GetWidth()
+  end
+  f.tabMinW = math.ceil(need)
+end
+
+-- Plain buttons (a client without a tab template) share the width when they don't fit within the
+-- window less 24 px: each is capped at an equal share, and goes back to its own size where they fit
+-- again. A templated client's tabs keep their size; the window's minimum width holds them instead.
 local function fitTabs(f, width)
+  if f.tabTemplated then return end
   local tabs, gap = f.tabBar, f.tabGap
   local n = #tabs
   local natural = gap * (n - 1)
-  local overhead = 0
-  for _, b in ipairs(tabs) do
-    natural = natural + b.natural
-    overhead = math.max(overhead, b.overhead or 0)
-  end
-  local available = width - 24
+  for _, b in ipairs(tabs) do natural = natural + b.natural end
+  local available = width - TAB_MARGIN
   local share = natural > available and math.floor((available - gap * (n - 1)) / n) or nil
-  if f.tabTemplated then
-    local cap = share and math.max(1, share - overhead) or nil
-    f.maxTabWidth = cap
-    if _G.PanelTemplates_TabResize then
-      for _, b in ipairs(tabs) do _G.PanelTemplates_TabResize(b, 0, nil, nil, cap) end
-    end
-  else
-    for _, b in ipairs(tabs) do b:SetWidth(share or b.natural) end
-  end
+  for _, b in ipairs(tabs) do b:SetWidth(share or b.natural) end
 end
 
 local function placeCards(f, width)
@@ -1038,14 +1091,36 @@ local function screenSize()
   if p and p.GetWidth and p.GetHeight then return p:GetWidth(), p:GetHeight() end
 end
 
-local function setBounds(f, maxW, maxH)
+local function setBounds(f, minW, maxW, maxH)
   f:SetResizable(true)
   if f.SetResizeBounds then
-    f:SetResizeBounds(SIZE.minW, SIZE.minH, maxW, maxH)
+    f:SetResizeBounds(minW, SIZE.minH, maxW, maxH)
     return
   end
-  if f.SetMinResize then f:SetMinResize(SIZE.minW, SIZE.minH) end
+  if f.SetMinResize then f:SetMinResize(minW, SIZE.minH) end
   if f.SetMaxResize and maxW and maxH then f:SetMaxResize(maxW, maxH) end
+end
+
+-- The window's narrowest width: SIZE.minW, or wider where its tabs need it.
+local function minWidth(f)
+  return math.max(SIZE.minW, f.tabMinW or 0)
+end
+
+-- Measures a templated client's tabs, sets the narrowest width a drag stops at, and widens a window
+-- already narrower than that (a saved size, a reset), the screen still winning. Called when the
+-- window is built and each time it shows, never from OnSizeChanged (a width set there resizes the
+-- window again). Returns true when it widened the window.
+local function holdTabs(f)
+  if f.tabTemplated then sizeTabs(f) end
+  local minW = minWidth(f)
+  local maxW, maxH = screenSize()
+  setBounds(f, minW, maxW, maxH)
+  local width = f:GetWidth()
+  if width >= minW then return false end
+  local fit = UI.FitSize(width, f:GetHeight(), maxW, maxH, minW)
+  if fit <= width then return false end
+  f:SetWidth(fit)
+  return true
 end
 
 local function settingsAvailable()
@@ -1076,7 +1151,7 @@ local function build()
   local maxW, maxH = screenSize()
   local u = uiSaved()
   f:SetSize(UI.FitSize(u and u.w, u and u.h, maxW, maxH))
-  setBounds(f, maxW, maxH)
+  setBounds(f, SIZE.minW, maxW, maxH)
   f:SetFrameStrata("HIGH")
   f:SetToplevel(true)
   f:SetMovable(true)
@@ -1174,15 +1249,17 @@ local function build()
   for _, c in ipairs({ { "earned", "EARNED" }, { "spent", "SPENT" }, { "net", "CASH NET" }, { "perHour", "PER HOUR" } }) do
     f.cards[c[1]] = makeCard(body, c[1], c[2], 0, -58, 1, 46)
   end
-  placeCards(f, f:GetWidth())
   f.sub = body:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   f.sub:SetPoint("TOPLEFT", 14, -110)
   f.sub:SetPoint("RIGHT", -14, 0)
   f.sub:SetJustifyH("LEFT")
 
-  -- The tabs sit along the bottom edge; they all share the one list.
+  -- The tabs sit along the bottom edge; they all share the one list. Templated tabs set the window's
+  -- narrowest width, which may widen it, so the cards are placed after.
   f.tabBar = buildTabBar(f)
+  holdTabs(f)
   fitTabs(f, f:GetWidth())
+  placeCards(f, f:GetWidth())
   local line = body:CreateTexture(nil, "ARTWORK")
   line:SetPoint("TOPLEFT", 12, -122)
   line:SetPoint("TOPRIGHT", -12, -122)
@@ -1212,11 +1289,12 @@ local function build()
     if saved then saved.w, saved.h = f:GetWidth(), f:GetHeight() end
   end)
   f.grip = grip
-  f:SetScript("OnSizeChanged", function(self, width)
-    placeCards(self, width)
-    fitTabs(self, width)
-    self.list:Relayout(width - 48)
-  end)
+  local function layout(width)
+    placeCards(f, width)
+    fitTabs(f, width)
+    f.list:Relayout(width - 48)
+  end
+  f:SetScript("OnSizeChanged", function(_, width) layout(width) end)
   f.list:Relayout(f:GetWidth() - 48)
 
   -- Refresh while shown, throttled.
@@ -1233,7 +1311,19 @@ local function build()
   f:RegisterEvent("BAG_UPDATE_DELAYED")
   f:RegisterEvent("GET_ITEM_INFO_RECEIVED")
   f:SetScript("OnEvent", schedule)
-  f:SetScript("OnShow", function() UI.Refresh() end)
+  -- Each open measures the tabs again (their labels may not have been drawn when they were built),
+  -- widening the window where they need it.
+  f:SetScript("OnShow", function()
+    if holdTabs(f) then layout(f:GetWidth()) end
+    UI.Refresh()
+  end)
+  -- The window is built shown, so its OnShow first runs at the next open: measure once more a frame
+  -- from now, after it has been drawn.
+  if _G.C_Timer and _G.C_Timer.After then
+    _G.C_Timer.After(0, function()
+      if f:IsShown() and holdTabs(f) then layout(f:GetWidth()) end
+    end)
+  end
   return f
 end
 
@@ -1387,7 +1477,8 @@ function UI.Reset()
   cur.sessionID, cur.at = nil, nil
   cur.range, cur.who, cur.tab, cur.expanded = "session", "me", "earned", {}
   if UI.frame then
-    UI.frame:SetSize(UI.FitSize(nil, nil, screenSize()))
+    local maxW, maxH = screenSize()
+    UI.frame:SetSize(UI.FitSize(nil, nil, maxW, maxH, minWidth(UI.frame)))
     placeFrame(UI.frame)
     UI.Refresh()
   end

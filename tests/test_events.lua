@@ -193,7 +193,7 @@ test("events: looted herb added to tally with herbing origin and session", funct
   w:wait(0.2)
   w:add(765, 3)
   w:fire("LOOT_CLOSED")
-  eq(w:char().tally.bags[765], { { o = "herbing", n = 3, s = w:session().id, c = "Mainy-Realm" } })
+  eq(w:char().tally.bags[765], { { o = "herbing", n = 3, s = w:session().id, c = "Mainy-Realm", z = 1448 } })
 end)
 
 test("events: one stack gathered over midnight and sold counts on the day it is sold", function()
@@ -389,7 +389,7 @@ test("events: items mailed to alt keep origin", function()
   alt.hooks.TakeInboxItem(1, 1)
   alt:add(765, 3)
   alt:fire("MAIL_CLOSED")
-  eq(alt:char().tally.bags[765], { { o = "herbing", n = 3, s = mainSession, c = "Mainy-Realm" } })
+  eq(alt:char().tally.bags[765], { { o = "herbing", n = 3, s = mainSession, c = "Mainy-Realm", z = 1448 } })
   eq(w:db().transit["Alty-Realm"] and w:db().transit["Alty-Realm"][765], nil)
 end)
 
@@ -406,7 +406,7 @@ test("events: attaching and detaching mail items is not a pickup", function()
   w:add(765, 3)
   w:fire("MAIL_CLOSED")
   w:fire("BAG_UPDATE_DELAYED")
-  eq(w:char().tally.bags[765], { { o = "herbing", n = 3, s = w:session().id, c = "Mainy-Realm" } })
+  eq(w:char().tally.bags[765], { { o = "herbing", n = 3, s = w:session().id, c = "Mainy-Realm", z = 1448 } })
 end)
 
 test("events: quest reward item is quest", function()
@@ -1157,10 +1157,10 @@ test("events: failed send then successful retry moves exactly n into transit", f
   w.hooks.SendMail("Alty", "herbs", "")
   w:fire("MAIL_FAILED")
   eq(w:db().transit and w:db().transit["Alty-Realm"], nil, "nothing in transit after a failed send")
-  eq(w:char().tally.bags[765], { { o = "herbing", n = 3, s = sid, c = "Mainy-Realm" } })
+  eq(w:char().tally.bags[765], { { o = "herbing", n = 3, s = sid, c = "Mainy-Realm", z = 1448 } })
   w.hooks.SendMail("Alty", "herbs", "")
   w:fire("MAIL_SEND_SUCCESS")
-  eq(w:db().transit["Alty-Realm"][765], { { o = "herbing", n = 3, s = sid, c = "Mainy-Realm" } })
+  eq(w:db().transit["Alty-Realm"][765], { { o = "herbing", n = 3, s = sid, c = "Mainy-Realm", z = 1448 } })
   eq(w:char().tally.bags[765], nil)
 end)
 
@@ -1775,8 +1775,11 @@ end)
 test("events: probe names every cast and the loot line shows the last one", function()
   local w = new_world({ money = 0 })
   w.api.C_Spell = { GetSpellName = function(id) return id == 366252 and "Herbalism" or nil end }
+  local printed = {}
+  w.api.DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) printed[#printed + 1] = m end }
   w:login(); w.ns.state.probe = true
   w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", nil, 366252)
+  for _, m in ipairs(printed) do truthy(not m:find("cast 366252", 1, true), "a cast is saved, not printed: " .. m) end
   w.loot = { { id = 765, n = 1, guid = "GameObject-0-1" } }
   w:fire("LOOT_READY", false)
   local p = w:db().probe
@@ -2498,7 +2501,7 @@ test("warband items: herbs deposited by one character keep their origin for anot
   w:deposit(765, 5)
   w:fire("BANKFRAME_CLOSED")
   eq(w:char().tally.bags[765], nil, "the herbs left Mainy's tally")
-  eq(w:db().warband[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } })
+  eq(w:db().warband[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm", z = 1448 } })
 
   local b = new_world({ client = "retail", db = w:db(), name = "Banky", warband = w.warband, money = 0 })
   b:login()
@@ -2506,7 +2509,7 @@ test("warband items: herbs deposited by one character keep their origin for anot
   b:fire("BANKFRAME_OPENED")
   b:withdraw(765, 5)
   b:fire("BANKFRAME_CLOSED")
-  eq(b:char().tally.bags[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } })
+  eq(b:char().tally.bags[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm", z = 1448 } })
   eq(b:db().warband[765], nil, "the pool gave them up")
   b:fire("MERCHANT_SHOW")
   b:sell(765)
@@ -2535,7 +2538,7 @@ test("warband items: a reconcile drops pool items no longer there", function()
   w.warband[2] = { id = 2589, n = 3 }
   w:wait(60)
   w:fire("BANKFRAME_OPENED")
-  eq(w:db().warband[765], { { o = "herbing", n = 2, s = sid, c = "Mainy-Realm" } })
+  eq(w:db().warband[765], { { o = "herbing", n = 2, s = sid, c = "Mainy-Realm", z = 1448 } })
   eq(w:db().warband[2589][1].n, 3)
   eq(w:db().warband[2589][1].est, true, "what the pool never saw is a guess")
   eq(w:db().warbandCounts, { [765] = 2, [2589] = 3 })
@@ -2579,7 +2582,7 @@ test("warband items: a client without a warband bank keeps the bank as before", 
   eq(w:db().warbandCounts, nil)
   eq(w:char().bankCounts, {})
   eq(w:char().bagCounts, { [765] = 3 })
-  eq(w:char().tally.bags[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } })
+  eq(w:char().tally.bags[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm", z = 1448 } })
 end)
 
 test("warband items: moved between a character bank tab and the warband bank they keep their origin", function()
@@ -2595,10 +2598,10 @@ test("warband items: moved between a character bank tab and the warband bank the
   eq(w:char().bankCounts, { [765] = 5 })
   eq(poolHeld(w, 765), 0)
   w:move(765, 5, tab, wtab)        -- from the character bank into the warband bank
-  eq(w:db().warband[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } })
+  eq(w:db().warband[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm", z = 1448 } })
   eq(w:char().tally.bags[765], nil)
   w:move(765, 2, wtab, tab)        -- some back into the character bank
-  eq(w:char().tally.bags[765], { { o = "herbing", n = 2, s = sid, c = "Mainy-Realm" } })
+  eq(w:char().tally.bags[765], { { o = "herbing", n = 2, s = sid, c = "Mainy-Realm", z = 1448 } })
   eq(poolHeld(w, 765), 3)
   w:fire("BANKFRAME_CLOSED")
 end)
@@ -2645,7 +2648,7 @@ test("classic bank: items in the bank and its first bag stay in the tally", func
     w:add(2589, 1)                 -- a bag update with nothing open: the tally is reconciled
     eq(w:char().bankCounts, { [765] = 5 }, c)
     eq(w:char().bagCounts[765], nil, c)
-    eq(w:char().tally.bags[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } }, c)
+    eq(w:char().tally.bags[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm", z = 1448 } }, c)
   end
 end)
 
@@ -2731,7 +2734,7 @@ test("bags: a read while the world loads is not a loss and picks nothing up agai
       reload()
       w:wait(1)
       w:fire("BAG_UPDATE_DELAYED")
-      local herb = { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } }
+      local herb = { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm", z = 1448 } }
       eq(w:char().tally.bags[765], herb, label)
       eq(w:char().bagCounts[765], 5, label)
       settle(w)                    -- the window over: its timer reads the bags again
@@ -2753,13 +2756,13 @@ test("bags: right after a loading screen a pickup counts at once and a real loss
   w:fire("PLAYER_LEAVING_WORLD")
   w:fire("PLAYER_ENTERING_WORLD", false, false)
   herbs(w, 1)                      -- looted straight away: more than ever seen, a pickup
-  eq(w:char().tally.bags[765], { { o = "herbing", n = 6, s = sid, c = "Mainy-Realm" } })
+  eq(w:char().tally.bags[765], { { o = "herbing", n = 6, s = sid, c = "Mainy-Realm", z = 1448 } })
   w:remove(765, 2)                 -- used straight away: held until the window ends
   eq(w:char().bagCounts[765], 6, "held")
   eq(w:char().tally.bags[765][1].n, 6, "held")
   settle(w)                        -- the timer's read: a real loss
   eq(w:char().bagCounts[765], 4)
-  eq(w:char().tally.bags[765], { { o = "herbing", n = 4, s = sid, c = "Mainy-Realm" } })
+  eq(w:char().tally.bags[765], { { o = "herbing", n = 4, s = sid, c = "Mainy-Realm", z = 1448 } })
 end)
 
 test("bags: an unloaded read long after a loading screen is taken as it is", function()
@@ -2809,7 +2812,7 @@ test("warband items: a move the client shows in two bank updates keeps its origi
     w:login()
     herbs(w, 5)
     local sid = w:session().id
-    local herb = { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } }
+    local herb = { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm", z = 1448 } }
     settle(w)
     w:fire("BANKFRAME_OPENED")
     depositTwice(w, first)
@@ -2882,7 +2885,7 @@ test("bags: inside the settling window an item that leaves and comes back is not
   herbs(w, 5)
   w:add(2589, 3)                   -- the bags never read empty below
   local sid = w:session().id
-  local herb = { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } }
+  local herb = { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm", z = 1448 } }
   w:wait(60)
   w:fire("PLAYER_LEAVING_WORLD")
   w:fire("PLAYER_ENTERING_WORLD", false, false)
@@ -2903,7 +2906,7 @@ test("bags: an unloaded read at entering world, then the loaded one, doubles not
   w:login()
   herbs(w, 5)
   local sid = w:session().id
-  local herb = { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } }
+  local herb = { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm", z = 1448 } }
   w:wait(60)
   w:fire("PLAYER_LEAVING_WORLD")
   local reload = unload(w, "items")
@@ -2934,7 +2937,7 @@ test("bags: the timer's read after the window takes bags that loaded with no bag
   w:remove(765, 2, false)          -- the bags load with two really gone, and no update says so
   settle(w)
   eq(w:char().bagCounts[765], 3, "read by the timer")
-  eq(w:char().tally.bags[765], { { o = "herbing", n = 3, s = sid, c = "Mainy-Realm" } })
+  eq(w:char().tally.bags[765], { { o = "herbing", n = 3, s = sid, c = "Mainy-Realm", z = 1448 } })
 end)
 
 test("bags: a partial read in the window (every slot, some items missing) picks nothing up again", function()
@@ -2957,7 +2960,7 @@ test("bags: a partial read in the window (every slot, some items missing) picks 
   w.bag[slot] = saved
   w:wait(1)
   w:fire("BAG_UPDATE_DELAYED")
-  local herb = { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } }
+  local herb = { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm", z = 1448 } }
   eq(w:char().tally.bags[765], herb, "inside the window")
   settle(w)
   eq(w:char().tally.bags[765], herb, "after the window")
@@ -2984,7 +2987,7 @@ test("bags: the bank opened and closed in the window before the bags load picks 
   w.containers[1] = one
   w:wait(1)
   w:fire("BAG_UPDATE_DELAYED")
-  local herb = { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } }
+  local herb = { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm", z = 1448 } }
   eq(w:char().tally.bags[765], herb, "inside the window")
   settle(w)
   eq(w:char().tally.bags[765], herb, "after the window")
@@ -3052,8 +3055,8 @@ test("warband items: a second character's deposit shown warband side first keeps
   b:remove(765, 5)
   b:fire("BANKFRAME_CLOSED")
   eq(b:db().warband[765], {
-    { o = "herbing", n = 5, s = sidA, c = "Mainy-Realm" },
-    { o = "herbing", n = 5, s = sidB, c = "Banky-Realm" },
+    { o = "herbing", n = 5, s = sidA, c = "Mainy-Realm", z = 1448 },
+    { o = "herbing", n = 5, s = sidB, c = "Banky-Realm", z = 1448 },
   })
 end)
 
@@ -3083,7 +3086,7 @@ test("warband items: a withdrawal just after the warband bank loads keeps its or
   w:fire("BANKFRAME_CLOSED")
   w:wait(10)
   w:add(2589, 1)                   -- a quiet bag update: the tally is reconciled
-  eq(w:char().tally.bags[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } })
+  eq(w:char().tally.bags[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm", z = 1448 } })
   eq(w:db().warband[765], nil)
 end)
 
@@ -3103,7 +3106,7 @@ test("warband items: a deposit shown bags side first just after the warband bank
   w:remove(765, 3)                 -- the bags side
   w.warband[1].n = 8; w:fire("BAG_UPDATE_DELAYED") -- the warband side
   w:fire("BANKFRAME_CLOSED")
-  eq(w:db().warband[765], { { o = "herbing", n = 8, s = sid, c = "Mainy-Realm" } })
+  eq(w:db().warband[765], { { o = "herbing", n = 8, s = sid, c = "Mainy-Realm", z = 1448 } })
   eq(w:char().tally.bags[765], nil)
 end)
 
@@ -3144,7 +3147,7 @@ test("bank: a deposit into the character bank inside the settling window keeps i
     w:fire("BANKFRAME_CLOSED")
     settle(w)
     eq(w:char().bankCounts, { [765] = 5 }, c)
-    eq(w:char().tally.bags[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } }, c)
+    eq(w:char().tally.bags[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm", z = 1448 } }, c)
   end
 end)
 
@@ -3159,7 +3162,7 @@ test("warband items: a deposit inside the settling window goes into the pool", f
   w:wait(1)
   w:fire("BANKFRAME_CLOSED")
   settle(w)
-  eq(w:db().warband[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } })
+  eq(w:db().warband[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm", z = 1448 } })
   eq(w:char().tally.bags[765], nil)
 end)
 
@@ -3177,11 +3180,11 @@ test("warband items: a deposit shown in two reads inside the settling window kee
   eq(w:char().bagCounts[765], 5, "skipped")
   w.warband[1] = { id = 765, n = 5 }; w:fire("BAG_UPDATE_DELAYED") -- the warband side
   truthy(probeHas(w, "bank: settling, 32 slots, 0 items, 0 fewer than last seen: taken"), "taken")
-  eq(w:db().warband[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } })
+  eq(w:db().warband[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm", z = 1448 } })
   eq(w:char().tally.bags[765], nil)
   w:fire("BANKFRAME_CLOSED")
   settle(w)
-  eq(w:db().warband[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } })
+  eq(w:db().warband[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm", z = 1448 } })
 end)
 
 test("bags: entering world picks nothing up; what grew while Coffer was off is guessed after the window", function()
@@ -3207,7 +3210,7 @@ test("bags: entering world picks nothing up; what grew while Coffer was off is g
   settle(again)
   eq(tagged(), false, "after the window")
   eq(again:char().tally.bags[765], {
-    { o = "herbing", n = 3, s = sid, c = "Mainy-Realm" },
+    { o = "herbing", n = 3, s = sid, c = "Mainy-Realm", z = 1448 },
     { o = "herbing", n = 2, est = true },
   })
 end)
@@ -3242,7 +3245,7 @@ test("warband items: inside the settling window a move shown in two reads keeps 
     w:login()
     herbs(w, 5)
     local sid = w:session().id
-    local herb = { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } }
+    local herb = { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm", z = 1448 } }
     w:wait(2)
     w:fire("BANKFRAME_OPENED")
     depositTwice(w, first)
@@ -3285,8 +3288,8 @@ test("warband items: in the settling window a warband-first deposit onto a pool 
   b:fire("BANKFRAME_CLOSED")
   settle(b)
   eq(b:db().warband[765], {
-    { o = "herbing", n = 5, s = sidA, c = "Mainy-Realm" },
-    { o = "herbing", n = 5, s = sidB, c = "Banky-Realm" },
+    { o = "herbing", n = 5, s = sidA, c = "Mainy-Realm", z = 1448 },
+    { o = "herbing", n = 5, s = sidB, c = "Banky-Realm", z = 1448 },
   })
   eq(b:char().tally.bags[765], nil)
 end)
@@ -3310,7 +3313,7 @@ test("bank: inside the settling window, after a move shown in two reads, later m
   settle(w)
   eq(w:char().bankCounts, { [2589] = 3 })
   eq(w:char().tally.bags[2589], cloth, "the cloth keeps its origin")
-  eq(w:db().warband[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm" } })
+  eq(w:db().warband[765], { { o = "herbing", n = 5, s = sid, c = "Mainy-Realm", z = 1448 } })
 end)
 
 test("events: the first load seeds the sales list from the log once", function()
@@ -3380,4 +3383,112 @@ test("events: a missing balance is not saved", function()
   w.warbandMoney = nil
   w:login()
   eq(w:db().warbandGold, nil)
+end)
+
+test("probe: a quiet line is saved without printing, and the save keeps the newest 20000", function()
+  local w = new_world()
+  local printed = {}
+  w.api.DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) printed[#printed + 1] = m end }
+  w:login()
+  w.ns.state.probe = true
+  local E = w.ns.Events
+  E.probe("said aloud")
+  E.probe("kept quiet", true)
+  eq(#printed, 1)
+  truthy(printed[1]:find("said aloud", 1, true), printed[1])
+  truthy(probeHas(w, "said aloud"), "the printed line is saved too")
+  truthy(probeHas(w, "kept quiet"), "the quiet line is saved")
+  for i = 1, 20000 do E.probe("line " .. i, true) end
+  local p = w:db().probe
+  eq(#p, 20000)
+  truthy(p[1]:find("line 1$"), p[1])
+  truthy(p[20000]:find("line 20000$"), p[20000])
+  eq(#printed, 1, "none of them printed")
+end)
+
+test("probe: entering the world names the character and says whether the farming clock was kept or restarted", function()
+  local w = new_world()
+  local printed = {}
+  w.api.DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) printed[#printed + 1] = m end }
+  w:login()
+  w.ns.state.probe = true
+  w:fire("PLAYER_ENTERING_WORLD", false, false)
+  truthy(probeHas(w, "world: Mainy-Realm login false reload false, clock kept"), "a loading screen")
+  w:fire("PLAYER_ENTERING_WORLD", false, true)
+  truthy(probeHas(w, "world: Mainy-Realm login false reload true, clock restarted"), "a reload")
+  w:fire("PLAYER_ENTERING_WORLD", true, false)
+  truthy(probeHas(w, "world: Mainy-Realm login true reload false, clock restarted"), "a login")
+  local seen = 0
+  for _, m in ipairs(printed) do if m:find("world: Mainy-Realm login", 1, true) then seen = seen + 1 end end
+  eq(seen, 3, "each one printed")
+end)
+
+-- A world for one character on the account whose save is db (nil: a new one), on Forever, with
+-- what it prints collected in w.printed.
+local function probeWorld(db, name)
+  local w = new_world({ client = "forever", db = db, name = name })
+  w.api.GetBuildInfo = function() return "x", "1", "d", 16001 end
+  w.printed = {}
+  w.api.DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) w.printed[#w.printed + 1] = m end }
+  return w
+end
+
+local function saidOn(w)
+  local n = 0
+  for _, m in ipairs(w.printed) do if m == "Coffer probe: on" then n = n + 1 end end
+  return n
+end
+
+test("probe: switched on, it stays on across a login and a reload and names the character each time", function()
+  local w = probeWorld()
+  w:login()
+  eq(w.ns.state.probe, false)
+  w.ns.Events.Slash("probe")
+  eq(w:db().probeOn, true, "saved on")
+  eq(saidOn(w), 1)
+  truthy(probeHas(w, "on: Mainy-Realm (forever)"), "the on line names the character and the client")
+  -- Another character logs in on the account: a fresh copy of the addon with the same save.
+  local alt = probeWorld(w:db(), "Bob")
+  alt:login()
+  eq(alt.ns.state.probe, true, "on again after the login")
+  eq(saidOn(alt), 1, "said once")
+  truthy(probeHas(alt, "on: Bob-Realm (forever)"), "the on line names the new character")
+  truthy(probeHas(alt, "world: Bob-Realm login true reload false, clock restarted"), "the login's world line")
+  -- A reload: a fresh copy again.
+  local re = probeWorld(w:db(), "Bob")
+  re:fire("ADDON_LOADED", "Coffer")
+  re:fire("PLAYER_ENTERING_WORLD", false, true)
+  eq(re.ns.state.probe, true, "on again after the reload")
+  eq(saidOn(re), 1)
+  truthy(probeHas(re, "world: Bob-Realm login false reload true, clock restarted"), "the reload's world line")
+  -- A loading screen keeps it on without saying so again.
+  re:fire("PLAYER_ENTERING_WORLD", false, false)
+  eq(saidOn(re), 1)
+  truthy(probeHas(re, "world: Bob-Realm login false reload false, clock kept"), "the loading screen's world line")
+end)
+
+test("probe: switched off, it saves off and stays off at the next login", function()
+  local w = probeWorld()
+  w:login()
+  w.ns.Events.Slash("probe")
+  w.ns.Events.Slash("probe")
+  eq(w.ns.state.probe, false)
+  eq(w:db().probeOn, false, "saved off")
+  eq(w.printed[#w.printed], "Coffer probe: off")
+  local count = #w:db().probe
+  local alt = probeWorld(w:db(), "Bob")
+  alt:login()
+  eq(alt.ns.state.probe, false)
+  eq(saidOn(alt), 0)
+  eq(#alt:db().probe, count, "nothing saved")
+end)
+
+test("probe: each saved line starts with the date and the time", function()
+  local w = new_world()
+  w.api.date = function(fmt) if fmt == "%m/%d %H:%M:%S " then return "12/19 15:20:01 " end end
+  w:login()
+  w.ns.state.probe = true
+  w.ns.Events.probe("hello", true)
+  local p = w:db().probe
+  eq(p[#p], "12/19 15:20:01 hello")
 end)

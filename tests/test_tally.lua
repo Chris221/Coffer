@@ -138,3 +138,13 @@ test("tally: entries with different fixes don't merge", function()
   T.Add(c, 2589, { o = "mob", n = 3, s = 1, c = "Me-R", fx = { o = "herbing", est = true } })
   eq(#c.tally.bags[2589], 2)
 end)
+
+test("tally: entries in different zones stay apart", function()
+  local c = {}
+  T.Add(c, 765, { o = "herbing", n = 2, s = 1, c = "A", z = 1448 })
+  T.Add(c, 765, { o = "herbing", n = 3, s = 1, c = "A", z = 1440 })
+  eq(#c.tally.bags[765], 2)
+  T.Add(c, 765, { o = "herbing", n = 1, s = 1, c = "A", z = 1440 })
+  eq(c.tally.bags[765], { { o = "herbing", n = 2, s = 1, c = "A", z = 1448 },
+    { o = "herbing", n = 4, s = 1, c = "A", z = 1440 } })
+end)

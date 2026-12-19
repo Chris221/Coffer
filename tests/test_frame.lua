@@ -1184,83 +1184,6 @@ test("frame: the tabs fit the window at its smallest", function()
   end)
 end)
 
--- The game's PanelTemplates_TabResize: sides are the two end caps (10 each here); the label is 6 a
--- character; maxWidth caps the label part only; an absolute size wins.
-local function tabResizeStub()
-  return function(tab, padding, absoluteSize, minWidth, maxWidth)
-    local sides = 2 * tab.Left:GetWidth()
-    local text = tab.Text:GetStringWidth()
-    local width
-    if absoluteSize then
-      width = absoluteSize - sides
-    else
-      width = text + (padding or 24)
-      if maxWidth and width > maxWidth then width = maxWidth + (padding or 24) end
-      if minWidth and width < minWidth then width = minWidth end
-    end
-    tab:SetWidth(width + sides)
-  end
-end
-
--- Tabs the way the game builds them: end caps and a label to measure.
-local function templatedFrames(gf)
-  return function(kind, name, parent, template)
-    local b = gf(kind, name, parent, template)
-    if template and template:find("Tab", 1, true) then
-      b.Left = { GetWidth = function() return 10 end }
-      b.Text = { GetStringWidth = function() return 6 * #(b.text or "") end }
-    end
-    return b
-  end
-end
-
-for _, case in ipairs({ { "Retail", 120107, 5 }, { "Era", 11509, 16 } }) do
-  test("frame: the tabs fit the window on a templated client (" .. case[1] .. ") and keep fitting on reopen", function()
-    local resize = tabResizeStub()
-    local extra = {
-      GetBuildInfo = function() return "x", "1", "d", case[2] end,
-      PanelTemplates_SetNumTabs = function() end,
-      PanelTemplates_TabResize = resize,
-      CreateFrame = templatedFrames(S.GLOBALS.CreateFrame),
-    }
-    withFrameApi(function()
-      local w = new_world({ money = 1000 })
-      w:login()
-      load_addon(w.ns, "Coffer/Query.lua")
-      load_addon(w.ns, "Coffer/UI.lua")
-      local UI = w.ns.UI
-      for i = 4, 8 do UI.AddTab({ key = "t" .. i, label = "Tab number " .. i, lines = function() return {} end }) end
-      UI.Toggle()
-      local f = UI.frame
-      local gap = -case[3]
-      local function span()
-        local sum = gap * (#f.tabBar - 1)
-        for _, b in ipairs(f.tabBar) do sum = sum + b:GetWidth() end
-        return sum
-      end
-      -- The stub frame answers any unset field with a function; the game answers nil.
-      local function reopen(b)
-        resize(b, rawget(f, "tabPadding"), nil, rawget(f, "minTabWidth"), rawget(f, "maxTabWidth"))
-      end
-      local natural = {}
-      for i, b in ipairs(f.tabBar) do natural[i] = b.natural end
-      f:SetSize(520, 400)
-      f.scripts.OnSizeChanged(f, 520, 400)
-      truthy(span() <= 496, "tabs span " .. span())
-      local fitted = {}
-      for i, b in ipairs(f.tabBar) do fitted[i] = b:GetWidth() end
-      -- The template sizes the tab again each time the window shows, from the parent's fields.
-      for _, b in ipairs(f.tabBar) do reopen(b) end
-      for i, b in ipairs(f.tabBar) do eq(b:GetWidth(), fitted[i], "tab " .. i .. " after a reopen") end
-      f:SetSize(1400, 400)
-      f.scripts.OnSizeChanged(f, 1400, 400)
-      for i, b in ipairs(f.tabBar) do eq(b:GetWidth(), natural[i], "tab " .. i .. " widened back") end
-      for _, b in ipairs(f.tabBar) do reopen(b) end
-      for i, b in ipairs(f.tabBar) do eq(b:GetWidth(), natural[i], "tab " .. i .. " after a reopen, wide") end
-    end, extra)
-  end)
-end
-
 test("frame: clicking the best session opens it, and Back returns to Records", function()
   recordsWorld(function(w, UI, d, s)
     local line = recordLine(UI, "Best session")
@@ -1527,4 +1450,485 @@ test("frame: a record with no data shows a dash", function()
       eq(recordLine(UI, label).right, "-")
     end
   end, { time = worldTime(function() return w end) })
+end)
+
+-- The Board tab.
+local function loadBoard(w)
+  local UI = loadRecords(w)
+  load_addon(w.ns, "Coffer/Farm.lua")
+  load_addon(w.ns, "Coffer/Board.lua")
+  load_addon(w.ns, "Coffer/BoardTab.lua")
+  return UI
+end
+
+-- Herb n Silverleaf from a node: the cast, its loot window, the herbs in the bag.
+local function herbNode(w, n)
+  w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 2366)
+  w:wait(0.3)
+  w.loot = { { id = 765, n = n, guid = "GameObject-0-1-2-3-4-5" } }
+  w:fire("LOOT_READY", false)
+  w:fire("LOOT_OPENED", false)
+  w:wait(0.2)
+  w:add(765, n)
+  w:fire("LOOT_CLOSED")
+end
+
+-- `times` nodes of n herbs, 2 minutes apart.
+local function herbRun(w, times, n)
+  for i = 1, times do
+    if i > 1 then w:wait(120) end
+    herbNode(w, n)
+  end
+end
+
+-- A world where this character (Mainy) herbed 18 nodes 2 minutes apart and sold the herbs to a
+-- vendor, then Bob (a second world on the same saved data) logged in and herbed opts.bob nodes (3:
+-- under 30 minutes) and kept them. The Board tab is open. opts.empty: nobody farmed. opts.extra:
+-- more globals for withFrameApi.
+local function boardWorld(fn, opts)
+  opts = opts or {}
+  local w
+  local extra = { time = worldTime(function() return w end) }
+  for k, v in pairs(opts.extra or {}) do extra[k] = v end
+  withFrameApi(function()
+    w = new_world({ money = 5000 })
+    w:login()
+    if not opts.empty then
+      herbRun(w, 18, 3)
+      w:fire("MERCHANT_SHOW")
+      w:sell(765)
+      w:fire("MERCHANT_CLOSED")
+      local bob = new_world({ db = w:db(), name = "Bob" })
+      bob:login()
+      herbRun(bob, opts.bob or 3, 2)
+    end
+    local UI = loadBoard(w)
+    if opts.before then opts.before(w, UI) end  -- before the window is built
+    UI.Toggle()
+    UI.state.tab = "board"
+    UI.Refresh()
+    fn(w, UI, w:db())
+  end, extra)
+end
+
+-- The shown line whose text (colour codes aside) holds `text`, and its row.
+local function boardLine(UI, text)
+  for _, r in ipairs(logRows(UI)) do
+    if plainText(r.line):find(text, 1, true) then return r.line, r end
+  end
+end
+
+local function plainOf(text)
+  return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+end
+
+-- The words a line shows: colour codes and inline textures (|T...|t) aside.
+local function visibleText(line)
+  return (plainText(line):gsub("|T.-|t", ""):gsub("%s+$", ""))
+end
+local ARROW = "|TInterface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up:0|t"
+
+test("frame: the Board tab ranks your characters", function()
+  boardWorld(function(w, UI, d)
+    local Board = w.ns.Board
+    eq(UI.frame.tabBar[8]:GetText(), "Board")
+    local rows = logRows(UI)
+    eq(#rows, 3, "the picker, Mainy and Bob")
+    local picker = rows[1]
+    eq(visibleText(picker.line), "Activity: Herbing")
+    eq(picker.line.text, "Activity: Herbing " .. ARROW, "a dropdown's down arrow after the activity")
+    eq(picker.money:GetText(), "last 30 days")
+    local ranked = Board.Rows(Board.Own(d, w.api.time(), w:key()), "herbing")
+    local top = ranked[1]
+    truthy(top.perHour > 0, "the sale counts")
+    local mainy, mainyRow = boardLine(UI, "Mainy")
+    truthy(mainy, "a Mainy line")
+    eq(plainText(mainy), "1. Mainy  lvl 60  Felwood  (you)")
+    local want = UI.Coin(top.perHour) .. "/h"
+    eq(mainyRow.money:GetText():sub(1, #want), want)
+    eq(mainyRow.money:GetText(), want .. " · " .. UI.Duration(top.sec))
+    local tip = tipText(mainy)
+    truthy(tip:find("Felwood  " .. UI.Coin(top.perHour) .. "/h  " .. UI.Duration(top.sec), 1, true), tip)
+    local bob = boardLine(UI, "Bob")
+    truthy(bob, "a Bob line")
+    eq(bob.kind, nil, "greyed")
+    eq(bob.text, "Bob  Felwood  under 30 min")
+    -- Hovering a greyed line lists its zones too, so you can see where the time went.
+    local said = {}
+    _G.GameTooltip = setmetatable({
+      SetText = function(_, t) said[#said + 1] = t end,
+      AddLine = function(_, t) said[#said + 1] = t end,
+    }, { __index = function() return function() end end })
+    local _, bobRow = boardLine(UI, "Bob")
+    bobRow.scripts.OnEnter(bobRow)
+    local bobTip = table.concat(said, "\n")
+    truthy(bobTip:find("Bob  Felwood  under 30 min", 1, true), bobTip)
+    truthy(bobTip:find("\nFelwood  ", 1, true), bobTip)
+    -- The board ranks all your characters whatever the character picker says.
+    UI.state.who = "all"
+    UI.Refresh()
+    eq(#logRows(UI), 3)
+    UI.state.who = "Bob-Realm"
+    UI.Refresh()
+    eq(plainText(logRows(UI)[2].line), "1. Mainy  lvl 60  Felwood  (you)")
+  end)
+end)
+
+test("frame: the activity picker switches the board", function()
+  boardWorld(function(w, UI, d)
+    local row = logRows(UI)[1]
+    row.scripts.OnMouseUp(row)
+    truthy(UI.FixMenu:IsShown(), "the picker is open")
+    local shown = {}
+    for _, b in ipairs(UI.FixMenu.buttons) do
+      if b:IsShown() then shown[#shown + 1] = b end
+    end
+    local names = {}
+    for i, b in ipairs(shown) do names[i] = plainOf(b:GetText()) end
+    eq(names, { "Herbing", "Mining", "Skinning", "Fishing", "Mob drops" })
+    for i, b in ipairs(shown) do
+      eq(b:GetText():find("|cffffd100", 1, true) ~= nil, i == 1, names[i] .. " marked current")
+    end
+    pickButton(UI, "Mining").scripts.OnClick()
+    eq(d.ui.boardActivity, "mining")
+    eq(UI.FixMenu:IsShown(), false)
+    local rows = logRows(UI)
+    eq(#rows, 2)
+    eq(visibleText(rows[1].line), "Activity: Mining")
+    eq(rows[2].line.kind, nil)
+    eq(rows[2].line.text, "No one on the board for Mining yet.")
+    -- Reopened, Mining is the one marked; an unknown saved activity falls back to Herbing.
+    rows[1].scripts.OnMouseUp(rows[1])
+    truthy(pickButton(UI, "Mining"):GetText():find("|cffffd100", 1, true), "Mining marked current")
+    UI.FixMenu.catcher.scripts.OnClick()
+    d.ui.boardActivity = "questing"
+    UI.Refresh()
+    eq(visibleText(logRows(UI)[1].line), "Activity: Herbing")
+    eq(#logRows(UI), 3)
+  end)
+end)
+
+test("frame: the Board greys the range buttons", function()
+  boardWorld(function(w, UI)
+    for _, b in ipairs(UI.frame.tabs) do eq(b.disabled == true, b.value ~= "all", b.value) end
+    UI.state.tab = "log"
+    UI.Refresh()
+    for _, b in ipairs(UI.frame.tabs) do eq(b.disabled, false, b.value) end
+  end)
+end)
+
+-- Drag the window's corner to `width`: it stops at the narrowest width the window allows (the stub
+-- keeps the bounds the code set but doesn't enforce them). Returns the width it stopped at.
+local function drag(f, width)
+  local bounds = f.calls.SetResizeBounds or f.calls.SetMinResize
+  width = math.max(width, bounds and bounds[1] or 0)
+  f:SetSize(width, 400)
+  f.scripts.OnSizeChanged(f, width, 400)
+  return width
+end
+
+test("frame: eight plain tabs share the window at its smallest", function()
+  boardWorld(function(w, UI)
+    local f = UI.frame
+    eq(#f.tabBar, 8)
+    eq(UI.SIZE.minW, 520)
+    eq(f.tabTemplated, false)
+    local function rightEdge()
+      local x = f.tabBar[1].anchor.x
+      for i, b in ipairs(f.tabBar) do x = x + b:GetWidth() + (i > 1 and 4 or 0) end
+      return x
+    end
+    eq(drag(f, 300), UI.SIZE.minW)
+    for _, b in ipairs(f.tabBar) do eq(b:GetWidth(), 58) end
+    truthy(rightEdge() <= UI.SIZE.minW - 12, "last tab ends at " .. rightEdge())
+    drag(f, 900)
+    for _, b in ipairs(f.tabBar) do eq(b:GetWidth(), 90) end
+  end)
+end)
+
+-- The game's two tab templates, modelled here (their behaviour, in this file's own code) and keyed
+-- by template name. A label measures tabChar px a character (6, as the stub's font strings do).
+--   Mainline (Retail, Forever: PanelTabButtonTemplate): end caps 35 and 37 px, their atlas sizes. A
+--     tab is its label + 20 + padding; a maxWidth caps the whole tab, and then no floor applies;
+--     otherwise the tab is at least minWidth, else the two end caps. The selected tab's right cap
+--     reaches 8 px past its edge. Each show sizes it again from the parent's tabPadding, minTabWidth
+--     and maxTabWidth. The tab joins its parent's Tabs list, and PanelTemplates_SetNumTabs anchors
+--     tabs 2..n TOPLEFT to the previous tab's TOPRIGHT, 3 px on.
+--   Classic (Era, TBC, Mists: CharacterFrameTabButtonTemplate): an end cap of 20 px each side. The
+--     label part is the label + padding (24 with none); over a maxWidth it is maxWidth + padding;
+--     then it is at least minWidth. The tab is that and both caps, and its art ends at its edge.
+--     Each show sizes it with padding 0, a floor of 36 and the parent's maxTabWidth, else 88.
+--     PanelTemplates_SetNumTabs only counts the tabs.
+local tabChar = 6
+local function labelOf(b) return tabChar * #(rawget(b, "text") or "") end
+
+local TAB_MODELS = {
+  PanelTabButtonTemplate = {
+    caps = { 35, 37 }, overhang = 8, list = true,
+    resize = function(tab, padding, absoluteSize, minWidth, maxWidth)
+      local sides = tab.Left:GetWidth() + tab.Right:GetWidth()
+      local width = labelOf(tab) + 20 + (padding or 0)
+      minWidth = minWidth or sides
+      if absoluteSize then
+        width = math.max(absoluteSize, sides)
+      elseif maxWidth and width > maxWidth then
+        width = maxWidth
+      elseif width < minWidth then
+        width = minWidth
+      end
+      tab:SetWidth(width)
+    end,
+    -- The stub frame answers an unset field with a function; the game answers nil.
+    show = function(m, tab, parent)
+      m.resize(tab, rawget(parent, "tabPadding"), nil, rawget(parent, "minTabWidth"), rawget(parent, "maxTabWidth"))
+    end,
+    natural = function(tab) return math.max(labelOf(tab) + 20, 35 + 37) end,
+  },
+  CharacterFrameTabButtonTemplate = {
+    caps = { 20, 20 }, overhang = 0,
+    resize = function(tab, padding, absoluteSize, minWidth, maxWidth)
+      local sides = 2 * tab.Left:GetWidth()
+      if absoluteSize then return tab:SetWidth(math.max(absoluteSize, sides)) end
+      local width = labelOf(tab) + (padding or 24)
+      if maxWidth and width > maxWidth then width = maxWidth + (padding or 24) end
+      if minWidth and width < minWidth then width = minWidth end
+      tab:SetWidth(width + sides)
+    end,
+    show = function(m, tab, parent) m.resize(tab, 0, nil, 36, rawget(parent, "maxTabWidth") or 88) end,
+    natural = function(tab) return math.max(labelOf(tab), 36) + 40 end,
+  },
+}
+
+-- Tabs the way each template builds them: end caps and a label to measure. The Mainline template
+-- names its label Text and adds the tab to its parent's Tabs; both give the label as the button's
+-- font string.
+local function templatedFrames(gf)
+  return function(kind, name, parent, template)
+    local b = gf(kind, name, parent, template)
+    local m = template and TAB_MODELS[template]
+    if m then
+      b.model, b.tabParent = m, parent
+      b.Left = { GetWidth = function() return m.caps[1] end }
+      b.Right = { GetWidth = function() return m.caps[2] end }
+      local label = { GetStringWidth = function() return labelOf(b) end, SetWidth = function() end }
+      b.GetFontString = function() return label end
+      if template == "PanelTabButtonTemplate" then b.Text = label end
+      if m.list then
+        local tabs = rawget(parent, "Tabs") or {}
+        rawset(parent, "Tabs", tabs)
+        tabs[#tabs + 1] = b
+      end
+    end
+    return b
+  end
+end
+
+-- PanelTemplates_SetNumTabs: on Mainline it also anchors tabs 2..n to the one before, 3 px on (its
+-- tabs are in the parent's Tabs list); on classic it only counts them.
+local function setNumTabs(frame, n)
+  frame.numTabs = n
+  local tabs = rawget(frame, "Tabs")
+  if not tabs then return end
+  for i = 2, n do tabs[i]:SetPoint("TOPLEFT", tabs[i - 1], "TOPRIGHT", 3, 0) end
+end
+
+local function templatedClient(interface)
+  return { extra = {
+    GetBuildInfo = function() return "x", "1", "d", interface end,
+    PanelTemplates_SetNumTabs = setNumTabs,
+    PanelTemplates_TabResize = function(tab, ...) return tab.model.resize(tab, ...) end,
+    CreateFrame = templatedFrames(S.GLOBALS.CreateFrame),
+  } }
+end
+
+-- The anchor that sets a frame's left edge, as the game picks it: the first of TOPLEFT, LEFT and
+-- BOTTOMLEFT that is set. Also how many of them are set.
+local function leftAnchor(b)
+  local first, n = nil, 0
+  for _, p in ipairs({ "TOPLEFT", "LEFT", "BOTTOMLEFT" }) do
+    if b.points[p] then
+      first, n = first or b.points[p], n + 1
+    end
+  end
+  return first, n
+end
+
+-- Where the last tab's art ends, from the tabs' anchors: the first tab's inset, then each tab's
+-- offset from the previous one's right side and its width, then the art past the last tab.
+local function tabEdge(f)
+  local x = 0
+  for i, b in ipairs(f.tabBar) do
+    local a = leftAnchor(b)
+    truthy(a, "tab " .. i .. " has a left anchor")
+    if i > 1 then truthy(a.relPoint:find("RIGHT$"), "tab " .. i .. " follows the previous tab's right side") end
+    x = x + a.x + b:GetWidth()
+  end
+  return x + f.tabBar[1].model.overhang
+end
+
+-- The template sizes every tab again each time the window shows.
+local function reopen(f)
+  for _, b in ipairs(f.tabBar) do b.model:show(b, f) end
+end
+
+-- Each client, its template and the narrowest window the eight tabs need with these models: the
+-- first tab's inset 8, the tabs and the gaps between them, 8 for the art past the last tab, a 24
+-- margin. Mainline: every label is under its end caps, so 8 tabs of 72, 3 apart: 8 + 597 + 8 + 24.
+-- Classic: label parts 36 36 42 36 48 36 42 36 and 40 of caps each, overlapping 16: 8 + 520 + 8 + 24.
+local TEMPLATED = {
+  { "Retail", 120107, "PanelTabButtonTemplate", 637 }, { "Forever", 16001, "PanelTabButtonTemplate", 637 },
+  { "Era", 11509, "CharacterFrameTabButtonTemplate", 560 },
+  { "TBC", 20506, "CharacterFrameTabButtonTemplate", 560 },
+  { "Mists", 50504, "CharacterFrameTabButtonTemplate", 560 },
+}
+
+-- Every tab at its own width (its label whole) and the last one's art inside the window.
+local function tabsWhole(f, width, when)
+  for i, b in ipairs(f.tabBar) do
+    eq(b:GetWidth(), b.model.natural(b), "tab " .. i .. " (" .. tostring(rawget(b, "text")) .. ") " .. when)
+  end
+  truthy(tabEdge(f) <= width, "the tabs end at " .. tabEdge(f) .. " in a window " .. width .. " wide, " .. when)
+  for i, b in ipairs(f.tabBar) do
+    eq(select(2, leftAnchor(b)), 1, "one anchor sets the left edge of tab " .. i .. ", " .. when)
+  end
+end
+
+for _, case in ipairs(TEMPLATED) do
+  test("frame: at its narrowest the window holds every tab whole (" .. case[1] .. ")", function()
+    boardWorld(function(w, UI)
+      local f = UI.frame
+      eq(#f.tabBar, 8)
+      eq(f.tabTemplated, true)
+      eq(f.tabBar[1].model, TAB_MODELS[case[3]], "the " .. case[3])
+      local width = drag(f, 300)
+      tabsWhole(f, width, "at the narrowest")
+      reopen(f)
+      tabsWhole(f, width, "after a reopen")
+      eq(width, case[4], "the narrowest width")
+      eq(drag(f, 300), width, "a second drag stops at the same width")
+    end, templatedClient(case[2]))
+  end)
+end
+
+test("frame: a saved narrower window opens as wide as its tabs need, and a reset keeps that", function()
+  local client = templatedClient(16001)
+  client.before = function(w) w:db().ui = { w = 530, h = 400 } end
+  boardWorld(function(w, UI)
+    local f = UI.frame
+    eq(f.calls.SetResizeBounds[1], 637)
+    eq(f:GetWidth(), 637, "the saved 530 opens at the tabs' width")
+    eq(f.cards.earned:GetWidth(), UI.CardWidth(637), "the cards laid out at that width")
+    tabsWhole(f, 637, "when opened")
+    f:SetSize(900, 400)
+    UI.Reset()
+    eq(f:GetWidth(), 637, "a reset goes back to the default 560, held at the tabs' width")
+  end, client)
+end)
+
+test("frame: the tabs are measured again when the window shows", function()
+  -- The labels measure nothing when the window is built (their font not drawn yet).
+  tabChar = 0
+  local ok, err = pcall(boardWorld, function(w, UI)
+    local f = UI.frame
+    eq(f.calls.SetResizeBounds[1], 536, "every label part at the 36 floor: 8 + 496 + 8 + 24")
+    eq(drag(f, 300), 536)
+    tabChar = 6
+    f:Hide()
+    f:Show()
+    eq(f.calls.SetResizeBounds[1], 560)
+    eq(f:GetWidth(), 560, "widened to hold them")
+    eq(f.cards.earned:GetWidth(), UI.CardWidth(560), "the cards laid out again")
+    tabsWhole(f, 560, "after the show")
+  end, templatedClient(11509))
+  tabChar = 6
+  if not ok then error(err, 0) end
+end)
+
+test("frame: a classic label wider than the template's 88 cap stays whole", function()
+  local client = templatedClient(11509)
+  client.before = function(w, UI)
+    UI.AddTab({ key = "long", label = "Gold earned on every alt", lines = function() return {} end })
+  end
+  boardWorld(function(w, UI)
+    local f = UI.frame
+    eq(#f.tabBar, 9)
+    local long = f.tabBar[9]
+    eq(long.model.natural(long), 144 + 40)
+    local width = drag(f, 300)
+    tabsWhole(f, width, "at the narrowest")
+    reopen(f)
+    tabsWhole(f, width, "after a reopen")
+  end, client)
+end)
+test("frame: an alt with no class or level saved", function()
+  boardWorld(function(w, UI, d)
+    -- Bob herbed 30 minutes and more, so his line is ranked, but he hasn't logged in since this version.
+    d.chars["Bob-Realm"].class, d.chars["Bob-Realm"].level = nil, nil
+    w.api.RAID_CLASS_COLORS = { DRUID = { r = 1, g = 0.49, b = 0.04, colorStr = "ffff7c0a" } }
+    UI.Refresh()
+    local mainy = boardLine(UI, "Mainy")
+    truthy(mainy.text:find("|cffff7c0aMainy|r", 1, true), mainy.text)
+    local bob = boardLine(UI, "Bob")
+    truthy(bob, "the Bob line still draws")
+    eq(bob.kind, "row")
+    eq(bob.text, "2. Bob  Felwood  (you)")
+    -- A colour with no colorStr is built from its r, g and b.
+    w.api.RAID_CLASS_COLORS = { DRUID = { r = 1, g = 0.49, b = 0.04 } }
+    UI.Refresh()
+    mainy = boardLine(UI, "Mainy")
+    truthy(mainy.text:find("|cffff7d0aMainy|r", 1, true), mainy.text)
+    eq(plainText(mainy), "1. Mainy  lvl 60  Felwood  (you)")
+  end, { bob = 18 })
+end)
+
+test("frame: an empty board says how to get on it", function()
+  boardWorld(function(w, UI)
+    local rows = logRows(UI)
+    eq(#rows, 2)
+    eq(visibleText(rows[1].line), "Activity: Herbing")
+    eq(rows[2].line.kind, nil)
+    eq(rows[2].line.text, "No one on the board yet. Farm herbs, ore, leather, fish or mobs for 30 minutes to get on it.")
+  end, { empty = true })
+end)
+
+test("frame: clicking the Board tab while a session is open closes the session", function()
+  boardWorld(function(w, UI)
+    UI.OpenSession(w:session().id, "history")
+    eq(UI.state.sessionID, w:session().id)
+    UI.frame.tabBar[8].scripts.OnClick()
+    eq(UI.state.tab, "board")
+    eq(UI.state.sessionID, nil)
+    eq(UI.frame.back:IsShown(), false)
+  end)
+end)
+
+test("frame: clicking the Board tab while dates are open closes them", function()
+  boardWorld(function(w, UI)
+    UI.OpenDates("today", w.api.time(), "Today", "records")
+    truthy(UI.state.at, "dates opened")
+    UI.frame.tabBar[8].scripts.OnClick()
+    eq(UI.state.tab, "board")
+    eq(UI.state.at, nil)
+    eq(UI.frame.back:IsShown(), false)
+  end)
+end)
+
+test("frame: a vendor sale's tooltip names the zone its herbs were picked in", function()
+  boardWorld(function(w, UI)
+    UI.state.tab = "log"
+    UI.state.who = "all"
+    UI.Refresh()
+    local found
+    for _, r in ipairs(logRows(UI)) do
+      local lines = {}
+      local tip = setmetatable({}, { __index = function(_, k)
+        return function(_, text) if k == "AddLine" or k == "SetText" then lines[#lines + 1] = text end end
+      end })
+      if r.line.tip then r.line.tip(tip) end
+      local all = table.concat(lines, "\n")
+      if all:find("Picked up in", 1, true) then found = all end
+    end
+    truthy(found, "a sale with a pickup line")
+    truthy(found:find(" on Mainy-Realm, in Felwood", 1, true), found)
+  end)
 end)

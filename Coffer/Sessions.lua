@@ -185,6 +185,7 @@ function Sessions.Record(db, session, records)
       -- channel = category, so earned minus spent still matches net.
       add(bucket.activity, Sessions.INCOME, rec.cat, 0, rec.d, n)
     end
+    if ns.Farm then ns.Farm.Credit(db, session, rec) end
     local into = rec.cat == "loot" and ch == "coin" and coinRun(db, session, rec)
     if into then
       into.d = into.d + rec.d

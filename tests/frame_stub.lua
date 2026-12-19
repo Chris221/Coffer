@@ -5,17 +5,28 @@ require("fake_wow")
 
 local M = { made = {} }  -- made: every stub created since withFrameApi began, to find rows and cards
 
+local POINTS = {}
+for _, p in ipairs({ "TOPLEFT", "TOP", "TOPRIGHT", "LEFT", "CENTER", "RIGHT", "BOTTOMLEFT", "BOTTOM", "BOTTOMRIGHT" }) do
+  POINTS[p] = true
+end
+
 local function stub(kind)
   local o = { kind = kind, shown = kind ~= "frame-hidden", scripts = {}, text = nil }
-  -- The last SetPoint call as o.anchor = { point, x, y } (no frame kept, so eq on frames still ends).
+  -- The last SetPoint call as o.anchor = { point, x, y }; every point set since the last
+  -- ClearAllPoints as o.points[point] = { relPoint, x, y }, a later call on the same point replacing
+  -- it, as the game does (no frame kept, so eq on frames still ends).
+  o.points = {}
   o.SetPoint = function(self, point, ...)
-    local nums = {}
+    local nums, relPoint = {}, nil
     for i = 1, select("#", ...) do
       local v = select(i, ...)
       if type(v) == "number" then nums[#nums + 1] = v end
+      if POINTS[v] and not relPoint then relPoint = v end
     end
     self.anchor = { point = point, x = nums[1] or 0, y = nums[2] or 0 }
+    self.points[point] = { relPoint = relPoint or point, x = nums[1] or 0, y = nums[2] or 0 }
   end
+  o.ClearAllPoints = function(self) self.points = {} end
   M.made[#M.made + 1] = o
   return setmetatable(o, { __index = function(_, k)
     return function() return nil end  -- any other widget method: a no-op

@@ -12,7 +12,9 @@ local handlers, hooks = E.handlers, E.hooks
 local unpack = unpack or table.unpack
 
 local PREFIX = "|cffffd100Coffer probe:|r"
-local PROBE_CAP = 300
+-- Raised from 300 for in-game testing of the leaderboard (a saved line for every pickup's farming
+-- clock step); back to 300 before release.
+local PROBE_CAP = 20000
 local QUEST_WINDOW = 3     -- s: QUEST_TURNED_IN -> money / items
 local TAXI_WINDOW = 3      -- s: TakeTaxiNode -> the flight's money (the map closes before it lands)
 local TOKEN_ARMED = 60     -- s: a WoW Token buy dialog at a known price -> the player's Accept and the gold taken
@@ -27,7 +29,7 @@ E.CANCEL_WINDOW = 10       -- s: an auction cancelled -> its item back in the ba
 local TICK = 30
 
 local state = {
-  probe = false,
+  probe = false,      -- /coffer probe; kept in CofferDB.probeOn, so it stays on across logins and reloads
   lootOpen = false,   -- a loot window is open and already handled (LOOT_READY and LOOT_OPENED both fire)
   lastSpell = nil,    -- { kind, at }
   lastCast = nil,     -- { id, name, at }: the player's last spell cast, recognised or not (probe)
@@ -39,6 +41,7 @@ local state = {
   taxiAt = nil,       -- TakeTaxiNode called (the flight is paid after TAXIMAP_CLOSED)
   pendingLoot = {},   -- itemID -> { o, est, at } from the last loot windows
   lootOrigin = nil, lootClosedAt = nil,
+  lootEst = nil,      -- lootOrigin is a guess (Origin.FromLoot): its coin gets no zone (Farm)
   sold = {},          -- merchant sales waiting for their money: { itemID, n, price } (FIFO)
   buys = {},          -- itemID -> { cost } bought at the open merchant
   repair = false, lastSpend = nil,
@@ -115,18 +118,27 @@ end
 E.Say = say
 
 -- Print a probe line and keep it in CofferDB.probe (newest last, capped) for reading after logout.
-local function probe(text)
+-- quiet: keep it without printing (a line for every pickup would flood the chat).
+local function probe(text, quiet)
   if not state.probe then return end
-  say(PREFIX .. " " .. text)
+  if not quiet then say(PREFIX .. " " .. text) end
   local d = db()
   if d then
     d.probe = d.probe or {}
-    d.probe[#d.probe + 1] = (ask(E.api.date, "%H:%M:%S ") or "") .. text
+    d.probe[#d.probe + 1] = (ask(E.api.date, "%m/%d %H:%M:%S ") or "") .. text
     while #d.probe > PROBE_CAP do table.remove(d.probe, 1) end
   end
 end
 
 E.probe = probe
+
+-- The probe has come on (switched on, or back on at a login or reload): say so once, and save which
+-- character and client the lines after it come from.
+local function probeOn()
+  say("Coffer probe: on")
+  local interface = tonumber((select(4, ask(E.api.GetBuildInfo))))
+  probe(string.format("on: %s (%s)", state.charKey or "?", ns.Report.Client(interface)), true)
+end
 
 -- Current money context.
 local CONTEXT_ORDER = { "merchant", "mail", "auction", "trade", "trainer", "taxi", "loot", "transmog", "barber", "reforge", "blackmarket" }
@@ -282,7 +294,7 @@ local function handleLoot()
   local n = tonumber(ask(api.GetNumLootItems)) or 0
   state.lootOpen = n > 0 -- nothing to read yet on LOOT_READY: LOOT_OPENED tries again
   state.context.loot = true
-  state.lootOrigin = nil
+  state.lootOrigin, state.lootEst = nil, nil
   activity()
   local fishing = ask(api.IsFishingLoot) == true
   local spell, age
@@ -302,7 +314,7 @@ local function handleLoot()
       guidKind = kind, spell = spell, spellAge = age, isFishing = fishing,
       itemClass = class, itemSubClass = sub, quality = quality, itemID = itemID,
     })
-    state.lootOrigin = state.lootOrigin or origin
+    if not state.lootOrigin then state.lootOrigin, state.lootEst = origin, est or nil end
     if itemID then state.pendingLoot[itemID] = { o = origin, est = est, at = now() } end
     probe(string.format("loot slot %d: guid=%s spell=%s age=%s fishing=%s -> %s%s  %s %s",
       slot, tostring(kind or "unreadable"), tostring(spell or "none"),
@@ -429,20 +441,140 @@ local function isCoinShare(kind)
     and ask(manager.IsInteractingWithNpcOfType, kinds.GuildBanker) == true)
 end
 
+local ZONE = 3 -- the game's map type for a zone; a continent and the world are smaller numbers
+
+-- The saved name of instance id (db.instances, kept from the game while inside it), or nil.
+function E.InstanceName(id)
+  local d = db()
+  local name = d and type(d.instances) == "table" and d.instances[tonumber(id)]
+  if type(name) == "string" and name ~= "" then return name end
+  return nil
+end
+
+-- The instance the player is in, as a zone: minus the game's instance number, so it never meets a
+-- map number; its name is kept in db.instances so the board names it later. Then, for the probe,
+-- the instance's type and number. Nil outside an instance or where the game won't say which.
+local function instanceZone()
+  local api = E.api
+  if not ask(api.IsInInstance) then return nil end
+  local name, kind, _, _, _, _, _, id = ask(api.GetInstanceInfo)
+  id = tonumber(id)
+  if not id or id <= 0 then return nil end
+  local d = db()
+  if type(d) == "table" and type(name) == "string" and name ~= "" then
+    d.instances = type(d.instances) == "table" and d.instances or {}
+    d.instances[id] = name
+  end
+  return -id, "instance " .. tostring(kind or "?") .. " " .. id
+end
+
+-- The map the game finds at the player's spot on map id, or nil.
+local function spotMap(cmap, id)
+  local pos = ask(cmap.GetPlayerMapPosition, id, "player")
+  if type(pos) ~= "table" then return nil end
+  local x, y = tonumber(plain(pos.x)), tonumber(plain(pos.y))
+  if not (x and y) then return nil end
+  local info = ask(cmap.GetMapInfoAtPosition, id, x, y)
+  local found = type(info) == "table" and tonumber(plain(info.mapID))
+  if found and found ~= id then return found end
+  return nil
+end
+
+-- The zone the player is in, as the board counts zones. Inside an instance, the instance
+-- (instanceZone), whatever map the game gives: Forever's game gives none in a dungeon and a whole
+-- continent in its tunnel, and a client mapping some floors and not others would split it. Else
+-- the map (Farm.ZoneOf), 0 with none; where that is a continent or bigger (a tunnel the game
+-- doesn't map), the zone at the player's spot on it, or the continent where the spot finds none.
+-- Then, for the probe, the map the game gave, its map type, and how the zone was found when not
+-- from that map ("instance <type> <number>", "spot <map>"). C_Map is read through ask, and ZoneOf
+-- sees only the functions this client has.
+function E.Zone()
+  local api = E.api
+  local cmap = api.C_Map
+  local proxy, raw, zone, micro = {}, nil, 0, nil
+  if type(cmap) == "table" and type(cmap.GetBestMapForUnit) == "function" then
+    for _, name in ipairs({ "GetMapInfo", "GetMapGroupID", "GetMapGroupMembersInfo" }) do
+      local fn = cmap[name]
+      if type(fn) == "function" then proxy[name] = function(...) return ask(fn, ...) end end
+    end
+    local types = api.Enum and api.Enum.UIMapType
+    micro = type(types) == "table" and tonumber(types.Micro) or nil -- nil: ZoneOf's own, 5
+    raw = tonumber((ask(cmap.GetBestMapForUnit, "player")))
+    zone = ns.Farm.ZoneOf(raw, proxy, micro)
+  end
+  local function mapType(id)
+    local info = id and id ~= 0 and proxy.GetMapInfo and proxy.GetMapInfo(id)
+    return type(info) == "table" and tonumber(info.mapType) or nil
+  end
+  local inside, how = instanceZone()
+  if inside then return inside, raw, mapType(raw), how end
+  local zoneType = mapType(zone)
+  if zone ~= 0 and zoneType and zoneType < ZONE then
+    local id = zone
+    for _ = 1, 3 do
+      local found = spotMap(cmap, id)
+      if not found then break end
+      id = found
+      if (mapType(id) or ZONE) >= ZONE then break end
+    end
+    if id ~= zone then zone, how = ns.Farm.ZoneOf(id, proxy, micro), "spot " .. id end
+  end
+  return zone, raw, mapType(raw), how
+end
+
+-- A zone's name for the probe: ? for no zone, else the window's own (UI.ZoneName) where it is
+-- loaded, else the instance's saved name or the map's.
+local function zoneName(z)
+  if not z or z == 0 then return "?" end
+  local UI = ns.UI
+  if type(UI) == "table" and type(UI.ZoneName) == "function" then return UI.ZoneName(z) end
+  if z < 0 then return E.InstanceName(-z) or "?" end
+  local cmap = E.api.C_Map
+  local info = type(cmap) == "table" and ask(cmap.GetMapInfo, z)
+  local name = type(info) == "table" and info.name
+  return type(name) == "string" and name ~= "" and name or "?"
+end
+
+local function whole(v)
+  v = tonumber(v)
+  return v and tostring(math.floor(v + 0.5)) or nil
+end
+
+-- With the probe on, a saved (not printed) line for one tick of the farming clock (Farm.Clock): the
+-- activity, the seconds added and why, the zone credited (z; the current one when none) and the
+-- map the game gave with its type, then how the zone was found when not from that map (E.Zone).
+-- 0 or ? stand in for what the client doesn't give.
+function E.ProbeClock(o, added, why, z)
+  if not state.probe then return end
+  local zone, raw, mapType, how = E.Zone()
+  z = tonumber(z) or zone
+  probe(string.format("clock: %s +%ss (%s) zone %s %s map %s type %s%s", tostring(o or "?"), whole(added) or "0",
+    tostring(why or "?"), whole(z) or "0", zoneName(z), whole(raw) or "0", whole(mapType) or "?",
+    how and (" " .. how) or ""), true)
+end
+
+-- Looted coin of a farming activity carries the zone it was looted in; coin from a chest gets none,
+-- which keeps the log small. A guessed origin gets none either: guesses don't count on the board.
+local function farmZone(ctx)
+  if ns.Farm.BOARD[ctx.lootOrigin] and not ctx.lootEst then ctx.zone = E.Zone() end
+  return ctx
+end
+
 local function buildCtx(delta)
   local kind = contextKind(delta)
   if delta < 0 then kind = spendWindow(kind, now(), delta) or kind end
   local mails = kind == "mail" and delta > 0 and takeMails(delta) or nil
   if delta > 0 and not mails and isCoinShare(kind) then
-    return { kind = "loot", now = epoch(), session = state.session.id, lootOrigin = "mob", share = true }
+    return farmZone({ kind = "loot", now = epoch(), session = state.session.id, lootOrigin = "mob", share = true })
   end
   local ctx = {
     kind = kind ~= "none" and kind or nil, now = epoch(), session = state.session.id,
     repair = state.repair, recipient = state.recipient, cod = state.cod,
     sendMoney = state.sendMoney,
-    tradePartner = state.tradePartner, lootOrigin = state.lootOrigin,
+    tradePartner = state.tradePartner, lootOrigin = state.lootOrigin, lootEst = state.lootEst,
     bankCh = kind == "bankmoney" and state.bankMoney.ch or nil,
   }
+  if kind == "loot" then farmZone(ctx) end
   if kind == "merchant" and delta > 0 then ctx.sold = takeSold(delta) end
   if kind == "auction" and delta < 0 then E.ahLoss(ctx, delta) end
   if delta < 0 then
@@ -541,6 +673,14 @@ local function onMoney()
       ctx.share and " (group share)" or "", ctx.mails and (" (" .. #ctx.mails .. " mails)") or ""))
     local records, sales = ns.Money.Attribute(delta, ctx, char, isAlt)
     ns.Sessions.Record(d, state.session, records)
+    -- Looted coin with a zone is a pickup of its activity: a tick of the farming clock (Farm). Its
+    -- gold was credited in Sessions.Record.
+    for _, r in ipairs(records) do
+      if r.cat == "loot" and r.ch == "coin" and r.z then
+        local added, why = ns.Farm.Clock(d, state.charKey, r.o, r.z, r.t)
+        if state.probe then E.ProbeClock(r.o, added, why, r.z) end
+      end
+    end
     ns.Sales.Add(d, state.session, sales)
     if delta < 0 and ctx.kind == "auction" then
       if ctx.ahAction == "post" and E.chargeDeposit() then
@@ -683,12 +823,26 @@ function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
   local key = ns.Alts.Learn(d, ask(api.UnitName, "player"), state.realm)
   if not key then return end
   state.charKey = key
+  if state.probeAnnounce then
+    state.probeAnnounce = nil
+    probeOn()
+  end
   d.chars[key] = d.chars[key] or {}
   local char = d.chars[key]
+  -- Class and level, for the board. A client that gives none keeps what was saved.
+  local _, class = ask(api.UnitClass, "player")
+  if type(class) == "string" then char.class = class end
+  local level = tonumber(ask(api.UnitLevel, "player"))
+  if level then char.level = level end
   local t = epoch()
   state.session = ns.Sessions.Begin(d, key, t, isInitialLogin == true, isReloadingUi == true)
+  -- The farming clock starts at a login or reload; it runs on across a loading screen.
+  if isInitialLogin or isReloadingUi then ns.Farm.Start(key, t) end
+  probe(string.format("world: %s login %s reload %s, clock %s", key, tostring(isInitialLogin == true),
+    tostring(isReloadingUi == true), (isInitialLogin or isReloadingUi) and "restarted" or "kept"))
   if isInitialLogin then
     ns.Sessions.Compact(d, t)
+    ns.Farm.Prune(d, t)
     ns.Sessions.PruneLog(d, t)
     ns.Bags.PruneTransit(d, t)
     ns.Bags.PruneLots(char, t)
@@ -718,6 +872,9 @@ end
 function handlers.ADDON_LOADED(addon)
   if addon ~= "Coffer" then return end
   E.api.CofferDB = ns.InitDB(E.api.CofferDB or {})
+  -- A probe left on stays on: it comes back at a login or reload, and says so once the character is
+  -- known (PLAYER_ENTERING_WORLD).
+  if E.api.CofferDB.probeOn == true then state.probe, state.probeAnnounce = true, true end
   ns.Log.MoveOldSales(E.api.CofferDB)
   ns.Sales.Seed(E.api.CofferDB)
   registerContext()
@@ -746,7 +903,8 @@ function handlers.UNIT_SPELLCAST_SUCCEEDED(unit, _, spellID)
   local name = spellName(spellID)
   state.lastCast = { id = spellID, name = name, at = now() }
   local kind = ns.Origin.SpellKind(spellID, name)
-  probe(string.format("cast %d %s -> %s", spellID, name or "?", kind or "-"))
+  -- Saved, not printed: a fight casts spell after spell, and a mob run would bury the chat.
+  probe(string.format("cast %d %s -> %s", spellID, name or "?", kind or "-"), true)
   if kind then
     state.lastSpell = { kind = kind, at = now() }
   else
@@ -760,6 +918,12 @@ function handlers.UNIT_SPELLCAST_SUCCEEDED(unit, _, spellID)
     end
   end
   activity()
+end
+
+function handlers.PLAYER_LEVEL_UP(level)
+  local char = charData()
+  level = tonumber(plain(level))
+  if char and level then char.level = level end
 end
 
 -- Only the turn-in: QUEST_COMPLETE fires when the reward dialog opens.
@@ -872,7 +1036,9 @@ function commands.probe(rest)
     return
   end
   state.probe = not state.probe
-  say("Coffer probe: " .. (state.probe and "on" or "off"))
+  local d = db()
+  if d then d.probeOn = state.probe end
+  if state.probe then probeOn() else say("Coffer probe: off") end
   ns.Bags.ProbeContainers("probe on") -- the login one came before the probe could be on
 end
 
@@ -886,7 +1052,7 @@ local HELP = {
   "  /coffer minimap - show or hide the minimap button",
   "  /coffer settings - open Coffer's settings (also options, config)",
   "  /coffer bug - report something Coffer got wrong (needs Snag)",
-  "  /coffer probe [dump] - debug output for loot and money events",
+  "  /coffer probe [dump] - debug output for loot and money events (stays on until turned off)",
   "  /coffer help - this list",
 }
 

@@ -1,7 +1,8 @@
 local _, ns = ...
 
 -- The Log tab (every gold change of the last 30 days) and the chooser that files an entry under
--- another activity or category. The window's own code stays in UI.lua; this file adds a tab to it.
+-- another activity or category. The chooser is also UI.OpenMenu, which other tabs use for a list of
+-- choices. The window's own code stays in UI.lua; this file adds a tab to it.
 
 local UI, Labels, Log = ns.UI, ns.Labels, ns.Log
 
@@ -60,6 +61,7 @@ local function pickup(db, ev)
     end
   end
   return "Picked up in " .. (where or "an earlier session") .. (ev.c and (" on " .. ev.c) or "")
+    .. (type(ev.z) == "number" and (", in " .. UI.ZoneName(ev.z)) or "")
 end
 
 local function tip(db, ev, fixable)
@@ -88,14 +90,15 @@ local function tip(db, ev, fixable)
   end
 end
 
--- The chooser: a Coffer-drawn frame, built on first use. It holds the entry it was opened for.
+-- The chooser: a Coffer-drawn frame, built on first use and shared by every list of choices. Each
+-- button holds the item it shows.
 local BUTTON_H, MENU_W = 22, 240
 local menu
 
 local function pick(button)
-  local ev, key = menu.entry, button.key
+  local item = button.item
   menu:Hide()
-  if ev and key then Log.Fix(ns.Events.db(), ev, key) end
+  if item and item.pick then item.pick() end
   UI.Refresh()
 end
 
@@ -148,32 +151,42 @@ local function button(i)
   return b
 end
 
-function UI.OpenFixMenu(ev, row)
-  local db = ns.Events.db()
-  local keys = db and Log.Targets(db, ev)
-  if not keys then return end
+-- A list of choices under a row: items = { { text, current, pick = function() end } }. The current
+-- one is gold; a click closes the list, runs that item's pick and refreshes the window. A click
+-- anywhere else, Escape or closing the window closes it.
+function UI.OpenMenu(row, title, items)
   if not menu then
     menu = build()
     UI.FixMenu = menu
   end
-  menu.entry = ev
-  menu.title:SetText(Log.Text(ev, itemName))
-  local current, original = Log.Current(ev), Log.OriginalKey(ev)
-  for i, key in ipairs(keys) do
+  menu.title:SetText(title)
+  for i, item in ipairs(items) do
     local b = button(i)
-    local text = keyLabel(key)
-    if key == original then text = text .. " (Coffer's)" end
-    text = (key == current and GOLD or WHITE) .. text .. "|r"
-    b.key = key
-    b:SetText(text)
+    b.item = item
+    b:SetText((item.current and GOLD or WHITE) .. item.text .. "|r")
     b:Show()
   end
-  for i = #keys + 1, #menu.buttons do menu.buttons[i]:Hide() end
-  menu:SetHeight(34 + #keys * BUTTON_H)
+  for i = #items + 1, #menu.buttons do menu.buttons[i]:Hide() end
+  menu:SetHeight(34 + #items * BUTTON_H)
   menu:ClearAllPoints()
   menu:SetPoint("TOPLEFT", row, "BOTTOMLEFT", 0, 0)
   menu:SetFrameLevel(math.max(UI.frame:GetFrameLevel(), 510) + 100)  -- over everything in the window
   menu:Show()
+end
+
+-- The Log's chooser for one entry: where it can be filed, Coffer's own choice marked.
+function UI.OpenFixMenu(ev, row)
+  local db = ns.Events.db()
+  local keys = db and Log.Targets(db, ev)
+  if not keys then return end
+  local current, original = Log.Current(ev), Log.OriginalKey(ev)
+  local items = {}
+  for i, key in ipairs(keys) do
+    local text = keyLabel(key)
+    if key == original then text = text .. " (Coffer's)" end
+    items[i] = { text = text, current = key == current, pick = function() Log.Fix(ns.Events.db(), ev, key) end }
+  end
+  UI.OpenMenu(row, Log.Text(ev, itemName), items)
 end
 
 local function lines(ctx)
