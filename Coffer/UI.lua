@@ -866,30 +866,48 @@ local function buildTabBar(f)
   f.tabTemplated = not plain
   f.tabGap = plain and 4 or (template == "PanelTabButtonTemplate" and -5 or -16)
   if not plain and _G.PanelTemplates_SetNumTabs then _G.PanelTemplates_SetNumTabs(f, #out) end
+  -- The template sizes a tab again each time it shows, reading the padding and the width limits from
+  -- its parent, so those fields are what fitTabs steers; padding 0 matches the call below.
+  if not plain then f.tabPadding = 0 end
   if not plain and _G.PanelTemplates_TabResize then
     for _, b in ipairs(out) do _G.PanelTemplates_TabResize(b, 0) end
   end
-  for _, b in ipairs(out) do b.natural = b:GetWidth() end
+  for _, b in ipairs(out) do
+    b.natural = b:GetWidth()
+    -- What the tab is wider than its label: the end caps. A cap on the label has to leave room for it.
+    local label = b.Text or (b.GetFontString and b:GetFontString())
+    local kind = type(label)
+    local text = (kind == "table" or kind == "userdata") and label.GetStringWidth and label:GetStringWidth()
+    b.overhead = type(text) == "number" and math.max(0, b.natural - text) or 0
+  end
   -- Keep the tabs on screen with the window.
   if f.SetClampRectInsets then f:SetClampRectInsets(0, 0, 0, plain and -22 or -32) end
   return out
 end
 
 -- When the tabs and the gaps between them are wider than the window less 24 px, every tab is
--- capped at an equal share; at a width where they fit again they go back to their own size.
+-- capped at an equal share; at a width where they fit again they go back to their own size. On a
+-- templated client the cap goes through f.maxTabWidth, which the template reads again whenever it
+-- resizes a tab (on every open); it limits the label alone, so the tab ends are taken off the share.
 local function fitTabs(f, width)
   local tabs, gap = f.tabBar, f.tabGap
   local n = #tabs
   local natural = gap * (n - 1)
-  for _, b in ipairs(tabs) do natural = natural + b.natural end
+  local overhead = 0
+  for _, b in ipairs(tabs) do
+    natural = natural + b.natural
+    overhead = math.max(overhead, b.overhead or 0)
+  end
   local available = width - 24
   local share = natural > available and math.floor((available - gap * (n - 1)) / n) or nil
-  for _, b in ipairs(tabs) do
-    if f.tabTemplated then
-      if _G.PanelTemplates_TabResize then _G.PanelTemplates_TabResize(b, 0, nil, nil, share) end
-    else
-      b:SetWidth(share or b.natural)
+  if f.tabTemplated then
+    local cap = share and math.max(1, share - overhead) or nil
+    f.maxTabWidth = cap
+    if _G.PanelTemplates_TabResize then
+      for _, b in ipairs(tabs) do _G.PanelTemplates_TabResize(b, 0, nil, nil, cap) end
     end
+  else
+    for _, b in ipairs(tabs) do b:SetWidth(share or b.natural) end
   end
 end
 

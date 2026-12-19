@@ -1163,6 +1163,83 @@ test("frame: the tabs fit the window at its smallest", function()
   end)
 end)
 
+-- The game's PanelTemplates_TabResize: sides are the two end caps (10 each here); the label is 6 a
+-- character; maxWidth caps the label part only; an absolute size wins.
+local function tabResizeStub()
+  return function(tab, padding, absoluteSize, minWidth, maxWidth)
+    local sides = 2 * tab.Left:GetWidth()
+    local text = tab.Text:GetStringWidth()
+    local width
+    if absoluteSize then
+      width = absoluteSize - sides
+    else
+      width = text + (padding or 24)
+      if maxWidth and width > maxWidth then width = maxWidth + (padding or 24) end
+      if minWidth and width < minWidth then width = minWidth end
+    end
+    tab:SetWidth(width + sides)
+  end
+end
+
+-- Tabs the way the game builds them: end caps and a label to measure.
+local function templatedFrames(gf)
+  return function(kind, name, parent, template)
+    local b = gf(kind, name, parent, template)
+    if template and template:find("Tab", 1, true) then
+      b.Left = { GetWidth = function() return 10 end }
+      b.Text = { GetStringWidth = function() return 6 * #(b.text or "") end }
+    end
+    return b
+  end
+end
+
+for _, case in ipairs({ { "Retail", 120107, 5 }, { "Era", 11509, 16 } }) do
+  test("frame: the tabs fit the window on a templated client (" .. case[1] .. ") and keep fitting on reopen", function()
+    local resize = tabResizeStub()
+    local extra = {
+      GetBuildInfo = function() return "x", "1", "d", case[2] end,
+      PanelTemplates_SetNumTabs = function() end,
+      PanelTemplates_TabResize = resize,
+      CreateFrame = templatedFrames(S.GLOBALS.CreateFrame),
+    }
+    withFrameApi(function()
+      local w = new_world({ money = 1000 })
+      w:login()
+      load_addon(w.ns, "Coffer/Query.lua")
+      load_addon(w.ns, "Coffer/UI.lua")
+      local UI = w.ns.UI
+      for i = 4, 8 do UI.AddTab({ key = "t" .. i, label = "Tab number " .. i, lines = function() return {} end }) end
+      UI.Toggle()
+      local f = UI.frame
+      local gap = -case[3]
+      local function span()
+        local sum = gap * (#f.tabBar - 1)
+        for _, b in ipairs(f.tabBar) do sum = sum + b:GetWidth() end
+        return sum
+      end
+      -- The stub frame answers any unset field with a function; the game answers nil.
+      local function reopen(b)
+        resize(b, rawget(f, "tabPadding"), nil, rawget(f, "minTabWidth"), rawget(f, "maxTabWidth"))
+      end
+      local natural = {}
+      for i, b in ipairs(f.tabBar) do natural[i] = b.natural end
+      f:SetSize(520, 400)
+      f.scripts.OnSizeChanged(f, 520, 400)
+      truthy(span() <= 496, "tabs span " .. span())
+      local fitted = {}
+      for i, b in ipairs(f.tabBar) do fitted[i] = b:GetWidth() end
+      -- The template sizes the tab again each time the window shows, from the parent's fields.
+      for _, b in ipairs(f.tabBar) do reopen(b) end
+      for i, b in ipairs(f.tabBar) do eq(b:GetWidth(), fitted[i], "tab " .. i .. " after a reopen") end
+      f:SetSize(1400, 400)
+      f.scripts.OnSizeChanged(f, 1400, 400)
+      for i, b in ipairs(f.tabBar) do eq(b:GetWidth(), natural[i], "tab " .. i .. " widened back") end
+      for _, b in ipairs(f.tabBar) do reopen(b) end
+      for i, b in ipairs(f.tabBar) do eq(b:GetWidth(), natural[i], "tab " .. i .. " after a reopen, wide") end
+    end, extra)
+  end)
+end
+
 test("frame: clicking the best session opens it, and Back returns to Records", function()
   recordsWorld(function(w, UI, d, s)
     local line = recordLine(UI, "Best session")
