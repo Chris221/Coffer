@@ -17,6 +17,10 @@ local ITEMS = {
   [4865] = { name = "Ruined Pelt", class = 15, sub = 0, quality = 0, sell = 3 },
   [122270] = { name = "WoW Token", class = 15, sub = 0, quality = 8, sell = 0 },
   [13057] = { name = "Bloodpike", class = 2, sub = 6, quality = 3, sell = 5382 },
+  [2320] = { name = "Coarse Thread", class = 7, sub = 5, quality = 1, sell = 2 },
+  [2592] = { name = "Wool Cloth", class = 7, sub = 5, quality = 1, sell = 33 },
+  [2997] = { name = "Bolt of Woolen Cloth", class = 7, sub = 5, quality = 1, sell = 100 },
+  [4313] = { name = "Red Woolen Boots", class = 4, sub = 1, quality = 2, sell = 220 },
 }
 
 local function idOf(item)

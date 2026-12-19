@@ -59,6 +59,8 @@ local state = {
   recipient = nil, cod = nil, sendMoney = nil,
   tradePartner = nil, tradeSnap = nil, tradeDoneAt = nil,
   craftAt = nil, openedAt = nil,
+  craft = nil,        -- the craft under way: its materials so far (Craft.New), from the cast on
+  craftMade = nil,    -- a product tallied before its materials showed: { id, n } (Bags.CraftUse)
   settleUntil = nil,  -- loading screen: bag reads never lower the bags as last seen till then (Bags.Settle)
   bagsRead = nil,     -- the last carried read's { slots, units }, for the probe (Bags.Settle)
   bankMoves = nil,    -- the bank is open: half moves waiting for their other side (Bags.AtBank)
@@ -614,7 +616,12 @@ function handlers.UNIT_SPELLCAST_SUCCEEDED(unit, _, spellID)
   else
     local tsu = E.api.C_TradeSkillUI
     local recipe = tsu and type(ask(tsu.GetRecipeInfo, spellID)) == "table"
-    if state.context.tradeskill or recipe then state.craftAt = now() end
+    if state.context.tradeskill or recipe then
+      local char = charData()
+      if char then ns.Bags.CraftSettle(char) end
+      state.craftAt = now()
+      state.craft = ns.Craft.New(now())
+    end
   end
   activity()
 end

@@ -659,6 +659,90 @@ test("events: training, flights and vendor buys keep what was bought", function(
   eq({ vb[1].item, vb[1].n, vb[2].item, vb[2].n }, { 2318, 1, 159, 5 })
 end)
 
+-- A world past its login's settling window, with a merchant row per { id, price, stack } bought once.
+local function crafter(buys)
+  local w = new_world({ money = 100000, client = "forever" })
+  w:login()
+  settle(w)
+  w:fire("MERCHANT_SHOW")
+  for i, b in ipairs(buys or {}) do
+    w.merchant[i] = { id = b[1], price = b[2], stack = b[3] or 1 }
+    w:buy(i)
+  end
+  w:fire("MERCHANT_CLOSED")
+  return w
+end
+local function cast(w) w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 2963) end
+
+test("events: a crafted item carries the cost of the bought materials it used", function()
+  local w = crafter({ { 2320, 100 } })
+  w:add(2318, 2)                                           -- guessed: market price, none in the test
+  w:fire("TRADE_SKILL_SHOW")
+  cast(w)
+  w:remove(2320, 1, false); w:remove(2318, 2, false); w:add(4470, 1)   -- one bag update
+  local e = w:char().tally.bags[4470][1]
+  eq({ e.o, e.mc, e.mun, e.mest, e.cost, e.mp }, { "crafted", 100, true, nil, nil, nil })
+  eq(w:db().crafts[4470].mats[1], { id = 2320, n = 1, copper = 100, how = "bought" })
+  eq(w:db().crafts[4470].mats[2], { id = 2318, n = 2, copper = 0, how = "unpriced" })
+  eq(w:db().crafts[4470].n, 1)
+  eq(w:char().tally.bags[2320], nil)
+  eq(w:char().tally.bags[2318], nil)
+end)
+
+test("events: materials shown after the product still cost the product (Create All)", function()
+  local w = crafter({ { 2320, 100 } })
+  w:fire("TRADE_SKILL_SHOW")
+  cast(w)
+  w:add(4470, 1)                                           -- the product first
+  eq(w:char().tally.bags[4470][1].mp, true)
+  w:wait(0.3)
+  w:remove(2320, 1)                                        -- its materials in the next update
+  local e = w:char().tally.bags[4470][1]
+  eq({ e.mc, e.mp }, { 100, nil })
+  w:wait(2)
+  w:fire("BAG_UPDATE_DELAYED")
+  eq(w:char().tally.bags[4470][1].mc, 100)
+  eq(w:db().crafts[4470].mats[1].id, 2320)
+end)
+
+test("events: a chained craft carries the intermediate's cost", function()
+  local w = crafter({ { 2592, 90, 3 }, { 2320, 100 } })
+  w:fire("TRADE_SKILL_SHOW")
+  cast(w)
+  w:remove(2592, 3, false); w:add(2997, 1)                 -- Bolt of Woolen Cloth from 3 Wool Cloth
+  eq(w:char().tally.bags[2997][1].mc, 90)
+  w:wait(2)
+  cast(w)
+  w:remove(2997, 1, false); w:remove(2320, 1, false); w:add(4470, 1)
+  eq(w:char().tally.bags[4470][1].mc, 190)
+  eq(w:db().crafts[4470].mats[2], { id = 2997, n = 1, copper = 90, how = "crafted" })
+end)
+
+test("events: a craft that never shows its materials keeps no cost", function()
+  local w = crafter()
+  w:fire("TRADE_SKILL_SHOW")
+  cast(w)
+  w:add(4470, 1)
+  w:wait(2)
+  cast(w)                                                  -- the next craft settles the last one
+  local e = w:char().tally.bags[4470][1]
+  eq({ e.o, e.mc, e.mp }, { "crafted", nil, nil })
+end)
+
+test("events: items from a loot window are marked as drops", function()
+  local w = new_world({ money = 0, client = "forever" })
+  w:login()
+  settle(w)
+  loot(w, { { id = 2318, n = 2 } })                        -- the source could not be read
+  w:add(2318, 2)
+  w:fire("LOOT_CLOSED")
+  local e = w:char().tally.bags[2318][1]
+  eq({ e.loot, e.est }, { true, true })
+  w:wait(5)
+  w:add(2589, 1)                                           -- nothing explains this one
+  eq(w:char().tally.bags[2589][1].loot, nil)
+end)
+
 test("events: guild-paid repair does not mark the next buy", function()
   local w = new_world({ money = 1000 })
   w:login()
