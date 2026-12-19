@@ -10,6 +10,25 @@ local MIN_ACTIVE = 60
 local INCOME = "income" -- Sessions.INCOME: positive cash with no origin
 local GEAR = "gear"     -- bought gear you wore, sold: money back on a purchase, not farming
 
+local separator = ""
+
+-- Set what groups the gold digits in threes. nil or "" means none. Handed in; never read from saved data.
+function Format.SetSeparator(sep)
+  separator = sep or ""
+end
+
+-- "1234567" -> "1,234,567", grouped from the right. Slices, not gsub: a separator may hold a "%".
+local function group(digits)
+  if separator == "" then return digits end
+  local head = #digits % 3
+  local out = digits:sub(1, head)
+  for i = head + 1, #digits, 3 do
+    if out ~= "" then out = out .. separator end
+    out = out .. digits:sub(i, i + 2)
+  end
+  return out
+end
+
 -- 10520 -> "1g 05s 20c". Negative gets a leading "-". Zero parts are dropped except a lone "0c".
 function Format.Money(copper)
   copper = math.floor(copper or 0)
@@ -19,7 +38,7 @@ function Format.Money(copper)
   local s = math.floor(copper / 100) % 100
   local c = copper % 100
   local parts = {}
-  if g > 0 then parts[#parts + 1] = g .. "g" end
+  if g > 0 then parts[#parts + 1] = group(string.format("%d", g)) .. "g" end
   if s > 0 then parts[#parts + 1] = (g > 0 and string.format("%02d", s) or tostring(s)) .. "s" end
   if c > 0 then parts[#parts + 1] = ((g > 0 or s > 0) and string.format("%02d", c) or tostring(c)) .. "c" end
   if #parts == 0 then return "0c" end

@@ -197,13 +197,14 @@ test("slash: alt add with no name prints usage", function()
 end)
 
 test("slash: reset ui clears saved window state", function()
-  local w = slashWorld()
+  local w, said = slashWorld()
   w:db().ui = { point = "LEFT", x = 5, y = 5 }
   local reset = false
   w.ns.UI = { Reset = function() reset = true end }
   w.ns.Events.Slash("reset ui")
   eq(w:db().ui, nil)
   eq(reset, true)
+  eq(said[#said], "Coffer: window size and position reset.")
 end)
 
 test("slash: help and unknown print the command list", function()
@@ -211,7 +212,7 @@ test("slash: help and unknown print the command list", function()
   w.ns.Events.Slash("help")
   local help = joined(said)
   for _, c in ipairs({ "/coffer alt add", "/coffer alt remove", "/coffer alt list", "/coffer reset ui",
-                       "/coffer probe", "/coffer bug" }) do
+                       "/coffer probe", "/coffer bug", "/coffer settings" }) do
     truthy(help:find(c, 1, true), "help lists " .. c)
   end
   for i = #said, 1, -1 do said[i] = nil end
@@ -230,6 +231,15 @@ end)
 test("ui: coin colours do not touch digits inside colour codes", function()
   eq(UI.Coin(10520), "1|cffffd700g|r 05|cffc7c7cfs|r 20|cffeda55fc|r")
   eq(UI.Coin(-2500), "-25|cffc7c7cfs|r")
+end)
+
+test("ui: coin colours land on the letters with a separator", function()
+  ns.Format.SetSeparator(",")
+  local ok, err = pcall(function()
+    eq(UI.Coin(12345678), "1,234|cffffd700g|r 56|cffc7c7cfs|r 78|cffeda55fc|r")
+  end)
+  ns.Format.SetSeparator("")
+  if not ok then error(err, 0) end
 end)
 
 test("ui: footer shows cash in", function()
@@ -355,6 +365,54 @@ test("minimap: registers one launcher with the saved position table", function()
     eq(w:db().minimap.hide, nil)
   end)
   _G.LibStub = old
+  if not ok then error(err, 0) end
+end)
+
+test("minimap: right-click opens settings; left-click toggles the window", function()
+  local w = new_world()
+  w:login()
+  local prior = _G.Coffer_OnCompartmentClick
+  load_addon(w.ns, "Coffer/Query.lua")
+  load_addon(w.ns, "Coffer/UI.lua")
+  local compartment = _G.Coffer_OnCompartmentClick  -- this world's, not an earlier test's
+  local made = {}
+  local libs = {
+    ["LibDataBroker-1.1"] = { NewDataObject = function(_, name, obj) made[name] = obj; return obj end },
+    ["LibDBIcon-1.0"] = { Register = function() end, Hide = function() end, Show = function() end },
+  }
+  local old = _G.LibStub
+  _G.LibStub = function(name) return libs[name] end
+  local ok, err = pcall(function()
+    local opens, toggles = 0, 0
+    w.ns.Options = { Available = function() return true end, Open = function() opens = opens + 1 end }
+    w.ns.UI.Toggle = function() toggles = toggles + 1 end
+    w.ns.UI.SetupMinimap()
+    made.Coffer.OnClick(nil, "RightButton")
+    eq(opens, 1)
+    eq(toggles, 0)
+    made.Coffer.OnClick(nil, "LeftButton")
+    eq(toggles, 1)
+    eq(opens, 1)
+    compartment("Coffer", "RightButton")
+    eq(opens, 2)
+    compartment("Coffer", "LeftButton")
+    eq(toggles, 2)
+    local lines = {}
+    made.Coffer.OnTooltipShow({
+      AddLine = function(_, t) lines[#lines + 1] = t end,
+      AddDoubleLine = function() end,
+    })
+    eq(lines[#lines], "Click to open or close the window. Right-click for settings.")
+    w.ns.Options.Available = function() return false end
+    made.Coffer.OnClick(nil, "RightButton")
+    eq(opens, 2)
+    eq(toggles, 3)
+    lines = {}
+    made.Coffer.OnTooltipShow({ AddLine = function(_, t) lines[#lines + 1] = t end, AddDoubleLine = function() end })
+    eq(lines[#lines], "Click to open or close the window.")
+  end)
+  _G.LibStub = old
+  _G.Coffer_OnCompartmentClick = prior
   if not ok then error(err, 0) end
 end)
 
@@ -493,6 +551,16 @@ test("ui: footer: bank transfers are named", function()
   eq(transfers, "Transfers: in " .. Money(700) .. " / out " .. Money(500)
     .. " · Warband bank in " .. Money(0) .. " / out " .. Money(500)
     .. " · Guild bank in " .. Money(700) .. " / out " .. Money(0))
+end)
+
+test("ui: window size fits between the minimum and the screen", function()
+  eq({ UI.FitSize(nil, nil) }, { 560, 440 })
+  eq({ UI.FitSize(400, 300) }, { 520, 360 })
+  eq({ UI.FitSize(1600, 1000, 1024, 700) }, { 1024, 700 })
+  eq({ UI.FitSize(700, 500, 1920, 1080) }, { 700, 500 })
+  eq({ UI.FitSize(560, 440, 400, 300) }, { 400, 300 })  -- a screen below the minimum: the screen wins
+  eq(UI.CardWidth(560), 129)
+  eq(UI.CardWidth(760), 179)
 end)
 
 test("ui: spent rows expand into their detail, old-only rows do not", function()

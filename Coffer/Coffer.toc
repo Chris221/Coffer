@@ -27,8 +27,10 @@ Craft.lua
 Money.lua
 Sessions.lua
 Alts.lua
+Chars.lua
 Query.lua
 UI.lua
+Options.lua
 Bags.lua
 Report.lua
 Events.lua

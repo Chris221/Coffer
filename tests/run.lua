@@ -11,9 +11,11 @@ local FILES = {
   "test_sessions",
   "test_query",
   "test_alts",
+  "test_chars",
   "test_events",
   "test_report",
   "test_ui",
+  "test_options",
   "test_clients",
 }
 

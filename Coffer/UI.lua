@@ -397,7 +397,21 @@ end
 ---------------------------------------------------------------------------------------------------
 -- Frame. Everything below runs only after the first /coffer (or compartment click).
 
-local W, H = 560, 440
+UI.SIZE = { w = 560, h = 440, minW = 520, minH = 360 }
+local SIZE = UI.SIZE
+
+-- A saved (or missing) window size, kept between the minimum and the screen. When the screen is
+-- smaller than the minimum, the screen wins: a window off the edge is worse than a cramped one.
+function UI.FitSize(w, h, maxW, maxH)
+  w, h = math.max(w or SIZE.w, SIZE.minW), math.max(h or SIZE.h, SIZE.minH)
+  if maxW then w = math.min(w, maxW) end
+  if maxH then h = math.min(h, maxH) end
+  return w, h
+end
+
+-- Four cards share the width: 12px margins and three 6px gaps.
+function UI.CardWidth(width) return math.floor((width - 24 - 18) / 4) end
+
 local ROW_H = 20
 local RANGES = { { "session", "Session" }, { "today", "Today" }, { "week", "Week" }, { "all", "All time" } }
 local TABS = { { "earned", "Earned" }, { "spent", "Spent" }, { "history", "History" } }
@@ -465,16 +479,24 @@ end
 
 -- A scrolling list of reused rows. Each row is a status bar (empty for item, history and plain
 -- lines) carrying its icon, label, money and percent, so the text always draws over the bar.
-local function makeList(parent, name, x, y, w, h)
+local function makeList(parent, name, x, y, right, bottom)
   local scroll = _G.CreateFrame("ScrollFrame", name, parent, "UIPanelScrollFrameTemplate")
   scroll:SetPoint("TOPLEFT", x, y)
-  scroll:SetSize(w, h)
+  scroll:SetPoint("BOTTOMRIGHT", right, bottom)
   local content = _G.CreateFrame("Frame", nil, scroll)
-  content:SetSize(w, h)
+  content:SetSize(1, 1)  -- the width follows the scroll frame (Relayout)
   scroll:SetScrollChild(content)
   -- Blizzard's scroll range handler hides the bar (arrows too) while everything fits.
   scroll.scrollBarHideable = true
-  local list = { scroll = scroll, content = content, rows = {}, w = w }
+  local list = { scroll = scroll, content = content, rows = {} }
+  -- The scroll frame says its own width once it is laid out; the rows follow it.
+  local function follow(_, width)
+    if width and width > 0 then
+      content:SetWidth(width)
+      if list.lines then list:Show(list.lines) end
+    end
+  end
+  if scroll.HookScript then scroll:HookScript("OnSizeChanged", follow) else scroll:SetScript("OnSizeChanged", follow) end
 
   function list:Row(i)
     local r = self.rows[i]
@@ -562,6 +584,7 @@ local function makeList(parent, name, x, y, w, h)
   -- lines: from UI.Lines / SpentLines (after UI.Bars), history lines { kind = "history", text },
   -- or { text } only for an empty list.
   function list:Show(lines)
+    self.lines = lines
     local stripe = 0
     for i, line in ipairs(lines) do
       local r = self:Row(i)
@@ -649,6 +672,16 @@ local function makeList(parent, name, x, y, w, h)
         bar:Show()
       end
     end
+  end
+
+  -- After a resize: the rows hang off the content's width, so match it to the scroll frame (the
+  -- fallback is the window width less the list's margins, for a frame not laid out yet), then draw
+  -- the lines already given again.
+  function list:Relayout(fallbackWidth)
+    local width = self.scroll:GetWidth()
+    if not width or width <= 0 then width = fallbackWidth end
+    if width and width > 0 then self.content:SetWidth(width) end
+    if self.lines then self:Show(self.lines) end
   end
 
   return list
@@ -749,6 +782,50 @@ local function buttonRow(parent, items, x, y, w, field)
   return out
 end
 
+local function placeCards(f, width)
+  local cardW = UI.CardWidth(width)
+  local order = { "earned", "spent", "net", "perHour" }
+  for i, key in ipairs(order) do
+    local c = f.cards[key]
+    c:ClearAllPoints()
+    c:SetPoint("TOPLEFT", 12 + (i - 1) * (cardW + 6), -58)
+    c:SetWidth(cardW)
+  end
+end
+
+-- The window may grow to the screen; where the client cannot say, there is no maximum.
+local function screenSize()
+  local p = _G.UIParent
+  if p and p.GetWidth and p.GetHeight then return p:GetWidth(), p:GetHeight() end
+end
+
+local function setBounds(f, maxW, maxH)
+  f:SetResizable(true)
+  if f.SetResizeBounds then
+    f:SetResizeBounds(SIZE.minW, SIZE.minH, maxW, maxH)
+    return
+  end
+  if f.SetMinResize then f:SetMinResize(SIZE.minW, SIZE.minH) end
+  if f.SetMaxResize and maxW and maxH then f:SetMaxResize(maxW, maxH) end
+end
+
+local function settingsAvailable()
+  return ns.Options ~= nil and ns.Options.Available() == true
+end
+
+-- A click on the minimap button or the addon compartment: right-click opens settings where there
+-- is a page, anything else toggles the window.
+function UI.Click(button)
+  if button == "RightButton" and settingsAvailable() then ns.Options.Open() else UI.Toggle() end
+end
+
+local function saveFrame(f)
+  local point, _, relPoint, x, y = f:GetPoint()
+  local u = uiSaved()
+  if u then u.point, u.relPoint, u.x, u.y = point, relPoint, x, y end
+  return u
+end
+
 local function build()
   local tpl = _G.ButtonFrameTemplate_HidePortrait and "ButtonFrameTemplate" or "BasicFrameTemplateWithInset"
   local f = _G.CreateFrame("Frame", "CofferFrame", _G.UIParent, tpl)
@@ -757,7 +834,10 @@ local function build()
     _G.ButtonFrameTemplate_HidePortrait(f)
     if _G.ButtonFrameTemplate_HideButtonBar then _G.ButtonFrameTemplate_HideButtonBar(f) end
   end
-  f:SetSize(W, H)
+  local maxW, maxH = screenSize()
+  local u = uiSaved()
+  f:SetSize(UI.FitSize(u and u.w, u and u.h, maxW, maxH))
+  setBounds(f, maxW, maxH)
   f:SetFrameStrata("HIGH")
   f:SetToplevel(true)
   f:SetMovable(true)
@@ -767,9 +847,7 @@ local function build()
   f:SetScript("OnDragStart", f.StartMoving)
   f:SetScript("OnDragStop", function(self)
     self:StopMovingOrSizing()
-    local point, _, relPoint, x, y = self:GetPoint()
-    local u = uiSaved()
-    if u then u.point, u.relPoint, u.x, u.y = point, relPoint, x, y end
+    saveFrame(self)
   end)
   setTitle(f, "Coffer")
   placeFrame(f)
@@ -778,6 +856,21 @@ local function build()
   -- combat. Hide the frame directly so the X works at any time (Escape already does).
   local close = f.CloseButton or _G.CofferFrameCloseButton
   if close then close:SetScript("OnClick", function() f:Hide() end) end
+
+  -- The gear opens the settings page; Refresh hides it where there is no page.
+  local gear = _G.CreateFrame("Button", nil, f)
+  gear:SetSize(20, 20)
+  if close then gear:SetPoint("RIGHT", close, "LEFT", -2, 0) else gear:SetPoint("TOPRIGHT", -28, -4) end
+  gear:SetNormalTexture("Interface\\Buttons\\UI-OptionsButton")
+  gear:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+  gear:SetScript("OnClick", function() if ns.Options then ns.Options.Open() end end)
+  gear:SetScript("OnEnter", function(self)
+    _G.GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    _G.GameTooltip:SetText("Settings")
+    _G.GameTooltip:Show()
+  end)
+  gear:SetScript("OnLeave", function() _G.GameTooltip:Hide() end)
+  f.gear = gear
 
   -- Range buttons and the character picker along the top.
   f.tabs = buttonRow(f, RANGES, 12, -28, 78, "range")
@@ -821,13 +914,14 @@ local function build()
   body:SetAllPoints(f)
   body:SetFrameLevel((f.Inset or f):GetFrameLevel() + 1)
   f.body = body
+  gear:SetFrameLevel(body:GetFrameLevel() + 2)
 
   -- Summary cards.
-  local cardW = math.floor((W - 24 - 3 * 6) / 4)
   f.cards = {}
-  for i, c in ipairs({ { "earned", "EARNED" }, { "spent", "SPENT" }, { "net", "CASH NET" }, { "perHour", "PER HOUR" } }) do
-    f.cards[c[1]] = makeCard(body, c[1], c[2], 12 + (i - 1) * (cardW + 6), -58, cardW, 46)
+  for _, c in ipairs({ { "earned", "EARNED" }, { "spent", "SPENT" }, { "net", "CASH NET" }, { "perHour", "PER HOUR" } }) do
+    f.cards[c[1]] = makeCard(body, c[1], c[2], 0, -58, 1, 46)
   end
+  placeCards(f, f:GetWidth())
   f.sub = body:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   f.sub:SetPoint("TOPLEFT", 14, -110)
   f.sub:SetPoint("RIGHT", -14, 0)
@@ -840,13 +934,34 @@ local function build()
   line:SetPoint("TOPRIGHT", -12, -152)
   line:SetHeight(1)
   line:SetColorTexture(1, 0.82, 0, 0.25)
-  f.list = makeList(body, "CofferListScroll", 12, -158, W - 48, H - 158 - 14 - 18)
+  f.list = makeList(body, "CofferListScroll", 12, -158, -36, 32)
   local report = _G.CreateFrame("Button", nil, body, "UIPanelButtonTemplate")
   report:SetSize(110, 18)
-  report:SetPoint("BOTTOMRIGHT", -14, 12)
+  report:SetPoint("BOTTOMRIGHT", -24, 12)
   report:SetText("Report a problem")
   report:SetScript("OnClick", function() ns.Events.ReportProblem() end)
   f.report = report
+
+  -- Resize from the bottom-right corner; the size is saved with the position when the mouse is let go.
+  local grip = _G.CreateFrame("Button", nil, f)
+  grip:SetSize(16, 16)
+  grip:SetPoint("BOTTOMRIGHT", -4, 4)
+  grip:SetFrameLevel(body:GetFrameLevel() + 2)
+  grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+  grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+  grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+  grip:SetScript("OnMouseDown", function() f:StartSizing("BOTTOMRIGHT") end)
+  grip:SetScript("OnMouseUp", function()
+    f:StopMovingOrSizing()
+    local saved = saveFrame(f)
+    if saved then saved.w, saved.h = f:GetWidth(), f:GetHeight() end
+  end)
+  f.grip = grip
+  f:SetScript("OnSizeChanged", function(self, width)
+    placeCards(self, width)
+    self.list:Relayout(width - 48)
+  end)
+  f.list:Relayout(f:GetWidth() - 48)
 
   -- Refresh while shown, throttled.
   local pending = false
@@ -881,6 +996,7 @@ function UI.Refresh()
   if not (f and f:IsShown()) then return end
   local d = db()
   if not d then return end
+  if settingsAvailable() then f.gear:Show() else f.gear:Hide() end
   local char = charFilter()
   local run = d.sessions[cur.sessionID]
   local v = ns.Query.View(d, { range = cur.range, char = char, sessionID = cur.sessionID,
@@ -968,13 +1084,14 @@ function UI.Reset()
   cur.sessionID = nil
   cur.range, cur.who, cur.tab, cur.expanded = "session", "me", "earned", {}
   if UI.frame then
+    UI.frame:SetSize(UI.FitSize(nil, nil, screenSize()))
     placeFrame(UI.frame)
     UI.Refresh()
   end
 end
 
 -- Addon compartment (TOC: AddonCompartmentFunc).
-function _G.Coffer_OnCompartmentClick() UI.Toggle() end
+function _G.Coffer_OnCompartmentClick(_, button) UI.Click(button) end
 
 -- Minimap button tooltip for a view: { left, right } pairs, the best-paying activity last.
 function UI.ButtonLines(view)
@@ -1006,7 +1123,7 @@ function UI.SetupMinimap()
     type = "launcher",
     label = "Coffer",
     icon = BUTTON_ICON,
-    OnClick = function() UI.Toggle() end,
+    OnClick = function(_, button) UI.Click(button) end,
     OnTooltipShow = function(tip)
       tip:AddLine("Coffer")
       local data = db()
@@ -1015,7 +1132,8 @@ function UI.SetupMinimap()
         local v = ns.Query.View(data, { range = "session", char = me(), price = ns.Prices and ns.Prices.Value })
         for _, l in ipairs(UI.ButtonLines(v)) do tip:AddDoubleLine(l[1], l[2], 0.8, 0.8, 0.8, 1, 1, 1) end
       end
-      tip:AddLine("Click to open or close the window.", 0.5, 0.8, 1)
+      tip:AddLine(settingsAvailable() and "Click to open or close the window. Right-click for settings."
+                  or "Click to open or close the window.", 0.5, 0.8, 1)
     end,
   })
   Icon:Register("Coffer", UI.broker, d.minimap)
@@ -1025,9 +1143,33 @@ end
 -- /coffer minimap: show or hide the button. Returns true when it is now shown, nil when there is
 -- no button (libraries missing).
 function UI.ToggleMinimapButton()
+  local shown = UI.MinimapShown()
+  if shown == nil then return nil end
+  return UI.SetMinimapShown(not shown)
+end
+
+-- true when the button is shown, false when hidden, nil when there is no button.
+function UI.MinimapShown()
   local d = db()
-  if not (d and UI.icon) then return nil end
-  d.minimap.hide = not d.minimap.hide or nil
-  if d.minimap.hide then UI.icon:Hide("Coffer") else UI.icon:Show("Coffer") end
+  if not (d and d.minimap and UI.icon) then return nil end
   return not d.minimap.hide
+end
+
+-- Show or hide the button and save the choice. Returns the new state (nil with no button).
+function UI.SetMinimapShown(shown)
+  local d = db()
+  if not (d and d.minimap and UI.icon) then return nil end
+  d.minimap.hide = (not shown) or nil
+  if d.minimap.hide then UI.icon:Hide("Coffer") else UI.icon:Show("Coffer") end
+  return UI.MinimapShown()
+end
+
+-- A character's records were deleted: if the window shows it, go back to "This character",
+-- and leave a session that no longer exists.
+function UI.ForgetCharacter(key)
+  local d = db()
+  if cur.who == key then cur.who = "me" end
+  if d and d.ui and d.ui.who == key then d.ui.who = "me" end
+  if cur.sessionID and not (d and d.sessions[cur.sessionID]) then cur.sessionID = nil end
+  UI.Refresh()
 end
