@@ -121,3 +121,20 @@ test("tally: crafted entries merge only with the same material cost, never while
   eq(#l, 7)
   eq({ l[1].n, l[2].mc, l[3].mp, l[4].mp, l[5].mest, l[6].loot, l[7].loot }, { 2, 90, true, true, true, true, nil })
 end)
+
+test("tally: entries with different fixes don't merge", function()
+  local c = {}
+  T.Add(c, 2589, { o = "mob", n = 2, s = 1, c = "Me-R", fx = { o = "herbing", est = true } })
+  T.Add(c, 2589, { o = "mob", n = 2, s = 1, c = "Me-R" })
+  eq(#c.tally.bags[2589], 2)
+  T.Add(c, 2589, { o = "mob", n = 3, s = 1, c = "Me-R" })
+  eq(#c.tally.bags[2589], 2, "an equal entry merges into the one before it")
+  T.Add(c, 2589, { o = "mob", n = 1, s = 1, c = "Me-R", fx = { o = "herbing", est = true } })
+  T.Add(c, 2589, { o = "mob", n = 4, s = 1, c = "Me-R", fx = { o = "herbing", est = true } })
+  eq(#c.tally.bags[2589], 3, "an equal fix, a new table, merges")
+  eq(c.tally.bags[2589][3].n, 5)
+  c = {}
+  T.Add(c, 2589, { o = "mob", n = 2, s = 1, c = "Me-R" })
+  T.Add(c, 2589, { o = "mob", n = 3, s = 1, c = "Me-R", fx = { o = "herbing", est = true } })
+  eq(#c.tally.bags[2589], 2)
+end)

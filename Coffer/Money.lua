@@ -55,6 +55,10 @@ local function fromEntries(out, t, copper, itemID, entries, cat)
       if e.mest or e.mun then r.costEst = true end
     end
     if e.p then r.p = e.p end
+    -- A sale that keeps the entry's activity carries its fix, so it can be undone later.
+    if e.fx and r.o == e.o and not r.cost then
+      r.fx = { o = e.fx.o, est = e.fx.est, cat = r.cat, ch = r.ch }
+    end
     out[#out + 1] = r
   end
 end
