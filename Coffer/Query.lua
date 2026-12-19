@@ -10,6 +10,13 @@ local MIN_ACTIVE = 60
 local INCOME = "income" -- Sessions.INCOME: positive cash with no origin
 local GEAR = "gear"     -- bought gear you wore, sold: money back on a purchase, not farming
 
+-- Whether an activity key (a trailing "*" marks an estimate) counts as earned: other income and gear
+-- resold are left out.
+local function countsAsEarned(key)
+  if key:sub(-1) == "*" then key = key:sub(1, -2) end
+  return key ~= INCOME and key ~= GEAR
+end
+
 local separator = ""
 
 -- Set what groups the gold digits in threes. nil or "" means none. Handed in; never read from saved data.
@@ -220,7 +227,7 @@ local function priceUnsold(rows, unsold, price)
       if type(p) == "number" and p > 0 then value = value + p * n else unpriced = unpriced + n end
     end
     row.unsoldValue, row.unpriced = value, unpriced
-    if row.origin ~= INCOME and row.origin ~= GEAR then total = total + value end
+    if countsAsEarned(row.origin .. (row.estimated and "*" or "")) then total = total + value end
   end
   return total > 0 and total or nil
 end
@@ -272,7 +279,7 @@ local function earnedRows(sel, unsold)
   -- Total is what the activities earned (gold per hour); other income and gear resold are left out.
   local total = 0
   for _, row in ipairs(rows) do
-    if row.origin ~= INCOME and row.origin ~= GEAR then total = total + row.copper end
+    if countsAsEarned(row.origin .. (row.estimated and "*" or "")) then total = total + row.copper end
     row.channels = {}
     for ch, c in pairs(row.chs) do row.channels[#row.channels + 1] = { ch = ch, copper = c } end
     table.sort(row.channels, function(a, b)
@@ -304,13 +311,30 @@ end
 -- other income and gear resold, as View's total does. Cash net is every cash cell but transfers, as
 -- View's net does. The Records tab and the Earned and Spent tabs share these.
 function Query.Earned(bucket)
-  local _, total = earnedRows({ list = { bucket } }, {})
+  local total = 0
+  for key, chans in pairs(bucket.activity or {}) do
+    if countsAsEarned(key) then
+      for _, items in pairs(chans) do
+        for _, e in pairs(items) do total = total + e[1] end
+      end
+    end
+  end
   return total
 end
 
+-- In cells are positive and out cells negative, so the sum is cash in minus spent.
 function Query.CashNet(bucket)
-  local cashIn, spent = cashTotals({ bucket })
-  return cashIn - spent
+  local net = 0
+  for _, cats in pairs(bucket.cash or {}) do
+    for cat, chans in pairs(cats) do
+      if cat ~= "transfer" then
+        for _, items in pairs(chans) do
+          for _, e in pairs(items) do net = net + e[1] end
+        end
+      end
+    end
+  end
+  return net
 end
 
 function Query.View(db, opts)

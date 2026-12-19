@@ -141,10 +141,13 @@ function Wealth.Model(db, char)
   local wS = series(wnet)
   function m.warband(day, plus)
     if not m.hasWarband then return nil end
-    local r = readings[#readings]
-    for _, d in ipairs(readings) do
-      if d >= day then r = d; break end
+    -- Binary search: the first reading on or after the day, else the last one.
+    local lo, hi = 1, #readings
+    while lo < hi do
+      local mid = math.floor((lo + hi) / 2)
+      if readings[mid] >= day then hi = mid else lo = mid + 1 end
     end
+    local r = readings[lo]
     local w = db.warbandGold[r] + wS.upTo(r) - wS.upTo(day) + (plus or 0)
     if w < 0 then w = 0 end
     return w

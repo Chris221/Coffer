@@ -87,3 +87,151 @@ function Records.Keep(db, s)
     if not r.rate or rate > math.floor(r.rate.earned * 3600 / r.rate.active) then r.rate = kept() end
   end
 end
+
+-- A date's own day total belongs to a character only when no other character shares it. Pooled
+-- legacy days (several characters in one total) count on All characters only.
+local function ownedBy(d, char)
+  if char == nil then return true end
+  local only, count = nil, 0
+  for c in pairs(d.chars or {}) do only, count = c, count + 1 end
+  return count == 1 and only == char
+end
+
+-- Per played date in scope: { earned, net, played } (played = active seconds), plus the dates in
+-- order. A date is played when a session bucket or an own daily total holds it. Pooled days count
+-- when char is nil. Streaks share this.
+local function dateData(db, char)
+  local by, dates = {}, {}
+  local function add(day, bucket)
+    if not day then return end
+    local x = by[day]
+    if not x then
+      x = { earned = 0, net = 0, played = 0 }
+      by[day] = x
+      dates[#dates + 1] = day
+    end
+    x.earned = x.earned + ns.Query.Earned(bucket)
+    x.net = x.net + ns.Query.CashNet(bucket)
+    x.played = x.played + (bucket.active or 0)
+  end
+  for _, s in pairs(db.sessions or {}) do
+    if s.char and (char == nil or s.char == char) then
+      add(s.startDay or ns.DayKey(s.start), s)
+      for day, b in pairs(s.extraDays or {}) do add(day, b) end
+    end
+  end
+  for key, d in pairs(db.days or {}) do
+    if ownedBy(d, char) then add(d.day or key:sub(1, 8), d) end
+  end
+  table.sort(dates)
+  return by, dates
+end
+Records.DateData = dateData
+
+local function sessionOrder(a, b)
+  if a.start ~= b.start then return a.start < b.start end
+  return a.id < b.id
+end
+
+-- The best session and best gold per hour: every kept session and every saved best in one list,
+-- oldest first, so a tie keeps the earlier one.
+local function sessionRecords(db, char)
+  local list = {}
+  local function item(s, earned, active, char2, kept)
+    return { earned = earned, active = active, id = s.id, char = char2, start = s.start,
+             name = s.name, day = s.startDay or s.day or ns.DayKey(s.start), kept = kept }
+  end
+  for id, s in pairs(db.sessions or {}) do
+    if s.char and (char == nil or s.char == char) and s.start then
+      local earned, active = ns.Query.Earned(s), s.active or 0
+      for _, b in pairs(s.extraDays or {}) do
+        earned = earned + ns.Query.Earned(b)
+        active = active + (b.active or 0)
+      end
+      list[#list + 1] = item(s, earned, active, s.char, true)
+    end
+  end
+  for key, r in pairs(db.records or {}) do
+    if char == nil or key == char then
+      for _, k in pairs({ r.best, r.rate }) do
+        if k and k.start and k.id then
+          local seen
+          for _, x in ipairs(list) do
+            if x.id == k.id and x.char == key then seen = true; break end
+          end
+          if not seen then
+            list[#list + 1] = item(k, k.earned, k.active, key, db.sessions[k.id] ~= nil)
+          end
+        end
+      end
+    end
+  end
+  table.sort(list, sessionOrder)
+  local best, rate
+  for _, x in ipairs(list) do
+    if x.earned > 0 and (not best or x.earned > best.earned) then best = x end
+    if x.earned > 0 and x.active >= MIN_RATE_ACTIVE then
+      local perHour = math.floor(x.earned * 3600 / x.active)
+      if perHour > 0 and (not rate or perHour > rate.perHour) then
+        rate = {}
+        for k, v in pairs(x) do rate[k] = v end
+        rate.perHour = perHour
+      end
+    end
+  end
+  return best, rate
+end
+
+-- The records of the picked character (char nil: All characters), over all time:
+-- opts = { char, now, resetWday }. A record is nil when nothing earns it.
+function Records.View(db, opts)
+  opts = opts or {}
+  local char = opts.char
+  local clock = type(time) == "function" and time or os.time
+  local now = opts.now or clock()
+  local resetWday = opts.resetWday or 3
+  local r = { resetWday = resetWday }
+
+  r.session, r.rate = sessionRecords(db, char)
+
+  local by, dates = dateData(db, char)
+  local weeks, weekOrder = {}, {}
+  for _, day in ipairs(dates) do
+    local e = by[day].earned
+    if e > 0 and (not r.day or e > r.day.earned) then r.day = { earned = e, day = day } end
+    local first = Records.WeekStart(day, resetWday)
+    if not weeks[first] then weeks[first] = 0; weekOrder[#weekOrder + 1] = first end
+    weeks[first] = weeks[first] + e
+  end
+  table.sort(weekOrder)
+  for _, first in ipairs(weekOrder) do
+    local e = weeks[first]
+    if e > 0 and (not r.week or e > r.week.earned) then
+      r.week = { earned = e, first = first, last = Records.DayOf(Records.Serial(first) + 6) }
+    end
+  end
+
+  local m = ns.Wealth.Model(db, char)
+  if m.first then
+    local last = Records.Serial(ns.DayKey(now))
+    for serial = Records.Serial(m.first), last do
+      local day = Records.DayOf(serial)
+      local chars = m.gold(day)
+      if chars then
+        local wb = m.warband(day)
+        local total = chars + (wb or 0)
+        if total > 0 and (not r.gold or total > r.gold.total) then
+          r.gold = { total = total, day = day, chars = chars, warband = wb }
+        end
+      end
+    end
+  end
+
+  for _, sale in ipairs(db.sales or {}) do
+    if (char == nil or sale.c == char) and type(sale.d) == "number" and sale.d > 0
+        and (not r.sale or sale.d > r.sale.d) then
+      r.sale = sale
+    end
+  end
+  return r
+end
