@@ -21,6 +21,8 @@ local ITEMS = {
   [2592] = { name = "Wool Cloth", class = 7, sub = 5, quality = 1, sell = 33 },
   [2997] = { name = "Bolt of Woolen Cloth", class = 7, sub = 5, quality = 1, sell = 100 },
   [4313] = { name = "Red Woolen Boots", class = 4, sub = 1, quality = 2, sell = 220 },
+  [6260] = { name = "Blue Dye", class = 7, sub = 11, quality = 1, sell = 12 },
+  [2321] = { name = "Fine Thread", class = 7, sub = 5, quality = 1, sell = 25 },
 }
 
 local function idOf(item)
@@ -362,10 +364,10 @@ function new_world(opts)
     self:fire("PLAYER_EQUIPMENT_CHANGED", slot, true)
     self:fire("BAG_UPDATE_DELAYED")
   end
-  -- Buy merchant row i once.
+  -- Buy merchant row i once: one stack, the way a right-click does.
   function w:buy(i)
     local m = self.merchant[i]
-    self.hooks.BuyMerchantItem(i, 1)
+    self.hooks.BuyMerchantItem(i)
     self:pay(-m.price)
     self:add(m.id, m.stack)
   end

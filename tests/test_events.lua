@@ -1264,6 +1264,77 @@ test("events: left-click merchant purchase is bought with its cost", function()
   w.hooks.PickupMerchantItem(1)          -- merchant closed: nothing recorded, no error
 end)
 
+-- Swiss Miss at the trade supplies vendor, 2026-12-18: Blue Dye and Fine Thread bought fast.
+local function supplies(w)
+  w.merchant[1] = { id = 6260, price = 45, stack = 1 }
+  w.merchant[2] = { id = 2321, price = 90, stack = 1 }
+  w:fire("MERCHANT_SHOW")
+end
+-- Spent on each item from the vendor purchase records: { [item] = { d, n } }.
+local function vendorTotals(w)
+  local by = {}
+  for _, e in ipairs(w:events("vendorbuy")) do
+    local k = e.item or 0
+    by[k] = by[k] or { d = 0, n = 0 }
+    by[k].d, by[k].n = by[k].d + e.d, by[k].n + (e.n or 0)
+  end
+  return by
+end
+
+test("events: two vendor clicks paid in one money change are both counted", function()
+  local w = new_world({ money = 10000 })
+  w:login()
+  supplies(w)
+  for _ = 1, 2 do w.hooks.BuyMerchantItem(1); w:pay(-45); w:add(6260, 1) end
+  w.hooks.BuyMerchantItem(1)
+  w.hooks.BuyMerchantItem(1)
+  w:pay(-90)                              -- the client read both charges at once
+  w:add(6260, 2)
+  for _ = 1, 4 do w.hooks.BuyMerchantItem(2); w:pay(-90); w:add(2321, 1) end
+  eq(vendorTotals(w), { [6260] = { d = -180, n = 4 }, [2321] = { d = -360, n = 4 } })
+  eq(w:recordedSum(), w.money - 10000)
+end)
+
+test("events: a merchant item picked up and put back is not a purchase", function()
+  local w = new_world({ money = 10000 })
+  w:login()
+  supplies(w)
+  for _ = 1, 2 do w.hooks.BuyMerchantItem(1); w:pay(-45); w:add(6260, 1) end
+  w.hooks.PickupMerchantItem(1)           -- picked up, then put back: no money
+  w.hooks.BuyMerchantItem(1, 2)           -- 2 dye from the stack split
+  w:pay(-90)
+  w:add(6260, 2)
+  for _ = 1, 4 do w.hooks.BuyMerchantItem(2); w:pay(-90); w:add(2321, 1) end
+  eq(vendorTotals(w), { [6260] = { d = -180, n = 4 }, [2321] = { d = -360, n = 4 } })
+  eq(w:recordedSum(), w.money - 10000)
+end)
+
+test("events: one money change paying for two vendor items gives each its record", function()
+  local w = new_world({ money = 10000 })
+  w:login()
+  supplies(w)
+  w.hooks.BuyMerchantItem(1)
+  w.hooks.BuyMerchantItem(2)
+  w:pay(-135)
+  w:add(6260, 1)
+  w:add(2321, 1)
+  eq(vendorTotals(w), { [6260] = { d = -45, n = 1 }, [2321] = { d = -90, n = 1 } })
+  eq(w:recordedSum(), w.money - 10000)
+end)
+
+test("events: a vendor charge no click adds up to is the oldest click's", function()
+  local w = new_world({ money = 10000 })
+  w:login()
+  w.merchant[1] = { id = 159, price = 25, stack = 5 }
+  w:fire("MERCHANT_SHOW")
+  w.hooks.BuyMerchantItem(1, 3)           -- 3 water: 15 copper expected, the charge says 16
+  w:pay(-16)
+  w:add(159, 3)
+  local vb = w:events("vendorbuy")
+  eq(#vb, 1)
+  eq({ vb[1].item, vb[1].n, vb[1].d }, { 159, 3, -16 })
+end)
+
 test("events: trades never write transit", function()
   local w = new_world({ money = 1000 })
   w:login()
