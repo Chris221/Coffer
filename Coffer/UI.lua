@@ -253,7 +253,13 @@ function UI.ItemTip(line, db, char, nameOf)
   end
   local craft = db and db.crafts and db.crafts[line.itemID]
   if craft and #(craft.mats or {}) > 0 then
-    add((craft.n or 1) > 1 and ("One craft (made " .. craft.n .. ") used:") or "One craft used:", 1, 0.82, 0)
+    local about = {}
+    if (craft.n or 1) > 1 then about[#about + 1] = "made " .. craft.n end
+    local others = craft.others or 0  -- other kinds of item the same craft made (Craft.Split)
+    if others > 0 then
+      about[#about + 1] = "along with " .. others .. (others == 1 and " other item" or " other items")
+    end
+    add("One craft" .. (#about > 0 and (" (" .. table.concat(about, ", ") .. ")") or "") .. " used:", 1, 0.82, 0)
     for _, m in ipairs(craft.mats) do
       add("  " .. m.n .. "× " .. (nameOf(m.id) or ("item:" .. m.id)) .. " "
         .. Money(math.floor(m.copper / math.max(m.n, 1))) .. " each (" .. (HOW[m.how] or tostring(m.how)) .. ")")
@@ -914,7 +920,11 @@ local function build()
   body:SetAllPoints(f)
   body:SetFrameLevel((f.Inset or f):GetFrameLevel() + 1)
   f.body = body
-  gear:SetFrameLevel(body:GetFrameLevel() + 2)
+  -- The gear and the resize grip go above the template's border and title bar too. Those sit far
+  -- above the body (level 4 in game, under a close button at 510), so take the close button's level.
+  local top = body:GetFrameLevel() + 2
+  if close and close.GetFrameLevel and close:GetFrameLevel() > top then top = close:GetFrameLevel() end
+  gear:SetFrameLevel(top)
 
   -- Summary cards.
   f.cards = {}
@@ -946,7 +956,7 @@ local function build()
   local grip = _G.CreateFrame("Button", nil, f)
   grip:SetSize(16, 16)
   grip:SetPoint("BOTTOMRIGHT", -4, 4)
-  grip:SetFrameLevel(body:GetFrameLevel() + 2)
+  grip:SetFrameLevel(top)
   grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
   grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
   grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")

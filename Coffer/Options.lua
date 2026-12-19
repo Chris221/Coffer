@@ -87,8 +87,11 @@ function Options.DeleteCharacter(key)
   return true
 end
 
+-- Chris's choice: credit for what it gathered that others already sold goes with it; what others
+-- still hold counts for whoever sells it (Sessions.lua activityTarget); Chars.Delete drops the alt.
 local DELETE_TEXT = "Delete all of Coffer's data for %s?\nIts sessions and totals leave All characters too, "
-  .. "including what it gathered for your other characters to sell. This can't be undone."
+  .. "with the credit for anything it gathered that your other characters sold. Anything they still hold "
+  .. "counts for whoever sells it. It also leaves your alt list. This can't be undone."
 
 -- Ask before deleting. Without StaticPopup_Show nothing is deleted.
 function Options.ConfirmDelete(key)
@@ -111,6 +114,7 @@ function Options.ConfirmDelete(key)
 end
 
 local ROW_H = 24
+local LABEL_GOLD = { 1, 0.82, 0 }  -- GameFontNormal's gold, when the label's colour can't be read
 
 local function addonVersion()
   local get = (_G.C_AddOns and _G.C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
@@ -127,6 +131,10 @@ local function buildCheck(panel)
   end
   label:SetText("Show minimap button")
   Options.checkLabel = label
+  -- The label's own colour, to put back when the box is enabled again after being greyed.
+  local r, g, b
+  if label.GetTextColor then r, g, b = label:GetTextColor() end
+  Options.checkColor = r and { r, g, b } or LABEL_GOLD
   check:SetScript("OnClick", function(self)
     if ns.UI and ns.UI.SetMinimapShown then ns.UI.SetMinimapShown(self:GetChecked() and true or false) end
     Options.RefreshPanel()
@@ -265,10 +273,15 @@ function Options.RefreshPanel()
     Options.check:Enable()
     Options.check:SetChecked(shown)
   end
-  -- Disable() may leave the label's colour alone, so set it.
+  -- Disable() may leave the label's colour alone, so grey it, and give it its own colour back after.
   local label = Options.checkLabel
   if label and label.SetTextColor then
-    if shown == nil then label:SetTextColor(0.5, 0.5, 0.5) else label:SetTextColor(1, 1, 1) end
+    if shown == nil then
+      label:SetTextColor(0.5, 0.5, 0.5)
+    else
+      local c = Options.checkColor or LABEL_GOLD
+      label:SetTextColor(c[1], c[2], c[3])
+    end
   end
   local d = db()
   if not d then return end

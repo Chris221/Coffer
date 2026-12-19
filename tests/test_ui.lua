@@ -607,6 +607,17 @@ test("ui: an expanded Crafted row puts the cost line under its item", function()
   eq(lines[3].frac, nil)
 end)
 
+test("ui: the craft heading says when one craft made other items too", function()
+  local mats = { { id = 2449, n = 20, copper = 2000, how = "bought" } }
+  local line = { kind = "item", itemID = 39151, n = 3 }
+  local function heading(craft)
+    return UI.ItemTip(line, { crafts = { [39151] = craft } }, nil, function() return "Earthroot" end)[1].text
+  end
+  eq(heading({ n = 3, cost = 800, others = 1, mats = mats }), "One craft (made 3, along with 1 other item) used:")
+  eq(heading({ n = 1, cost = 800, others = 2, mats = mats }), "One craft (along with 2 other items) used:")
+  eq(heading({ n = 3, cost = 800, mats = mats }), "One craft (made 3) used:")
+end)
+
 test("ui: a loss reads as a minus profit and the row has no bar", function()
   eq(UI.CostText({ itemID = 1, n = 1, costed = 1, cost = 300, costGross = 200 }), "each: sold 2s · cost 3s · profit -1s")
   local lines = UI.Bars({ { kind = "origin", copper = -500 }, { kind = "origin", copper = 200 } })
