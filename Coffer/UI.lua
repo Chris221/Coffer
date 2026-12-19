@@ -914,7 +914,11 @@ local function build()
   body:SetAllPoints(f)
   body:SetFrameLevel((f.Inset or f):GetFrameLevel() + 1)
   f.body = body
-  gear:SetFrameLevel(body:GetFrameLevel() + 2)
+  -- The gear and the resize grip go above the template's border and title bar too. Those sit far
+  -- above the body (level 4 in game, under a close button at 510), so take the close button's level.
+  local top = body:GetFrameLevel() + 2
+  if close and close.GetFrameLevel and close:GetFrameLevel() > top then top = close:GetFrameLevel() end
+  gear:SetFrameLevel(top)
 
   -- Summary cards.
   f.cards = {}
@@ -946,7 +950,7 @@ local function build()
   local grip = _G.CreateFrame("Button", nil, f)
   grip:SetSize(16, 16)
   grip:SetPoint("BOTTOMRIGHT", -4, 4)
-  grip:SetFrameLevel(body:GetFrameLevel() + 2)
+  grip:SetFrameLevel(top)
   grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
   grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
   grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
