@@ -259,6 +259,26 @@ test("wealth: Today has one point per hour, from the log", function()
   eq(series.points[11].title, "Dec 18 10:00")
 end)
 
+test("wealth: Today's hours follow the clock; a realm a half hour off shows the minutes", function()
+  local db = todayDb()
+  ns.clock.twelve = true
+  local series = ns.Wealth.Series(db, { range = "today", now = NOW })
+  eq({ series.points[1].label, series.points[13].label, series.points[16].label }, { "12 AM", "12 PM", "3 PM" })
+  eq(series.points[11].title, "Dec 18 10 AM")
+  local had = _G.GetGameTime
+  _G.GetGameTime = function()  -- the realm's clock 30 minutes ahead of this computer's
+    local x = os.date("*t", os.time() + 1800)
+    return x.hour, x.min
+  end
+  ns.RealmOffset(0)  -- forget the last lookup
+  ns.clock.twelve, ns.clock.realm = false, true
+  series = ns.Wealth.Series(db, { range = "today", now = NOW })
+  eq({ series.points[1].label, series.points[16].label }, { "00:30", "15:30" })
+  _G.GetGameTime = had
+  ns.RealmOffset(0)
+  ns.clock.realm = false
+end)
+
 test("wealth: Session has the session's hours", function()
   local db, s2 = todayDb()
   eq(totals(ns.Wealth.Series(db, { range = "session", live = s2.id, now = NOW })), { 10050, 10000, 10000 })

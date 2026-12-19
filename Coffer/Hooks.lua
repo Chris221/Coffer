@@ -102,9 +102,10 @@ local function captureBuy(index, quantity)
     local n = (q and q >= 1) and math.floor(q) or stack
     local hi = math.ceil(price * n / stack)
     local lo = math.max(0, math.floor((price - 1) * n / stack))
-    state.buys[id] = { cost = math.floor(price / stack) }
+    -- The unit cost is kept exact (23c for 5 is 4.6c each): a sale or craft rounds its total once.
+    state.buys[id] = { cost = price / stack }
     if hi > 0 then
-      E.queue(state.vendorBuys, { id = id, n = n, lo = lo, hi = hi, cost = math.floor(price / stack) })
+      E.queue(state.vendorBuys, { id = id, n = n, lo = lo, hi = hi, cost = price / stack })
       probe(string.format("vendor buy queued: item %d x%d for %d", id, n, hi))
     end
   end
@@ -297,7 +298,7 @@ function hooks.TakeInboxItem(index)
   local m = readMail(index)
   state.mailTake = {
     at = now(), ahReturn = isAHReturn(m.subject, m.itype, m.sender),
-    buyCost = m.itype == "buyer" and m.count > 0 and math.floor(m.bid / m.count) or nil,
+    buyCost = m.itype == "buyer" and m.count > 0 and m.bid / m.count or nil,
     alt = isAlt(m.sender),
   }
   state.cod = m.cod > 0 or nil

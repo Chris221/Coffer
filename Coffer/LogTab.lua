@@ -10,7 +10,7 @@ local WHITE = "|cffffffff"
 local GREY, GOLD, BLUE, GREEN, RED = "|cff999999", "|cffffd100", "|cff66ccff", "|cff66ff80", "|cffff7366"
 
 local function dateOf(fmt, t)
-  return (_G.date or os.date)(fmt, t)
+  return ns.Date(fmt, t)  -- the clock chosen in settings
 end
 
 local function itemName(id)
@@ -50,13 +50,13 @@ local function pickup(db, ev)
   local run = db.sessions[ev.s]
   local where
   if run then
-    where = run.name or run.startLabel
+    where = run.name or ns.StartText(run)
   else
     local day = ev.day or (db.sessionDay and db.sessionDay[ev.s] or ""):match("^(%d+):")
     if day and #day == 8 then
       local t = (_G.time or os.time)({ year = tonumber(day:sub(1, 4)), month = tonumber(day:sub(5, 6)),
                                        day = tonumber(day:sub(7, 8)), hour = 12 })
-      where = dateOf("%b %d %Y", t)
+      where = (_G.date or os.date)("%b %d %Y", t)  -- a local date, not a time: never on the realm clock
     end
   end
   return "Picked up in " .. (where or "an earlier session") .. (ev.c and (" on " .. ev.c) or "")

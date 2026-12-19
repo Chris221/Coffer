@@ -21,6 +21,60 @@ function ns.DayKey(t)
   return (date or os.date)("%Y%m%d", t)
 end
 
+-- How Coffer writes a time of day: twelve (a 12-hour clock) and realm (the realm's clock, not this
+-- computer's). Options sets them from the settings page. Dates still split at local midnight
+-- (DayKey): only the text follows the clock.
+ns.clock = { twelve = false, realm = false }
+
+local offsetAt, offset = nil, 0
+
+-- Seconds to add to a time to read it on the realm's clock: from the realm's calendar time where the
+-- client has it, else its hour and minute (GetGameTime, taken as the nearest within 12 hours).
+-- Rounded to 15 minutes, as every zone offset is; 0 when the client says neither. Looked up at most
+-- once a minute.
+function ns.RealmOffset(now)
+  if offsetAt and now >= offsetAt and now - offsetAt < 60 then return offset end
+  local d, mk = date or os.date, time or os.time
+  local x = d("*t", now)
+  local secs = 0
+  local cal = C_DateAndTime and C_DateAndTime.GetCurrentCalendarTime
+  local c = cal and cal()
+  if type(c) == "table" and c.year and c.month and c.monthDay and c.hour and c.minute then
+    secs = mk({ year = c.year, month = c.month, day = c.monthDay, hour = c.hour, min = c.minute, sec = x.sec,
+                isdst = x.isdst }) - now
+  elseif type(GetGameTime) == "function" then
+    local h, m = GetGameTime()
+    if type(h) == "number" and type(m) == "number" then
+      local diff = (h * 60 + m) - (x.hour * 60 + x.min)
+      if diff > 720 then diff = diff - 1440 elseif diff <= -720 then diff = diff + 1440 end
+      secs = diff * 60
+    end
+  end
+  offsetAt, offset = now, math.floor(secs / 900 + 0.5) * 900
+  return offset
+end
+
+-- date(fmt, t) for times shown to the player: on the realm's clock when that is chosen, and on a
+-- 12-hour clock %H:%M reads "9:05 PM" and %H:00 "9 PM".
+function ns.Date(fmt, t)
+  local d, now = date or os.date, (time or os.time)()
+  t = t or now
+  if ns.clock.realm then t = t + ns.RealmOffset(now) end
+  if ns.clock.twelve and fmt:find("%H", 1, true) then
+    local h = tonumber(d("%H", t))
+    local h12, ampm = tostring(h % 12 == 0 and 12 or h % 12), h < 12 and "AM" or "PM"
+    fmt = fmt:gsub("%%H:00", h12 .. " " .. ampm):gsub("%%H:%%M", h12 .. ":%%M " .. ampm):gsub("%%H", h12)
+  end
+  return d(fmt, t)
+end
+
+-- A session's start as shown: "Dec 19 9:05 PM", on the clock chosen. (startLabel is the old saved
+-- text, for a session with no start.)
+function ns.StartText(s)
+  if s.start then return ns.Date("%b %d %H:%M", s.start) end
+  return s.startLabel or ""
+end
+
 function ns.StampSession(s)
   if not s.start then return end
   s.startDay = s.startDay or ns.DayKey(s.start)

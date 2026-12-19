@@ -196,7 +196,7 @@ test("events: looted herb added to tally with herbing origin and session", funct
   eq(w:char().tally.bags[765], { { o = "herbing", n = 3, s = w:session().id, c = "Mainy-Realm" } })
 end)
 
-test("events: one stack sold after midnight credits each pickup day and one wallet", function()
+test("events: one stack gathered over midnight and sold counts on the day it is sold", function()
   local w = new_world()
   load_addon(w.ns, "Coffer/Query.lua")
   local start = os.time({ year = 2026, month = 12, day = 10, hour = 23, min = 59, sec = 30 })
@@ -219,10 +219,47 @@ test("events: one stack sold after midnight credits each pickup day and one wall
   w:fire("MERCHANT_SHOW")
   w:sell(765)
   local yesterday, today = view("today", start), view("today", w.api.time())
-  eq({ yesterday.cashIn, yesterday.earned[1].copper, yesterday.active }, { 0, 10, 30 })
-  eq({ today.cashIn, today.earned[1].copper, today.active }, { 25, 15, 30 })
+  eq({ yesterday.cashIn, #yesterday.earned, yesterday.active }, { 0, 0, 30 })
+  eq({ today.cashIn, today.earned[1].copper, today.active }, { 25, 25, 30 })
   local run = view("session", w.api.time())
   eq({ run.cashIn, run.earned[1].copper, run.active }, { 25, 25, 60 })
+end)
+
+-- Gathered in one session, sold after logging in again: the sale counts in the new session, under
+-- the activity it came from, and still names where it was picked up.
+test("events: loading a save from before this version moves its logged sales to where they were sold", function()
+  local w = new_world()
+  w:login()
+  local db, S = w:db(), w.ns.Sessions
+  local old = S.Begin(db, "Old-R", 1000, true, false)
+  local cur = S.Begin(db, "Old-R", 9000, true, false)
+  S.Record(db, cur, { { t = 9001, d = 1669, cat = "vendor", ch = "vendor", o = "crafted", item = 4051, n = 1, s = old.id } })
+  db.salesMoved = nil  -- as a save from before this version
+  eq(old.activity.crafted.vendor[4051], { 1669, 1 })
+  local w2 = new_world({ db = db })
+  w2:login()
+  eq({ old.activity.crafted, cur.activity.crafted.vendor[4051], db.salesMoved }, { nil, { 1669, 1 }, true })
+end)
+
+test("events: a sale after a relog counts in the session it is sold in", function()
+  local w = new_world()
+  w:login()
+  w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 2366)
+  loot(w, { { id = 765, n = 3, guid = "GameObject-0-1-2-3-4-5" } })
+  w:add(765, 3)
+  w:fire("LOOT_CLOSED")
+  local first = w:session()
+  w:wait(60)
+  w:login()
+  local second = w:session()
+  truthy(second.id ~= first.id, "a new session")
+  w:fire("MERCHANT_SHOW")
+  w:sell(765)
+  w:fire("MERCHANT_CLOSED")
+  eq(second.activity.herbing.vendor[765], { 15, 3 })
+  eq(first.activity.herbing, nil)
+  local sale = w:events("vendor")[1]
+  eq({ sale.s, sale.h, sale.sid }, { first.id, true, second.id })
 end)
 
 test("events: looted coins credit the loot origin", function()
@@ -237,7 +274,8 @@ test("events: looted coins credit the loot origin", function()
   eq(r[1].s, w:session().id)
 end)
 
-test("events: bought item carries integer cost and resale records profit", function()
+-- The unit cost is exact (10c for 3 is 3.33c each); the sale's cost and profit are whole copper.
+test("events: bought item carries its exact unit cost and resale records profit", function()
   local w = new_world({ money = 1000 })
   w:login()
   w.merchant[1] = { id = 4470, price = 10, stack = 3 }
@@ -245,14 +283,29 @@ test("events: bought item carries integer cost and resale records profit", funct
   w:buy(1)
   local e = w:char().tally.bags[4470][1]
   eq(e.o, "bought")
-  eq(e.cost, 3)
-  truthy(math.type == nil or math.type(e.cost) == "integer", "cost must be an integer")
+  eq(e.cost, 10 / 3)
   w:sell(4470)
   w:fire("MERCHANT_CLOSED")
   local sale = w:events("vendor")[1]
   eq(sale.d, 15)
   eq(sale.o, "bought")
-  eq(sale.profit, 15 - 9)
+  eq({ sale.cost, sale.profit }, { 10, 15 - 10 })
+  truthy(math.type == nil or (math.type(sale.cost) == "integer" and math.type(sale.profit) == "integer"),
+    "a sale's cost and profit are whole copper")
+end)
+
+-- 5 water for 23c sold back for 5c lost 18c, not 15c (23 / 5 rounded down to 4c each lost 3c).
+test("events: a stack bought and sold back loses exactly what was paid less what came back", function()
+  local w = new_world({ money = 1000 })
+  w:login()
+  w.merchant[1] = { id = 159, price = 23, stack = 5 }
+  w:fire("MERCHANT_SHOW")
+  w:buy(1)
+  eq(w:events("vendorbuy")[1].d, -23)
+  w:sell(159)
+  w:fire("MERCHANT_CLOSED")
+  local sale = w:events("vendor")[1]
+  eq({ sale.d, sale.n, sale.cost, sale.profit }, { 5, 5, 23, -18 })
 end)
 
 test("events: AH buy carries cost from the money spent", function()
@@ -264,7 +317,7 @@ test("events: AH buy carries cost from the money spent", function()
   w:fire("AUCTION_HOUSE_CLOSED")
   eq(w:events("ahbuy")[1].d, -301)
   eq(w:char().tally.bags[2318][1].o, "bought")
-  eq(w:char().tally.bags[2318][1].cost, 150)
+  eq(w:char().tally.bags[2318][1].cost, 301 / 2)
 end)
 
 test("events: AH buy collected from a buyer mail is bought", function()
@@ -277,7 +330,7 @@ test("events: AH buy collected from a buyer mail is bought", function()
   w:add(2318, 4)
   w:fire("MAIL_CLOSED")
   eq(w:char().tally.bags[2318][1].o, "bought")
-  eq(w:char().tally.bags[2318][1].cost, 100)
+  eq(w:char().tally.bags[2318][1].cost, 403 / 4)
 end)
 
 test("events: expired auction mail puts items back from listed", function()
@@ -567,6 +620,24 @@ test("events: a commodity purchase records its item and the reagents carry its c
   eq(w:char().lots, {}, "the lot is used up")
 end)
 
+test("events: a commodity charge that doesn't divide evenly carries its exact cost; selling all loses no copper", function()
+  local w = new_world({ money = 10000, client = "forever" })
+  w:login()
+  w:fire("AUCTION_HOUSE_SHOW")
+  w.hooks.StartCommoditiesPurchase(2318, 20)
+  w:fire("COMMODITY_PRICE_UPDATED", 30, 601)
+  w.hooks.ConfirmCommoditiesPurchase(2318, 20)
+  w:pay(-601)
+  w:add(2318, 20)
+  eq(w:char().tally.bags[2318][1].cost, 601 / 20)
+  w:fire("AUCTION_HOUSE_CLOSED")
+  w:fire("MERCHANT_SHOW")
+  w:sell(2318)  -- 20 at 15c: 300c back for 601c paid
+  w:fire("MERCHANT_CLOSED")
+  local sale = w:events("vendor")[1]
+  eq({ sale.d, sale.cost, sale.profit }, { 300, 601, -301 })
+end)
+
 test("events: an item bought by bid arrives by mail and still carries its cost", function()
   local w = new_world({ money = 10000, client = "forever" })
   w:login()
@@ -763,7 +834,7 @@ test("events: one craft making two kinds of item splits its cost between them", 
   cast(w)
   w:remove(765, 5, false); w:add(2589, 3, false); w:add(4470, 2)   -- one bag update
   local a, b = w:char().tally.bags[2589][1], w:char().tally.bags[4470][1]
-  eq({ a.o, a.mc, a.mest, a.mp }, { "crafted", 33, true, nil })     -- 100c of 500 for 3
+  eq({ a.o, a.mc, a.mest, a.mp }, { "crafted", 100 / 3, true, nil }) -- 100c of 500 for 3
   eq({ b.o, b.mc, b.mest, b.mp }, { "crafted", 200, true, nil })    -- 400c for 2
   eq({ w:db().crafts[2589].cost, w:db().crafts[2589].others }, { 100, 1 })
   eq(w:db().crafts[4470].mats[1].n, 5)
@@ -1066,7 +1137,7 @@ test("events: refused AH post leaves tally and counter unchanged", function()
   w:fire("BAG_UPDATE_DELAYED")
   eq(w:events("ahbuy")[1].d, -301)
   eq(#w:events("ahdeposit"), 0)
-  eq(w:char().tally.bags[2318][1].cost, 150)
+  eq(w:char().tally.bags[2318][1].cost, 301 / 2)
   eq(w:char().tally.bags[765], before, "reconcile adds no guess")
 end)
 

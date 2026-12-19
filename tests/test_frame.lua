@@ -1467,6 +1467,24 @@ test("frame: Most gold opens Wealth and Biggest AH sale opens AH Sales, on All t
   end)
 end)
 
+test("frame: History, the window title and the Log follow the clock chosen in settings", function()
+  recordsWorld(function(w, UI, d, s)
+    w.ns.clock.twelve = true
+    UI.state.tab = "history"
+    UI.Refresh()
+    local row = logRows(UI)[2]
+    truthy(row.line.text:find("^%a+ %d+ %d+:%d%d [AP]M"), row.line.text)
+    local title
+    UI.frame.SetTitle = function(_, text) title = text end
+    row.scripts.OnMouseUp(row)
+    truthy(title:find("%d+:%d%d [AP]M"), title)
+    UI.frame.tabBar[4].scripts.OnClick()
+    local first = logRows(UI)[1].label:GetText()
+    truthy(first:find("%d+:%d%d [AP]M"), first)
+    w.ns.clock.twelve = false
+  end)
+end)
+
 test("frame: History lists sessions in columns under a header", function()
   recordsWorld(function(w, UI, d, s)
     UI.state.tab = "history"

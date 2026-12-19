@@ -220,13 +220,17 @@ function UI.SpentLines(view, expanded)
 end
 
 -- The line under an item sold with a known cost (crafted or bought): what one sold for, what one
--- cost ("~" when part of it was estimated) and the profit on one; nil when no sale had a cost.
+-- cost ("~" when part of it was estimated) and the profit on one; nil when no sale had a cost. Sold
+-- and cost are the totals' shares, rounded, and profit the difference of the two, so 5 sold for 5c
+-- that cost 23c read 1c, 5c and -4c.
+local function each(copper, k) return math.floor(copper / k + 0.5) end
+
 function UI.CostText(it)
   local k = it.costed or 0
   if k <= 0 then return nil end
-  local sold, cost = math.floor(it.costGross / k), math.floor(it.cost / k)
-  local text = "each: sold " .. Money(sold) .. " · cost " .. (it.costEst and "~" or "") .. Money(cost)
-    .. " · profit " .. UI.Signed(sold - cost)
+  local sold, cost = each(it.costGross, k), each(it.cost, k)
+  local text = "each: sold " .. Money(sold) .. " · cost " .. (it.costEst and "~" or "")
+    .. Money(cost) .. " · profit " .. UI.Signed(sold - cost)
   local unknown = (it.n or 0) - k
   if unknown > 0 then text = text .. " · cost unknown for " .. unknown end
   return text
@@ -263,13 +267,13 @@ function UI.ItemTip(line, db, char, nameOf)
     add("One craft" .. (#about > 0 and (" (" .. table.concat(about, ", ") .. ")") or "") .. " used:", 1, 0.82, 0)
     for _, m in ipairs(craft.mats) do
       add("  " .. m.n .. "× " .. (nameOf(m.id) or ("item:" .. m.id)) .. " "
-        .. Money(math.floor(m.copper / math.max(m.n, 1))) .. " each (" .. (HOW[m.how] or tostring(m.how)) .. ")")
+        .. Money(each(m.copper, math.max(m.n, 1))) .. " each (" .. (HOW[m.how] or tostring(m.how)) .. ")")
     end
   end
   local k = line.costed or 0
   if k > 0 then
-    local sold, cost = math.floor(line.costGross / k), math.floor(line.cost / k)
-    add("Cost each " .. (line.costEst and "~" or "") .. Money(cost) .. " · profit " .. UI.Signed(sold - cost)
+    add("Cost each " .. (line.costEst and "~" or "") .. Money(each(line.cost, k)) .. " · profit "
+      .. UI.Signed(each(line.costGross, k) - each(line.cost, k))
       .. " each, " .. UI.Signed(line.costGross - line.cost) .. " total", 1, 1, 1)
   end
   if char and (line.listed or 0) > 0 and ns.Tally then
@@ -355,7 +359,7 @@ function UI.HistoryLine(s, showChar, fmt)
   local extra = {}
   if s.name then extra[#extra + 1] = s.name end
   if showChar then extra[#extra + 1] = s.char end
-  local text = s.startLabel or fmt(s.start)
+  local text = s.start and fmt(s.start) or s.startLabel
   if #extra > 0 then text = text .. "  |cff999999" .. table.concat(extra, " · ") .. "|r" end
   return { kind = "history", id = s.id, text = text, tip = UI.SessionLine(s, showChar, fmt),
            cols = { UI.Duration(s.active), UI.Coin(s.earned or 0), netText(s.net or 0),
@@ -364,7 +368,7 @@ end
 
 -- One past session (from Query.Sessions) in words. fmt(start) gives the date text.
 function UI.SessionLine(s, showChar, fmt)
-  local parts = { s.startLabel or fmt(s.start) }
+  local parts = { s.start and fmt(s.start) or s.startLabel }
   if s.name then parts[#parts + 1] = s.name end
   if showChar then parts[#parts + 1] = s.char end
   parts[#parts + 1] = UI.Duration(s.active)
@@ -1234,8 +1238,7 @@ local function build()
 end
 
 local function dateText(t)
-  local fn = _G.date or os.date
-  return fn("%b %d %H:%M", t)
+  return ns.Date("%b %d %H:%M", t)
 end
 
 local function setCard(card, text, r, g, b)
@@ -1268,7 +1271,7 @@ function UI.Refresh()
     f.back:Show()
     f.who:Hide()
   elseif run then
-    setTitle(f, "Coffer · " .. run.startLabel .. " · " .. run.char)
+    setTitle(f, "Coffer · " .. ns.StartText(run) .. " · " .. run.char)
     f.runLabel:Show()
     if not f.runName:HasFocus() then f.runName:SetText(run.name or "") end
     f.runName:Show()

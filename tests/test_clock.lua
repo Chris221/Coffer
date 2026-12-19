@@ -1,0 +1,67 @@
+-- The clock for times Coffer shows: 12- or 24-hour text, and the realm's clock or this computer's.
+local ns = load_addon({}, "Coffer/Core.lua")
+
+local function at(h, m) return os.time({ year = 2026, month = 12, day = 19, hour = h, min = m, sec = 0 }) end
+
+-- Runs fn with the realm APIs set as given (nil clears one), then puts them and the clock back.
+local function withRealm(cal, game, fn)
+  local savedCal, savedGame = _G.C_DateAndTime, _G.GetGameTime
+  _G.C_DateAndTime, _G.GetGameTime = cal, game
+  local ok, err = pcall(fn)
+  _G.C_DateAndTime, _G.GetGameTime = savedCal, savedGame
+  ns.clock.twelve, ns.clock.realm = false, false
+  if not ok then error(err, 0) end
+end
+
+test("clock: 24-hour local by default, as Coffer always showed", function()
+  eq(ns.clock, { twelve = false, realm = false })
+  eq(ns.Date("%b %d %H:%M", at(21, 5)), os.date("%b %d %H:%M", at(21, 5)))
+  eq(ns.Date("%H:00", at(9, 0)), "09:00")
+end)
+
+test("clock: a 12-hour clock reads 9:05 PM, 12:30 AM and noon as 12 PM", function()
+  ns.clock.twelve = true
+  eq(ns.Date("%H:%M", at(21, 5)), "9:05 PM")
+  eq(ns.Date("%H:%M", at(0, 30)), "12:30 AM")
+  eq(ns.Date("%H:%M", at(12, 0)), "12:00 PM")
+  eq(ns.Date("%H:00", at(9, 0)), "9 AM")
+  eq(ns.Date("%b %d %H:%M", at(21, 5)), "Dec 19 9:05 PM")
+  eq(ns.Date("%b %d", at(21, 5)), "Dec 19", "a date alone is unchanged")
+  ns.clock.twelve = false
+end)
+
+test("clock: the realm's offset from its calendar time, else its hour and minute, to 15 minutes", function()
+  -- The realm's calendar says 13:00 at 10:00 here: three hours ahead.
+  local cal = { GetCurrentCalendarTime = function()
+    return { year = 2026, month = 12, monthDay = 19, hour = 13, minute = 0 }
+  end }
+  withRealm(cal, nil, function() eq(ns.RealmOffset(at(10, 0)), 3 * 3600) end)
+  -- Only GetGameTime: 01:52 there at 23:50 here is two hours ahead, across midnight (122 minutes,
+  -- rounded to 120).
+  withRealm(nil, function() return 1, 52 end, function() eq(ns.RealmOffset(at(23, 50)), 2 * 3600) end)
+  -- 22:50 there at 01:50 here: three hours behind, across midnight the other way.
+  withRealm(nil, function() return 22, 50 end, function() eq(ns.RealmOffset(at(1, 50) + 86400), -3 * 3600) end)
+  -- Neither: no offset.
+  withRealm(nil, nil, function() eq(ns.RealmOffset(at(1, 50) + 2 * 86400), 0) end)
+end)
+
+test("clock: realm time shifts the text, and both choices combine", function()
+  local function ahead()  -- the realm's clock three hours ahead of this computer's, now
+    local x = os.date("*t", os.time() + 3 * 3600)
+    return x.hour, x.min
+  end
+  withRealm(nil, ahead, function()
+    ns.RealmOffset(at(0, 0) - 86400)  -- forget the last lookup
+    ns.clock.realm = true
+    eq(ns.Date("%b %d %H:%M", at(21, 5)), os.date("%b %d %H:%M", at(21, 5) + 3 * 3600))
+    ns.clock.twelve = true
+    eq(ns.Date("%H:%M", at(21, 5)), "12:05 AM")
+  end)
+end)
+
+test("clock: a session's start follows the clock; one with no start keeps its saved text", function()
+  ns.clock.twelve = true
+  eq(ns.StartText({ start = at(21, 5), startLabel = "Dec 19 21:05" }), "Dec 19 9:05 PM")
+  eq(ns.StartText({ startLabel = "Dec 19 21:05" }), "Dec 19 21:05")
+  ns.clock.twelve = false
+end)

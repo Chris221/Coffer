@@ -136,9 +136,11 @@ function Sessions.ArchiveKey(day, char)
   return day .. ":" .. char
 end
 
--- Only an item sale carries a pickup date. Direct rewards follow the wallet event.
+-- The bucket a record's activity counts in. A sale counts where it is sold (h, from 2026-12-19 on);
+-- an older one, logged with only its pickup (s), counts where the items were picked up. Direct
+-- rewards follow the wallet event.
 function Sessions.Target(db, current, rec)
-  if not rec.s or not rec.item then return current end
+  if not rec.s or not rec.item or rec.h then return current end
   local source = db.sessions[rec.s]
   if source then return Sessions.Bucket(source, rec.day or source.startDay) end
   local key = db.sessionDay and db.sessionDay[rec.s]

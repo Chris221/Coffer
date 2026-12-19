@@ -58,7 +58,7 @@ test("craft: one craft making several items splits its cost by auction value", f
   local shares = C.Split(p, { { id = 1, n = 3 }, { id = 2, n = 2 } },
     function(id) return ({ [1] = 10, [2] = 60 })[id] end)               -- worth 30 and 120 of 150
   eq({ shares[1].breakdown.cost, shares[2].breakdown.cost }, { 100, 400 })
-  eq(shares[1].extra, { mc = 33, mest = true })
+  eq(shares[1].extra, { mc = 100 / 3, mest = true })  -- exact: three of them cost 100c
   eq(shares[2].extra, { mc = 200, mest = true })
   eq({ shares[1].breakdown.n, shares[1].breakdown.others }, { 3, 1 })
   eq(shares[2].breakdown.mats[1], { id = 2320, n = 5, copper = 500, how = "bought" })
