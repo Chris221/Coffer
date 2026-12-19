@@ -31,6 +31,7 @@ Chars.lua
 Query.lua
 Log.lua
 UI.lua
+LogTab.lua
 Options.lua
 Bags.lua
 Report.lua

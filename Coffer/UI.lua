@@ -28,6 +28,7 @@ Labels.channels = {
   vendor = "vendor", ah = "AH", coin = "coin", reward = "reward", mail = "mail", trade = "trade",
   other = "other", ahdeposit = "deposits back", ahbuy = "AH refunds",
   token = "WoW Token", commission = "crafting orders", craftorder = "crafting order refunds",
+  loot = "looted coin", quest = "quest reward",
 }
 
 -- Bar icon per activity, and per spending category under "spent:<cat>".
@@ -482,6 +483,7 @@ local function itemText(id)
     or (_G.GetItemIcon and _G.GetItemIcon(id))
   return link or name or ("item:" .. id), icon
 end
+UI.ItemText = itemText
 
 local function setTitle(f, text)
   if f.SetTitle then f:SetTitle(text)
@@ -552,7 +554,7 @@ local function makeList(parent, name, x, y, right, bottom)
     r:SetScript("OnMouseUp", function(row)
       local line = row.line
       if line and line.kind == "history" then
-        cur.sessionID, cur.tab, cur.expanded = line.id, "earned", {}
+        cur.sessionID, cur.tab, cur.expanded, cur.logLimit = line.id, "earned", {}, nil
         scroll:SetVerticalScroll(0)
         UI.Refresh()
       elseif line and (line.kind == "origin" or line.kind == "spent") and line.hasItems then
@@ -726,6 +728,7 @@ end
 
 local function chooseWho(who)
   cur.sessionID = nil
+  cur.logLimit = nil
   cur.who = who
   local u = uiSaved()
   if u then u.who = who end
@@ -794,6 +797,7 @@ local function makeCard(parent, key, label, x, y, w, h)
 end
 
 local function saveChoice(field, value)
+  cur.logLimit = nil
   if field == "range" or value == "history" then
     cur.sessionID = nil
     UI.frame.list.scroll:SetVerticalScroll(0)
