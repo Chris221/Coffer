@@ -1,6 +1,6 @@
 # Coffer accountant pack: design
 
-Date: 2026-12-18. Status: for Chris's approval.
+Date: 2026-12-18. Status: approved by Chris on 2026-12-18.
 
 ## Intent
 
