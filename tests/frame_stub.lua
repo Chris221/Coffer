@@ -1,0 +1,92 @@
+-- A stub of the frame API, shared by the tests that build Coffer's frames (window, settings page).
+-- Any widget method it does not define is a no-op; to make one "missing" in a test, set it to
+-- false on the stub (for example in a CreateFrame wrapper).
+require("fake_wow")
+
+local M = { made = {} }  -- made: every stub created since withFrameApi began, to find rows and cards
+
+local function stub(kind)
+  local o = { kind = kind, shown = kind ~= "frame-hidden", scripts = {}, text = nil }
+  M.made[#M.made + 1] = o
+  return setmetatable(o, { __index = function(_, k)
+    return function() return nil end  -- any other widget method: a no-op
+  end })
+end
+
+-- Sizes are recorded (and returned by GetWidth/GetHeight, 560x440 until set); resize-bound calls
+-- are kept as f.calls[name] = { ... }.
+local function sized(f)
+  f.calls = {}
+  f.SetSize = function(self, w, h) self.width, self.height = w, h end
+  f.SetWidth = function(self, w) self.width = w end
+  f.SetHeight = function(self, h) self.height = h end
+  f.GetWidth = function(self) return rawget(self, "width") or 560 end
+  f.GetHeight = function(self) return rawget(self, "height") or 440 end
+  for _, name in ipairs({ "SetResizeBounds", "SetMinResize", "SetMaxResize" }) do
+    f[name] = function(self, ...) self.calls[name] = { ... } end
+  end
+end
+
+local function frameStub()
+  local f = stub("frame")
+  f.shown = false
+  f.Show = function(self) self.shown = true; if self.scripts.OnShow then self.scripts.OnShow(self) end end
+  f.Hide = function(self) self.shown = false end
+  f.IsShown = function(self) return self.shown end
+  f.GetFrameLevel = function() return 1 end
+  f.SetScript = function(self, name, fn) self.scripts[name] = fn end
+  f.GetScript = function(self, name) return self.scripts[name] end
+  f.CreateTexture = function() return stub("texture") end
+  f.CreateFontString = function()
+    local s = stub("fontstring")
+    s.SetText = function(self, t) self.text = t end
+    s.GetText = function(self) return self.text end
+    return s
+  end
+  f.SetText = function(self, t) self.text = t end
+  f.GetText = function(self) return self.text end
+  f.GetPoint = function() return "CENTER", nil, "CENTER", 0, 0 end
+  f.StartMoving = function() end
+  f.Inset = false  -- the template part; absent here
+  f.ScrollBar = false
+  sized(f)
+  f.GetHeight = function(self) return rawget(self, "height") or 270 end  -- the list's scroll frame, until sized
+  f.GetName = function() return nil end
+  return f
+end
+
+local saved = {}
+M.GLOBALS = {
+  CreateFrame = function(kind, name)
+    local f = frameStub()
+    f.CloseButton = frameStub()
+    if name then _G[name] = f end
+    return f
+  end,
+  UIParent = {},
+  UISpecialFrames = {},
+  C_Timer = { After = function(_, fn) fn() end },
+  GameTooltip = setmetatable({}, { __index = function() return function() end end }),
+}
+
+-- Runs fn with the frame globals set; extra is a table of more globals for this call only.
+function M.withFrameApi(fn, extra)
+  M.made = {}
+  local set = {}
+  for k, v in pairs(M.GLOBALS) do set[k] = v end
+  for k, v in pairs(extra or {}) do set[k] = v end
+  for k, v in pairs(set) do saved[k] = _G[k]; _G[k] = v end
+  local ok, err = pcall(fn)
+  for k in pairs(set) do _G[k] = saved[k] end
+  _G.CofferFrame, _G.CofferListScroll = nil, nil
+  if not ok then error(err, 0) end
+end
+
+function M.texts()
+  local out = {}
+  for _, o in ipairs(M.made) do local t = rawget(o, "text"); if type(t) == "string" then out[#out + 1] = t end end
+  return table.concat(out, "\n")
+end
+
+M.frameStub = frameStub
+return M
