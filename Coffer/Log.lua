@@ -13,25 +13,45 @@ Log.SPENT = {
 }
 
 local INCOME_TEXT = {
-  mail = "Mail", trade = "Trade", other = "Other", token = "WoW Token", craftorder = "Crafting order refund",
-  ahbuy = "AH refund", ahdeposit = "AH deposit back",
+  transfer = "Transfer", mail = "Mail", trade = "Trade", other = "Other", token = "WoW Token",
+  craftorder = "Crafting order refund", ahbuy = "AH refund", ahdeposit = "AH deposit back",
 }
 
 -- The entries a view covers, newest first (equal times: the later entry first). Entries whose
 -- session is gone are skipped.
 function Log.Entries(db, opts)
   local sel = ns.Query.Select(db, opts or {})
-  local picked = {}
+  -- Every day is included for all time or a chosen session: no day key needed.
+  local range = (opts and opts.range) or "all"
+  local anyDay = (opts and opts.sessionID) or range == "all" or range == "session"
+  local keys, picked = {}, {}
+  local sorted, last = true, nil
   for i, ev in ipairs(db.events) do
-    if sel.ids[ev.sid] and db.sessions[ev.sid] and sel.include(ns.DayKey(ev.t)) then
-      picked[#picked + 1] = { ev = ev, i = i }
+    if sel.ids[ev.sid] and db.sessions[ev.sid] then
+      local ok = anyDay
+      if not ok then
+        -- Every zone offset is a multiple of 15 minutes, so a local date holds within a step.
+        local step = math.floor(ev.t / 900)
+        local day = keys[step]
+        if not day then day = ns.DayKey(ev.t); keys[step] = day end
+        ok = sel.include(day)
+      end
+      if ok then
+        picked[#picked + 1] = { ev = ev, i = i }
+        if last and ev.t < last then sorted = false end
+        last = ev.t
+      end
     end
+  end
+  local out = {}
+  if sorted then
+    for i = #picked, 1, -1 do out[#out + 1] = picked[i].ev end
+    return out
   end
   table.sort(picked, function(a, b)
     if a.ev.t ~= b.ev.t then return a.ev.t > b.ev.t end
     return a.i > b.i
   end)
-  local out = {}
   for i, p in ipairs(picked) do out[i] = p.ev end
   return out
 end
@@ -56,6 +76,12 @@ function Log.Current(ev) return Log.Key(ev, ev.d) end
 function Log.OriginalKey(ev) return Log.Key(Log.Original(ev), ev.d) end
 
 local function origin(o, est) return ns.Labels.Origin(o, est) end
+
+-- A fixed entry with no activity left reads as Other income.
+local function where(ev)
+  if ev.o then return " · " .. origin(ev.o, ev.est) end
+  return ev.fx and " · Other income" or ""
+end
 
 local function sale(label, ev, itemName)
   local text = label
@@ -85,16 +111,15 @@ function Log.Text(ev, itemName)
   if cat == "loot" and ev.ch == "coin" then
     local text = "Looted coin"
     if ev.coins then text = text .. " ×" .. ev.coins end
-    if ev.o then text = text .. " · " .. origin(ev.o, ev.est) end
-    return text
+    return text .. where(ev)
   end
   if cat == "vendor" then return sale("Vendor sale", ev, itemName) end
   if cat == "ah" then return sale("AH sale", ev, itemName) end
   if cat == "quest" then
-    return ev.o and ("Quest reward · " .. origin(ev.o, ev.est)) or "Quest reward"
+    return "Quest reward" .. where(ev)
   end
   if cat == "craftorder" and ev.ch == "commission" then
-    return ev.o and ("Crafting order commission · " .. origin(ev.o, ev.est)) or "Crafting order commission"
+    return "Crafting order commission" .. where(ev)
   end
   local base = INCOME_TEXT[Log.Original(ev).cat] or tostring(Log.Original(ev).cat)
   if ev.o then return base .. " · " .. origin(ev.o) end
@@ -272,9 +297,10 @@ function Log.Batch(db, ev)
       events[#events + 1] = e
     end
   end
+  -- Held units whose cost Coffer knows keep their activity (same test as costed() in Bags.lua).
   local function scan(list)
     for _, e in ipairs(list or {}) do
-      if sameKind(e, ev) and pickupMatch(e, ev) then held[#held + 1] = e end
+      if not (e.cost or (e.mc and not e.mp)) and sameKind(e, ev) and pickupMatch(e, ev) then held[#held + 1] = e end
     end
   end
   local function scanChar(char)
