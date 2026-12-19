@@ -1,6 +1,7 @@
 # Coffer leaderboard: design
 
-Date: 2026-12-19. Status: draft for Chris's review.
+Date: 2026-12-19. Status: for Chris's review (builder check done; its three questions settled as
+Claude's calls, marked below).
 
 ## Intent
 
@@ -153,9 +154,15 @@ in, up to 5 minutes**.
 - **Time in town counts for nothing:** selling, mailing and banking make no pickups.
 - **Zone:** each piece of time counts in the zone of the pickup that adds it, and on that pickup's
   local date.
-- **The zone** is the game's map number (`C_Map.GetBestMapForUnit("player")`), so it reads the same in
-  every language; a receiver names it with `C_Map.GetMapInfo(id).name`. No map number (some instances,
-  or a client without `C_Map`): zone 0, shown as "Unknown zone".
+- **The zone** is a game map number, so it reads the same in every language; a receiver names it with
+  `C_Map.GetMapInfo(id).name`. It is **the zone as players mean it** *(Claude's call, from the builder
+  check)*: the map from `C_Map.GetBestMapForUnit("player")`, walked up through `parentMapID` while it
+  is smaller than a zone (`Enum.UIMapType.Micro`, such as a cave or a building interior), so a cave
+  in Felwood counts as Felwood. **Inside a dungeon or raid,** every floor counts as one place: the
+  instance's first floor map (or another single number per instance the builder finds reliable on all
+  five clients, named the same way on every client). No map number (a client without `C_Map`, or a
+  place the game won't name): zone 0, shown as "Unknown zone". New entries always carry a zone, 0
+  included; an entry with no zone at all is from before this version.
 - **AFK and idle:** a 5-minute gap is the most any piece can add, which matches Coffer's idle rule.
   The clock's state lives in memory for the login; after a `/reload` or relog the next pickup gets only
   its lead-in. *(Claude's call: no saved clock state.)*
@@ -175,9 +182,13 @@ Claude's first proposal; the rule above replaced it, and Chris saw the change.
     through the warband bank, sold by another character. "Who herbs best" means who picked the herbs.
   - **The pickup's date** is the item's `day`, else its pickup session's `startDay`. A sale whose
     pickup date is no longer in the tally (older than the 30 days kept) is dropped.
-  - **A fix in the Log** that moves held items to another activity moves their later credit with them
-    (the credit follows the item's activity at sale, as Earned does); the time already counted stays
-    where it was. A fix to a non-board activity takes the item off the board.
+  - **A fix in the Log** *(Claude's call, from the builder check)*: held items moved to another
+    activity take their later credit with them (the credit follows the item's activity when it sells);
+    a fix to a non-board activity takes them off the board. **Credit already on the board stays where
+    it is,** and so does time already counted: a fix doesn't reach back into the farming tally, and
+    `Log.Fix` is not changed. This is rare by design: fixes are mostly for guessed items, and guesses
+    never reach the board. The board and Earned already measure different things (pickup date versus
+    sale), so they were never meant to agree line for line.
 - **Looted coin** credits at once: to the looter, today, in the current zone, under its activity.
 - **Held items carry their zone.** Each new tally entry with a board activity and no `est` gains a short
   zone field (the builder names it, e.g. `z`), copied wherever the entry goes (bags, listed, transit,
@@ -399,11 +410,14 @@ gets smoke tests in `test_frame.lua`'s style.
 - Credit back: a herb sold to a vendor credits its pickup date, zone and herbing; an AH sale split
   across two pickups credits each its share; an item mailed to an alt and sold there credits the
   picker; an item picked up before this version (no zone) credits nothing; a Log fix moves later
-  credit; a pickup older than 30 days credits nothing.
+  credit and leaves credit already given; a pickup older than 30 days credits nothing.
+- Zones: a cave (a Micro map) counts as its zone; two floors of one dungeon count as one place; no
+  `C_Map` gives zone 0. The fake world gains a small `C_Map` (map numbers, types, parents, names).
 - `Tally.Add` keeps entries with different zones apart; zones survive listing, unlisting, transit and
   the warband bank.
 - Pruning at initial login only; deleting a character drops its tally; the 30-day sums and gold per hour.
-- Every existing test passes unchanged (no existing total moves).
+- Every existing test still passes and no existing total moves. Assertions that compare whole tally
+  entries for board activities gain the zone field (that is the new data, not a changed total).
 - Tab: lines, ranking, ties, the 30-minute rule, best zone, "(you)", greyed under-30 lines, the picker,
   the empty text, and all eight tabs fitting at the smallest width on both tab templates.
 
@@ -444,8 +458,10 @@ no Lua errors.
 - The clock rule (gap of 5 minutes, lead-in up to 5 minutes, overlapping activities both count) and no
   saved clock state across a `/reload`.
 - Quests and Chests & containers off the board; looted coin counts under its loot window's activity.
-- Credit follows the item's activity at sale (a Log fix moves it); the picker gets the credit.
-- Zones as map numbers; "Unknown zone" when there's none.
+- Credit follows the item's activity at sale (a Log fix moves held items' later credit, but never
+  credit already on the board); the picker gets the credit.
+- Zones as map numbers, as players mean a zone: a cave counts as the zone around it, a dungeon's floors
+  as one place; "Unknown zone" when there's none.
 - The tab label "Board"; the best zone rule; your under-30 characters shown greyed.
 - With sharing off Coffer sends nothing (not even a hello), so friends' lines only reach you once you
   share; guild updates still arrive.
