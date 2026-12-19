@@ -320,3 +320,142 @@ test("log: a fix refuses an entry whose activity cell holds less than the entry"
   eq(L.Fix(db, db.events[1], "mob"), false)
   eq(db, start)
 end)
+
+-- Two characters; pickup 1 was Me-R's session 1. Sale 1 is logged in Me-R's session, sale 2 in
+-- Alt-R's, both of the same guessed herbing pickup, so both credit session 1.
+local DAY1 = ns.DayKey(NOW - 600)
+
+local function held(o, est, n, extra)
+  local e = { o = o, est = est, n = n, s = 1, day = DAY1, c = "Me-R" }
+  for k, v in pairs(extra or {}) do e[k] = v end
+  return e
+end
+
+local function pickupWorld()
+  local db = newdb()
+  local me = S.Begin(db, "Me-R", NOW - 600, true, false)
+  local alt = S.Begin(db, "Alt-R", NOW - 500, true, false)
+  local function sale(session, t, d, n)
+    return { t = t, d = d, cat = "vendor", ch = "vendor", item = 2589, n = n, o = "herbing", est = true,
+             s = 1, day = DAY1, c = "Me-R" }
+  end
+  S.Record(db, me, { sale(me, NOW - 100, 60, 3) })
+  S.Record(db, alt, { sale(alt, NOW - 90, 40, 2) })
+  db.chars["Me-R"] = { tally = {
+    bags = { [2589] = { held("herbing", true, 2), held("mob", nil, 1), held("herbing", true, 4, { s = 2 }) } },
+    listed = { [2589] = { name = "Peacebloom", entries = { held("herbing", true, 3, { p = 50 }) } } },
+  } }
+  db.chars["Alt-R"] = { tally = { bags = {}, listed = {} } }
+  db.transit = { ["Alt-R"] = { [2589] = { held("herbing", true, 5) } } }
+  db.warband = { [2589] = { held("herbing", true, 6) } }
+  return db, me, alt
+end
+
+local function holdings(db)
+  return deepcopy({ sessions = db.sessions, chars = db.chars, transit = db.transit, warband = db.warband })
+end
+
+test("log: a fixed sale moves its pickup's other sales and held units everywhere", function()
+  local db, me = pickupWorld()
+  eq(me.activity["herbing*"].vendor[2589], { 100, 5 })
+  local events, heldList = L.Batch(db, db.events[1])
+  eq(#events, 2)
+  eq(events[1], db.events[1])
+  eq(#heldList, 4)
+  truthy(L.Fix(db, db.events[1], "mob"))
+  eq(me.activity["herbing*"], nil)
+  eq(me.activity.mob.vendor[2589], { 100, 5 })
+  eq(db.events[2].o, "mob"); eq(db.events[2].est, nil)
+  eq(db.events[2].fx, { o = "herbing", est = true, cat = "vendor", ch = "vendor" })
+  local fx = { o = "herbing", est = true }
+  local bags = db.chars["Me-R"].tally.bags[2589]
+  eq(bags[1].o, "mob"); eq(bags[1].est, nil); eq(bags[1].fx, fx)
+  eq(bags[2], held("mob", nil, 1))
+  eq(bags[3], held("herbing", true, 4, { s = 2 }))
+  local l = db.chars["Me-R"].tally.listed[2589].entries[1]
+  eq(l.o, "mob"); eq(l.est, nil); eq(l.fx, fx); eq(l.p, 50)
+  local t = db.transit["Alt-R"][2589][1]
+  eq(t.o, "mob"); eq(t.est, nil); eq(t.fx, fx)
+  local w = db.warband[2589][1]
+  eq(w.o, "mob"); eq(w.est, nil); eq(w.fx, fx)
+end)
+
+test("log: undo moves back only the fixed entries", function()
+  local db = pickupWorld()
+  local before = holdings(db)
+  local events = deepcopy(db.events)
+  truthy(L.Fix(db, db.events[1], "mob"))
+  truthy(L.Fix(db, db.events[1], "herbing*"))
+  eq(holdings(db), before)
+  eq(db.events, events)
+  eq(db.chars["Me-R"].tally.bags[2589][2], held("mob", nil, 1))
+  eq(db.chars["Me-R"].tally.bags[2589][2].fx, nil)
+end)
+
+test("log: a batch fix is all or nothing", function()
+  local db, me = pickupWorld()
+  -- the shared credit cell holds less than both sales together, more than either
+  me.activity["herbing*"].vendor[2589] = { 70, 4 }
+  local start = deepcopy(db)
+  eq(L.Fix(db, db.events[1], "mob"), false)
+  eq(db, start)
+  eq(L.Fix(db, db.events[2], "mob"), false)
+  eq(db, start)
+end)
+
+test("log: an untraced sale moves that character's untraced units and sales only", function()
+  local db = newdb()
+  local me1 = S.Begin(db, "Me-R", NOW - 900, true, false)
+  me1["end"] = NOW - 800; db.open["Me-R"] = nil
+  local me2 = S.Begin(db, "Me-R", NOW - 600, true, false)
+  local alt = S.Begin(db, "Alt-R", NOW - 500, true, false)
+  local function sale(t, d, n)
+    return { t = t, d = d, cat = "vendor", ch = "vendor", item = 2589, n = n, o = "unknown", est = true }
+  end
+  S.Record(db, me1, { sale(NOW - 850, 30, 1) })
+  S.Record(db, me2, { sale(NOW - 100, 60, 3) })
+  S.Record(db, alt, { sale(NOW - 90, 40, 2) })
+  local function bare(n) return { o = "unknown", est = true, n = n } end
+  db.chars["Me-R"] = { tally = { bags = { [2589] = { bare(2) } },
+    listed = { [2589] = { name = "P", entries = { bare(3) } } } } }
+  db.chars["Alt-R"] = { tally = { bags = { [2589] = { bare(4) } }, listed = {} } }
+  db.transit = { ["Alt-R"] = { [2589] = { bare(5) } } }
+  db.warband = { [2589] = { bare(6) } }
+  local altBefore = deepcopy(db.chars["Alt-R"])
+  local altSession = deepcopy(alt)
+  truthy(L.Fix(db, db.events[1], "mob"))
+  eq(me1.activity.mob.vendor[2589], { 30, 1 }); eq(me1.activity["unknown*"], nil)
+  eq(me2.activity.mob.vendor[2589], { 60, 3 }); eq(me2.activity["unknown*"], nil)
+  local fx = { o = "unknown", est = true }
+  local m = db.chars["Me-R"].tally
+  eq(m.bags[2589][1], { o = "mob", n = 2, fx = fx })
+  eq(m.listed[2589].entries[1], { o = "mob", n = 3, fx = fx })
+  eq(db.chars["Alt-R"], altBefore)
+  eq(alt, altSession)
+  eq(db.transit["Alt-R"][2589][1], bare(5))
+  eq(db.warband[2589][1], bare(6))
+  eq(db.events[3].o, "unknown")
+  truthy(L.Fix(db, db.events[1], "unknown*"))
+  eq(m.bags[2589][1], bare(2))
+  eq(me2.activity["unknown*"].vendor[2589], { 60, 3 })
+end)
+
+test("log: a sale whose pickup session was folded is fixed in the daily totals", function()
+  local db = newdb()
+  local p = S.Begin(db, "Me-R", NOW - 100 * DAY, true, false)
+  p["end"] = NOW - 100 * DAY + 3600; db.open["Me-R"] = nil
+  local day = p.startDay
+  S.Compact(db, NOW)
+  eq(db.sessions[1], nil)
+  local me = S.Begin(db, "Me-R", NOW - 600, true, false)
+  S.Record(db, me, { { t = NOW - 100, d = 60, cat = "vendor", ch = "vendor", item = 2589, n = 3,
+    o = "herbing", est = true, s = 1, day = day, c = "Me-R" } })
+  local key = day .. ":Me-R"
+  eq(db.days[key].activity["herbing*"].vendor[2589], { 60, 3 })
+  local start = deepcopy(db)
+  truthy(L.Fix(db, db.events[1], "mob"))
+  eq(db.days[key].activity.mob.vendor[2589], { 60, 3 })
+  eq(db.days[key].activity["herbing*"], nil)
+  truthy(L.Fix(db, db.events[1], "herbing*"))
+  eq(db, start)
+end)

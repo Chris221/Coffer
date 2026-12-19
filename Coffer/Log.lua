@@ -239,8 +239,96 @@ local function placed(db, ev)
   return true
 end
 
--- Moves one entry to the activity or category `key` names (see Log.Targets), or back to where it
--- was logged. False, changing nothing, when the entry doesn't offer the key or is already there.
+-- Whether a logged or held entry belongs with ev's batch by item, current activity and fix.
+local function sameKind(e, ev)
+  if e.item and e.item ~= ev.item then return false end
+  if e.o ~= ev.o or (e.est or false) ~= (ev.est or false) then return false end
+  local a, b = e.fx, ev.fx
+  if not a or not b then return a == b end
+  return a.o == b.o and (a.est or false) == (b.est or false)
+end
+
+local function pickupMatch(e, ev)
+  if ev.s then return e.s == ev.s and e.day == ev.day and e.c == ev.c end
+  return e.s == nil
+end
+
+-- The entries that move with ev: { logged sales of the same pickup, ev first }, { held entries }.
+-- A sale with no pickup moves with that character's untraced sales and units. Anything that is
+-- not an item sale moves alone.
+function Log.Batch(db, ev)
+  local events, held = { ev }, {}
+  local orig = Log.Original(ev)
+  if not (ev.item and ev.d > 0 and (orig.cat == "vendor" or orig.cat == "ah")) then
+    return events, held
+  end
+  local seller = Log.Char(db, ev)
+  local item = ev.item
+  for _, e in ipairs(db.events) do
+    local o = Log.Original(e)
+    if e ~= ev and e.item == item and e.d > 0 and (o.cat == "vendor" or o.cat == "ah")
+        and sameKind(e, ev) and pickupMatch(e, ev) and Log.Targets(db, e)
+        and (ev.s or Log.Char(db, e) == seller) then
+      events[#events + 1] = e
+    end
+  end
+  local function scan(list)
+    for _, e in ipairs(list or {}) do
+      if sameKind(e, ev) and pickupMatch(e, ev) then held[#held + 1] = e end
+    end
+  end
+  local function scanChar(char)
+    local t = char and char.tally
+    if not t then return end
+    scan(t.bags and t.bags[item])
+    scan(t.listed and t.listed[item] and t.listed[item].entries)
+  end
+  if ev.s then
+    for _, char in pairs(db.chars or {}) do scanChar(char) end
+    for _, items in pairs(db.transit or {}) do scan(items[item]) end
+    scan(db.warband and db.warband[item])
+  else
+    scanChar(seller and db.chars and db.chars[seller])
+  end
+  return events, held
+end
+
+-- Sets the entry's fields for `key`, or back to what it had when logged.
+local function retarget(ev, key)
+  if key == Log.OriginalKey(ev) then
+    local fx = ev.fx
+    ev.o, ev.est, ev.cat, ev.ch = fx.o, fx.est, fx.cat, fx.ch
+    ev.fx = nil
+    return
+  end
+  if not ev.fx then ev.fx = { o = ev.o, est = ev.est, cat = ev.cat, ch = ev.ch } end
+  local fx = ev.fx
+  local moved = fx.cat == "transfer"
+  local cat, ch = moved and "other" or fx.cat, (not moved) and fx.ch or nil
+  if key == "transfer" then
+    ev.o, ev.est, ev.cat, ev.ch = nil, nil, "transfer", nil
+  elseif key == "income" then
+    ev.o, ev.est, ev.cat, ev.ch = nil, nil, cat, ch
+  elseif key:sub(1, 6) == "spent:" then
+    ev.cat, ev.ch = key:sub(7), ch
+  else
+    ev.o, ev.est, ev.cat, ev.ch = key, nil, cat, ch
+  end
+end
+
+-- A held entry's fix is a table of its own, never changed in place (split entries share it).
+local function relabel(e, key, undo)
+  if undo then
+    e.o, e.est, e.fx = e.fx.o, e.fx.est, nil
+  else
+    if not e.fx then e.fx = { o = e.o, est = e.est } end
+    e.o, e.est = key, nil
+  end
+end
+
+-- Moves one entry, and the rest of its batch, to the activity or category `key` names (see
+-- Log.Targets), or back to where it was logged. False, changing nothing, when the entry doesn't
+-- offer the key, is already there, or any of the batch's credits is not where it should be.
 function Log.Fix(db, ev, key)
   local targets = Log.Targets(db, ev)
   if not targets or key == Log.Current(ev) then return false end
@@ -248,27 +336,20 @@ function Log.Fix(db, ev, key)
   for _, k in ipairs(targets) do
     if k == key then ok = true; break end
   end
-  if not ok or not placed(db, ev) then return false end
-  place(db, ev, -1)
-  if key == Log.OriginalKey(ev) then
-    local fx = ev.fx
-    ev.o, ev.est, ev.cat, ev.ch = fx.o, fx.est, fx.cat, fx.ch
-    ev.fx = nil
-  else
-    if not ev.fx then ev.fx = { o = ev.o, est = ev.est, cat = ev.cat, ch = ev.ch } end
-    local fx = ev.fx
-    local moved = fx.cat == "transfer"
-    local cat, ch = moved and "other" or fx.cat, (not moved) and fx.ch or nil
-    if key == "transfer" then
-      ev.o, ev.est, ev.cat, ev.ch = nil, nil, "transfer", nil
-    elseif key == "income" then
-      ev.o, ev.est, ev.cat, ev.ch = nil, nil, cat, ch
-    elseif key:sub(1, 6) == "spent:" then
-      ev.cat, ev.ch = key:sub(7), ch
-    else
-      ev.o, ev.est, ev.cat, ev.ch = key, nil, cat, ch
+  if not ok then return false end
+  local events, held = Log.Batch(db, ev)
+  for i, e in ipairs(events) do
+    if not placed(db, e) then
+      for j = 1, i - 1 do place(db, events[j], 1) end
+      return false
     end
+    place(db, e, -1)
   end
-  place(db, ev, 1)
+  local undo = key == Log.OriginalKey(ev)
+  for _, e in ipairs(events) do
+    retarget(e, key)
+    place(db, e, 1)
+  end
+  for _, e in ipairs(held) do relabel(e, key, undo) end
   return true
 end
