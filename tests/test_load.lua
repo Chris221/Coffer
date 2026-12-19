@@ -83,6 +83,7 @@ test("load: InitDB fills empty and keeps existing", function()
   eq(db.chars, {})
   eq(db.events, {})
   eq(db.recentPickups, {})
+  eq(db.settings, {})
 end)
 
 test("load: InitDB moves v1 cash cells under a direction by sign", function()
