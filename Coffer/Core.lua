@@ -42,6 +42,7 @@ function ns.InitDB(saved)
   if saved.days == nil then saved.days = {} end
   if saved.events == nil then saved.events = {} end
   if saved.recentPickups == nil then saved.recentPickups = {} end
+  if saved.crafts == nil then saved.crafts = {} end
   if saved.nextSession == nil then saved.nextSession = 1 end
   for _, s in pairs(saved.sessions) do ns.StampSession(s) end
   return saved
