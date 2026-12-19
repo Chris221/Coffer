@@ -6,7 +6,7 @@
 -- would call them via hooksecurefunc, i.e. right after the real function ran and before the
 -- server answered).
 
-local FILES = { "Core", "Origin", "Tally", "Money", "Sessions", "Alts", "Chars", "Query", "Bags", "Report", "Events", "Hooks" }
+local FILES = { "Core", "Origin", "Tally", "Craft", "Money", "Sessions", "Alts", "Chars", "Query", "Bags", "Report", "Events", "Hooks" }
 
 local ITEMS = {
   [765] = { name = "Silverleaf", class = 7, sub = 9, quality = 1, sell = 5 },
@@ -17,6 +17,10 @@ local ITEMS = {
   [4865] = { name = "Ruined Pelt", class = 15, sub = 0, quality = 0, sell = 3 },
   [122270] = { name = "WoW Token", class = 15, sub = 0, quality = 8, sell = 0 },
   [13057] = { name = "Bloodpike", class = 2, sub = 6, quality = 3, sell = 5382 },
+  [2320] = { name = "Coarse Thread", class = 7, sub = 5, quality = 1, sell = 2 },
+  [2592] = { name = "Wool Cloth", class = 7, sub = 5, quality = 1, sell = 33 },
+  [2997] = { name = "Bolt of Woolen Cloth", class = 7, sub = 5, quality = 1, sell = 100 },
+  [4313] = { name = "Red Woolen Boots", class = 4, sub = 1, quality = 2, sell = 220 },
 }
 
 local function idOf(item)
@@ -57,13 +61,14 @@ function client_api(name)
     C_Container = fns({ "UseContainerItem" }),
     BuyMerchantItem = noop, PickupMerchantItem = noop, RepairAllItems = noop, TakeInboxMoney = noop,
     TakeInboxItem = noop, AutoLootMailItem = noop, SetSendMailMoney = noop, SendMail = noop,
-    TakeTaxiNode = noop,
+    TakeTaxiNode = noop, BuyTrainerService = noop,
   }
   local function modernAH()
-    a.C_AuctionHouse = fns({ "PostItem", "PostCommodity", "ConfirmPostItem", "ConfirmPostCommodity" })
+    a.C_AuctionHouse = fns({ "PostItem", "PostCommodity", "ConfirmPostItem", "ConfirmPostCommodity",
+      "StartCommoditiesPurchase", "ConfirmCommoditiesPurchase", "PlaceBid", "CancelAuction" })
   end
   local function guildBank() a.DepositGuildBankMoney = noop; a.WithdrawGuildBankMoney = noop end
-  local function legacyAH() a.PostAuction = noop; a.GetAuctionSellItemInfo = noop end
+  local function legacyAH() a.PostAuction = noop; a.GetAuctionSellItemInfo = noop; a.PlaceAuctionBid = noop end
   local function classicBags(bankBags)
     a.Enum = { BagIndex = bagIndex(false) }
     a.NUM_BAG_SLOTS, a.NUM_BANKBAGSLOTS, a.BANK_CONTAINER = 4, bankBags, -1
@@ -176,6 +181,13 @@ function new_world(opts)
     if v then return v.type, v.name, "Buyer", v.bid, v.bid, v.deposit, v.cut, 0, 0, 0, v.count end
   end
   api.GetSendMailMoney = function() return w.sendMoney or 0 end
+  -- Trainer rows (index -> { name, sub }) and flight destinations (index -> name).
+  w.trainer, w.taxiNames = {}, {}
+  api.GetTrainerServiceInfo = function(i)
+    local t = w.trainer[i]
+    if t then return t.name, "available", 0, 1, t.sub end
+  end
+  api.TaxiNodeName = function(i) return w.taxiNames[i] end
   api.GetSendMailItem = function(i)
     local s = w.send[i]
     if s then return ITEMS[s.id].name, s.id, 0, s.n end
@@ -217,6 +229,25 @@ function new_world(opts)
       elseif type(v) == "table" and type(api[k]) == "table" then
         for k2, v2 in pairs(v) do if api[k][k2] == nil then api[k][k2] = v2 end end
       end
+    end
+  end
+
+  -- The auction house's own lists: w.auctions (auctionID -> { id }) for a modern bid, w.browse
+  -- (index -> { id, count }) for a legacy one, w.owned ({ OwnedAuctionInfo }) for the player's own.
+  w.auctions, w.browse, w.owned = {}, {}, {}
+  if api.C_AuctionHouse then
+    api.C_AuctionHouse.GetAuctionInfoByID = function(id)
+      local a = w.auctions[id]
+      if a then return { itemKey = { itemID = a.id } } end
+    end
+    api.C_AuctionHouse.GetNumOwnedAuctions = function() return #w.owned end
+    api.C_AuctionHouse.GetOwnedAuctionInfo = function(i) return w.owned[i] end
+  end
+  if api.PostAuction then
+    api.GetAuctionItemInfo = function(list, i)
+      local b = list == "list" and w.browse[i]
+      if not b then return nil end
+      return ITEMS[b.id].name, 0, b.count, 1, true, 1, "", 0, 0, 0, 0, false, nil, "Seller", nil, 0, b.id, true
     end
   end
 
