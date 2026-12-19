@@ -75,6 +75,12 @@
     Each record row has its label and a grey detail on the left and its value on the right. A streak row shows `current N` on the right and `longest M · <dates>` in grey on the left.
 13. **Character names** show in record details on All characters only, as History does. A session's name, when it has one, shows in quotes.
 14. **No cache.** Records are rebuilt on each window refresh, as the Wealth tab is. A year of data must take under 20 ms on both Luas, which is checked after the build.
+    - Most gold asks for the warband bank on every date, so `Wealth.Model`'s `m.warband` finds its reading by binary search instead of scanning the readings from the first (Task 2).
+15. **The tabs fit the window.** A seventh tab is more than the bottom edge holds at the smallest width: plain buttons are 90 px each, and the game's tab templates size each tab to its label and never shrink it.
+    - When the tabs and the gaps between them are wider than the window less 24 px, every tab is capped at an equal share.
+    - This is checked again on every resize.
+    - Templated tabs get `PanelTemplates_TabResize(b, 0, nil, nil, share)` (its maximum width). Plain buttons get `SetWidth(share)`.
+    - A label too long for its share is cut by the game, as on any narrow tab. It leaves room for the leaderboard tab later.
 
 ## Review Focus
 
@@ -186,7 +192,7 @@ end
 ### Task 2: The records
 
 **Files:**
-- Modify: `Coffer/Records.lua`
+- Modify: `Coffer/Records.lua`, `Coffer/Wealth.lua` (`m.warband` finds its reading by binary search, ruling 14; its behaviour and `test_wealth.lua` stay as they are)
 - Test: `tests/test_records.lua`
 
 **Interfaces:**
@@ -349,6 +355,9 @@ end
     - a record with no data has right text `-`;
     - the Profitable days row's right text starts with `current `.
   - `frame: records ignore the range buttons`: `Best day`'s right text is the same on `session` and `all`.
+  - `frame: the tabs fit the window at its smallest`, on the plain-button branch (the fake client):
+    - after `UI.Toggle()` and a resize to `UI.SIZE.minW`, the last tab's right edge (the first tab's left offset plus the widths and gaps) is within `UI.SIZE.minW - 12`;
+    - at 900 px every tab is back to 90 px.
   - `frame: clicking the best session opens it, and Back returns to Records`:
     - after the click, `UI.state.sessionID == <id>` and `UI.state.tab == "earned"`;
     - after `UI.frame.back`'s OnClick, `UI.state.tab == "records"` and `UI.state.sessionID == nil`.
@@ -376,7 +385,7 @@ end
     - `Days you didn't play are skipped.` on Profitable days;
     - `Click to open the session.` on a kept session, `Its session is in the daily totals now.` on a saved one.
   - **Reset weekday:** read each draw from `ns.Events.api` through `ns.Events.ask` (`C_DateAndTime.GetSecondsUntilWeeklyReset`, `GetCurrentRegion`, each feature-detected).
-  - **UI changes:** `UI.OpenSession`, `UI.WhoLabel` and the Back change.
+  - **UI changes:** `UI.OpenSession`, `UI.WhoLabel`, the Back change, and the tabs fitting the window (ruling 15), run after the tab bar is built and in the window's `OnSizeChanged` handler next to `placeCards`.
   - **README:** a Records bullet after Wealth in "The window". It covers:
     - what each record is;
     - that records ignore the range and follow the character picker;
@@ -392,23 +401,25 @@ end
 
 ## After the tasks (controller)
 
-- **Read-only real-save check:** copy the saves of all five clients to the scratchpad first, and never touch the live files. Run `Records.View` for each save, for every character and All characters. Check:
+- **Read-only real-save check:** take fresh read-only copies of all five clients' saves into the scratchpad, and never touch the live files. The 12-18 copies predate `db.warbandGold`, so they would never run the warband path. Run `Records.View` for each save, for every character and All characters. Check:
   - each record against an independent sum over the same buckets;
   - no error;
   - under 20 ms.
-- **Year check:** time the synthetic year from PR 3 (3 characters × 366 dates, 270 sessions, 829 folded days), built through the writers. It must be under 20 ms on both Luas.
+- **Year check:** time the synthetic year from PR 3 (3 characters × 366 dates, 270 sessions, 829 folded days), built through the writers, with a warband reading on most dates (each login and bank visit writes one on Retail and Forever). It must be under 20 ms on both Luas.
 - **Before the PR:** merge `origin/main` in, and grep for idea-source names (expect 0).
 
 ## In-game checklist (for the PR)
 
 Load the branch: `git -C C:\Users\Chris\Documents\GitHub\Coffer switch --detach origin/feat/accountant-records`, then `/reload`. On each of the five clients:
 
+- [ ] **Tab fit:** at the smallest window size (drag the corner in all the way), all seven tabs sit inside the window's width and every label is readable or cleanly cut.
 - [ ] **The tab:** Records sits after Wealth on the bar. Its first line says `All time · This character` and follows the picker. Switching Session, Today, Week or All time doesn't change it, while the cards still follow the range.
 - [ ] **The records look plausible:**
   - Best session matches the top of History.
   - Best day matches the Earned card on Today for that date.
   - Best week spans reset day to the day before the next.
-- [ ] **Best week's tip names the right reset weekday:** Tuesday in the Americas, Wednesday in Europe. Check it on Era and TBC too, where Coffer falls back to the region.
+- [ ] **Best week's tip names the right reset weekday:** Tuesday in the Americas, Wednesday in Europe.
+  - On Era and TBC, first run `/dump C_DateAndTime and C_DateAndTime.GetSecondsUntilWeeklyReset and C_DateAndTime.GetSecondsUntilWeeklyReset()`. A number means the game's countdown runs there; nil means Coffer uses the region.
 - [ ] **Clicking:** clicking Best session (and Best gold/hour) opens the session, and Back returns to Records.
 - [ ] **Most gold** matches the Wealth tab's highest bar on All time. **Biggest AH sale** matches the AH Sales tab.
 - [ ] **Profitable days:** a day of spending only, today, leaves the current streak as it was.
