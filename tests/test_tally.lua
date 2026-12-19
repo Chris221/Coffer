@@ -106,3 +106,18 @@ test("tally: repeated adds of same origin merge into one entry", function()
   for _ = 1, 5 do T.Reconcile(c, { [5] = 31 + _ * 2 }, function() return "mob" end) end
   eq(#c.tally.bags[5], 3)
 end)
+
+test("tally: crafted entries merge only with the same material cost, never while pending", function()
+  local c = {}
+  T.Add(c, 1, { o = "crafted", n = 1, mc = 100 })
+  T.Add(c, 1, { o = "crafted", n = 1, mc = 100 })
+  T.Add(c, 1, { o = "crafted", n = 1, mc = 90 })
+  T.Add(c, 1, { o = "crafted", n = 1, mc = 0, mp = true })
+  T.Add(c, 1, { o = "crafted", n = 1, mc = 0, mp = true })
+  T.Add(c, 1, { o = "crafted", n = 1, mc = 90, mest = true })
+  T.Add(c, 1, { o = "mob", n = 1, loot = true })
+  T.Add(c, 1, { o = "mob", n = 1 })
+  local l = c.tally.bags[1]
+  eq(#l, 7)
+  eq({ l[1].n, l[2].mc, l[3].mp, l[4].mp, l[5].mest, l[6].loot, l[7].loot }, { 2, 90, true, true, true, true, nil })
+end)

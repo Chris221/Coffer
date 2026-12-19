@@ -94,6 +94,7 @@ local function captureBuy(index)
   if type(id) == "number" and type(price) == "number" then
     stack = math.max(tonumber(stack) or 1, 1)
     state.buys[id] = { cost = math.floor(price / stack) }
+    E.queue(state.vendorBuys, { id = id, cost = math.floor(price / stack) })
   end
 end
 
@@ -108,8 +109,18 @@ function hooks.PickupMerchantItem(index)
 end
 
 -- Taking a flight: the map closes before the money moves, so open a short taxi window.
-function hooks.TakeTaxiNode()
+function hooks.TakeTaxiNode(index)
   state.taxiAt = now()
+  local name = ask(E.api.TaxiNodeName, index)
+  state.taxiTo = type(name) == "string" and name ~= "" and name or nil
+end
+
+-- A skill bought at a trainer: its name (and rank), for the money it takes.
+function hooks.BuyTrainerService(index)
+  local name, _, _, _, sub = ask(E.api.GetTrainerServiceInfo, index)
+  if type(name) ~= "string" or name == "" then return end
+  if type(sub) == "string" and sub ~= "" then name = name .. " (" .. sub .. ")" end
+  E.queue(state.trainerBuys, { name = name })
 end
 
 -- Gold to or from the warband bank or guild bank: a transfer, if money of the expected sign moves
@@ -123,6 +134,59 @@ function hooks.DepositMoney(bankType) if isWarband(bankType) then bankMoney("war
 function hooks.WithdrawMoney(bankType) if isWarband(bankType) then bankMoney("warband", 1) end end
 function hooks.DepositGuildBankMoney() bankMoney("guild", -1) end
 function hooks.WithdrawGuildBankMoney() bankMoney("guild", 1) end
+
+-- AH purchases: what is being bought, for the money it takes (Events.lua: buildCtx) and the cost
+-- of the items when they arrive (lots, Bags.lua). total: the copper it costs, when known.
+local function buying(id, n, total)
+  id = tonumber(plain(id))
+  if not id then return end
+  total = tonumber(plain(total))
+  state.ahBuy = { id = id, n = tonumber(plain(n)), total = total and total > 0 and total or nil, at = now() }
+  probe(string.format("AH buy: item %d x%s for %s", id, tostring(state.ahBuy.n), tostring(state.ahBuy.total)))
+end
+-- Modern AH commodities: Start asks the price (COMMODITY_PRICE_UPDATED), Confirm buys at it.
+function hooks.StartCommoditiesPurchase(itemID, quantity) buying(itemID, quantity, nil) end
+function handlers.COMMODITY_PRICE_UPDATED(_, totalPrice)
+  local b, total = state.ahBuy, tonumber(plain(totalPrice))
+  if b and total and total > 0 then b.total = total end
+end
+function hooks.ConfirmCommoditiesPurchase(itemID, quantity)
+  local b = state.ahBuy
+  buying(itemID, quantity, b and b.id == tonumber(plain(itemID)) and b.total or nil)
+end
+-- Modern AH items: a bid or buyout on one auction; how many units it holds is not given.
+function hooks.PlaceBid(auctionID, bidAmount)
+  local ah = E.api.C_AuctionHouse
+  local info = ah and ask(ah.GetAuctionInfoByID, auctionID)
+  local key = type(info) == "table" and info.itemKey
+  buying(type(key) == "table" and plain(key.itemID) or nil, nil, bidAmount)
+end
+-- Legacy AH (Era, TBC Anniversary): GetAuctionItemInfo gives the count 3rd and the item ID 17th.
+function hooks.PlaceAuctionBid(listType, index, bid)
+  local info = { ask(E.api.GetAuctionItemInfo, listType, index) }
+  buying(info[17], info[3], bid)
+end
+
+-- Cancelling one of the player's auctions: its item and quantity, from the owned list the cancel was
+-- made from, wait for the item to come back (Bags.Pickup), so it is unlisted, not guessed.
+function hooks.CancelAuction(ownedAuctionID)
+  local ah = E.api.C_AuctionHouse
+  ownedAuctionID = plain(ownedAuctionID)
+  if not (ah and ownedAuctionID) then return end
+  for i = 1, tonumber(ask(ah.GetNumOwnedAuctions)) or 0 do
+    local a = ask(ah.GetOwnedAuctionInfo, i)
+    if type(a) == "table" and plain(a.auctionID) == ownedAuctionID then
+      local id = type(a.itemKey) == "table" and tonumber(plain(a.itemKey.itemID))
+      local n = tonumber(plain(a.quantity)) or 1
+      if id then
+        local c = state.cancels[id]
+        state.cancels[id] = { n = (c and c.n or 0) + n, at = now() }
+        probe(string.format("cancel: item %d x%d", id, n))
+      end
+      return
+    end
+  end
+end
 
 -- A crafting order placed as the customer: the fee is taken right after.
 function hooks.PlaceNewOrder()
@@ -225,6 +289,7 @@ function hooks.TakeInboxItem(index)
     alt = isAlt(m.sender),
   }
   state.cod = m.cod > 0 or nil
+  state.codFrom = m.cod > 0 and m.sender or nil
 end
 
 function hooks.AutoLootMailItem(index)
@@ -235,27 +300,32 @@ end
 -- AH posts wait for the auction house's answer: AUCTION_HOUSE_AUCTION_CREATED lists the oldest
 -- pending one; a refusal (AUCTION_HOUSE_SHOW_ERROR / AUCTION_HOUSE_POST_ERROR) or a confirmation
 -- warning drops it. Neither event names the post, so they are matched oldest first.
--- price: the copper asked for one item.
-local function post(itemLocation, quantity, price)
+-- price: the copper asked for one item. owed: the deposits the post is charged, one per auction.
+local function post(itemLocation, quantity, price, owed)
   local api = E.api
   local ci = api.C_Item
   local id = ci and ask(ci.GetItemID, itemLocation)
   quantity = tonumber(quantity)
   price = tonumber(plain(price))
-  local p = { n = quantity, price = price and price > 0 and price or nil }
+  local p = { n = quantity, price = price and price > 0 and price or nil, owed = owed or 1, charged = 0 }
   if type(id) == "number" and quantity and quantity > 0 then
     p.id = id
     p.name = (ci and ask(ci.GetItemName, itemLocation)) or fullInfo(id)
   end
   state.pendingPosts[#state.pendingPosts + 1] = p
+  probe(string.format("post: item %s x%s at %s, owes %d deposits", tostring(p.id), tostring(quantity),
+    tostring(p.price), p.owed))
 end
--- PostItem puts up quantity auctions of one item each, at the buyout (or, with none, the bid).
+-- PostItem puts up quantity auctions of one item each, at the buyout (or, with none, the bid),
+-- and each auction is charged its own deposit.
 local function postItem(itemLocation, _, quantity, bid, buyout)
   local b = tonumber(plain(buyout))
-  post(itemLocation, quantity, (b and b > 0) and b or bid)
+  local n = tonumber(quantity)
+  post(itemLocation, quantity, (b and b > 0) and b or bid, (n and n >= 1) and math.floor(n) or 1)
 end
+-- PostCommodity puts up one auction of quantity units: one deposit.
 local function postCommodity(itemLocation, _, quantity, unitPrice)
-  post(itemLocation, quantity, unitPrice)
+  post(itemLocation, quantity, unitPrice, 1)
 end
 hooks.PostItem = postItem
 hooks.PostCommodity = postCommodity
@@ -265,7 +335,11 @@ function handlers.AUCTION_HOUSE_AUCTION_CREATED()
   if not p then return end
   local char = charData()
   if p.id and char then ns.Tally.List(char, p.id, p.name, p.n, p.price) end
-  if not p.charged then state.posts = state.posts + 1 end
+  for _ = 1, (p.owed or 1) - (p.charged or 0) do
+    state.posts = state.posts + 1
+    state.postIDs[#state.postIDs + 1] = p.id or false
+  end
+  probe(string.format("auction created: %d posts pending, %d deposits owed", #state.pendingPosts, state.posts))
 end
 
 -- Classic Era and TBC Anniversary have the old auction house: PostAuction(start, buyout, runTime,

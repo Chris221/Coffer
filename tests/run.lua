@@ -6,6 +6,7 @@ local FILES = {
   "test_frame",
   "test_origin",
   "test_tally",
+  "test_craft",
   "test_money",
   "test_sessions",
   "test_query",
