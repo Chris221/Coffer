@@ -307,19 +307,22 @@ local function perHour(earned, active)
   return math.floor(earned * 3600 / active)
 end
 
--- What a bucket (a session, an extraDays bucket or a daily total) earned: its activity cells, leaving out
--- other income and gear resold, as View's total does. Cash net is every cash cell but transfers, as
--- View's net does. The Records tab and the Earned and Spent tabs share these.
+-- What a bucket (a session, an extraDays bucket or a daily total) earned. First its activity cells less
+-- other income and gear resold, the figure Per hour divides; then every activity cell, the Earned
+-- card's figure. Cash net is every cash cell but transfers, as View's net does. The Records tab and
+-- the Earned and Spent tabs share these.
 function Query.Earned(bucket)
-  local total = 0
+  local total, all = 0, 0
   for key, chans in pairs(bucket.activity or {}) do
-    if countsAsEarned(key) then
-      for _, items in pairs(chans) do
-        for _, e in pairs(items) do total = total + e[1] end
+    local counts = countsAsEarned(key)
+    for _, items in pairs(chans) do
+      for _, e in pairs(items) do
+        all = all + e[1]
+        if counts then total = total + e[1] end
       end
     end
   end
-  return total
+  return total, all
 end
 
 -- In cells are positive and out cells negative, so the sum is cash in minus spent. Gold moved
@@ -400,9 +403,12 @@ function Query.Sessions(db, char, limit, range, now)
       active = active + b.active
     end
     local cashIn, spent = cashTotals(buckets)
-    local _, earned = earnedRows({ list = buckets }, {})
-    out[#out + 1] = { id = s.id, char = s.char, start = s.start, active = active,
-                      net = cashIn - spent, earned = earned, perHour = perHour(earned, active) }
+    local rows, activity = earnedRows({ list = buckets }, {})
+    local earned = 0
+    for _, row in ipairs(rows) do earned = earned + row.copper end
+    -- earned: the Earned card's figure; activity: less other income and gear resold, for Per hour
+    out[#out + 1] = { id = s.id, char = s.char, start = s.start, active = active, net = cashIn - spent,
+                      earned = earned, activity = activity, perHour = perHour(activity, active) }
   end
   return out
 end

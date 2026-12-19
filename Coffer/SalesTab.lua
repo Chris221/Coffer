@@ -66,7 +66,7 @@ end
 
 local function lines(ctx)
   local state = ctx.state
-  local rows = Sales.View(ctx.db, { range = ctx.range, char = ctx.char, sessionID = ctx.sessionID })
+  local rows = Sales.View(ctx.db, { range = ctx.range, char = ctx.char, sessionID = ctx.sessionID, now = ctx.now })
   local out = {}
   for _, row in ipairs(rows) do
     local key = "sale:" .. row.item

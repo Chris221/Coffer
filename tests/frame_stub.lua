@@ -56,8 +56,16 @@ local function frameStub()
     local s = stub("fontstring")
     s.SetText = function(self, t) self.text = t end
     s.GetText = function(self) return self.text end
+    s.SetWidth = function(self, w) self.width = w end
+    s.GetWidth = function(self) return rawget(self, "width") or 0 end
+    -- 6 pixels a character, colour codes aside: enough to tell a wider text from a narrower one
+    s.GetStringWidth = function(self)
+      return #((self.text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) * 6
+    end
     return s
   end
+  f.Disable = function(self) self.disabled = true end
+  f.Enable = function(self) self.disabled = false end
   f.SetText = function(self, t) self.text = t end
   f.GetText = function(self) return self.text end
   f.GetPoint = function() return "CENTER", nil, "CENTER", 0, 0 end

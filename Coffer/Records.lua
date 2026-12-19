@@ -64,27 +64,32 @@ function Records.WeekStart(day, wday)
   return Records.DayOf(serial - (Records.Weekday(day) - wday) % 7)
 end
 
--- Called as a session folds into daily totals: keeps a character's best session (most earned) and
--- best gold per hour (active time at least 30 minutes). A tie keeps the earlier one.
+-- Called as a session folds into daily totals: keeps a character's best session (most earned, the
+-- Earned card's figure) and best gold per hour (the Per hour card's figure, active time at least 30
+-- minutes). A tie keeps the earlier one. A kept best saved before `activity` existed uses its earned.
 function Records.Keep(db, s)
-  local earned, active = ns.Query.Earned(s), s.active
+  local activity, earned = ns.Query.Earned(s)
+  local active = s.active
   for _, b in pairs(s.extraDays or {}) do
-    earned = earned + ns.Query.Earned(b)
+    local a, e = ns.Query.Earned(b)
+    activity, earned = activity + a, earned + e
     active = active + b.active
   end
   local function kept()
-    local k = { earned = earned, active = active, id = s.id, start = s.start, day = s.startDay }
+    local k = { earned = earned, activity = activity, active = active, id = s.id, start = s.start,
+                day = s.startDay }
     if s.name then k.name = s.name end
     return k
   end
-  if earned <= 0 then return end
+  if earned <= 0 and activity <= 0 then return end
   db.records = db.records or {}
   local r = db.records[s.char]
   if not r then r = {}; db.records[s.char] = r end
-  if not r.best or earned > r.best.earned then r.best = kept() end
-  if active >= MIN_RATE_ACTIVE then
-    local rate = math.floor(earned * 3600 / active)
-    if not r.rate or rate > math.floor(r.rate.earned * 3600 / r.rate.active) then r.rate = kept() end
+  if earned > 0 and (not r.best or earned > r.best.earned) then r.best = kept() end
+  if activity > 0 and active >= MIN_RATE_ACTIVE then
+    local rate = math.floor(activity * 3600 / active)
+    local old = r.rate and math.floor((r.rate.activity or r.rate.earned) * 3600 / r.rate.active)
+    if not old or rate > old then r.rate = kept() end
   end
 end
 
@@ -97,7 +102,7 @@ local function ownedBy(d, char)
   return count == 1 and only == char
 end
 
--- Per played date in scope: { earned, net, played, moved } (played = active seconds; moved = money
+-- Per played date in scope: { earned (the Earned card's figure), net, played, moved } (played = active seconds; moved = money
 -- changed hands that date, transfers aside), plus the dates in order. A date is played when a session
 -- bucket or an own daily total holds it. Pooled days count when char is nil. Streaks share this.
 local function dateData(db, char)
@@ -110,7 +115,8 @@ local function dateData(db, char)
       by[day] = x
       dates[#dates + 1] = day
     end
-    x.earned = x.earned + ns.Query.Earned(bucket)
+    local _, earned = ns.Query.Earned(bucket)
+    x.earned = x.earned + earned
     local net, moved = ns.Query.CashNet(bucket)
     x.net = x.net + net
     x.moved = x.moved or moved
@@ -139,18 +145,20 @@ end
 -- oldest first, so a tie keeps the earlier one.
 local function sessionRecords(db, char)
   local list = {}
-  local function item(s, earned, active, char2, kept)
-    return { earned = earned, active = active, id = s.id, char = char2, start = s.start,
+  local function item(s, earned, activity, active, char2, kept)
+    return { earned = earned, activity = activity, active = active, id = s.id, char = char2, start = s.start,
              name = s.name, day = s.startDay or s.day or ns.DayKey(s.start), kept = kept }
   end
   for id, s in pairs(db.sessions or {}) do
     if s.char and (char == nil or s.char == char) and s.start then
-      local earned, active = ns.Query.Earned(s), s.active or 0
+      local activity, earned = ns.Query.Earned(s)
+      local active = s.active or 0
       for _, b in pairs(s.extraDays or {}) do
-        earned = earned + ns.Query.Earned(b)
+        local a, e = ns.Query.Earned(b)
+        activity, earned = activity + a, earned + e
         active = active + (b.active or 0)
       end
-      list[#list + 1] = item(s, earned, active, s.char, true)
+      list[#list + 1] = item(s, earned, activity, active, s.char, true)
     end
   end
   for key, r in pairs(db.records or {}) do
@@ -162,7 +170,7 @@ local function sessionRecords(db, char)
             if x.id == k.id and x.char == key then seen = true; break end
           end
           if not seen then
-            list[#list + 1] = item(k, k.earned, k.active, key, db.sessions[k.id] ~= nil)
+            list[#list + 1] = item(k, k.earned, k.activity or k.earned, k.active, key, db.sessions[k.id] ~= nil)
           end
         end
       end
@@ -172,8 +180,8 @@ local function sessionRecords(db, char)
   local best, rate
   for _, x in ipairs(list) do
     if x.earned > 0 and (not best or x.earned > best.earned) then best = x end
-    if x.earned > 0 and x.active >= MIN_RATE_ACTIVE then
-      local perHour = math.floor(x.earned * 3600 / x.active)
+    if x.activity > 0 and x.active >= MIN_RATE_ACTIVE then
+      local perHour = math.floor(x.activity * 3600 / x.active)
       if perHour > 0 and (not rate or perHour > rate.perHour) then
         rate = {}
         for k, v in pairs(x) do rate[k] = v end

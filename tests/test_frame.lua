@@ -44,7 +44,8 @@ test("frame: builds and shows every tab without errors", function()
     w:login()
     UI.Refresh()
     local f = UI.frame
-    local row = f.list.rows[2]
+    eq(f.list.rows[1].line.kind, "header", "History's column titles come first")
+    local row = f.list.rows[3]
     row.scripts.OnMouseUp(row)
     eq(UI.state.sessionID, old.id)
     eq(UI.state.tab, "earned")
@@ -58,7 +59,7 @@ test("frame: builds and shows every tab without errors", function()
     f.back.scripts.OnClick()
     eq(UI.state.tab, "history")
     eq(UI.state.sessionID, nil)
-    truthy(f.list.rows[2].line.text:find("Herb loop", 1, true))
+    truthy(f.list.rows[3].line.text:find("Herb loop", 1, true))
     truthy(f.who:IsShown())
     UI.Reset()
     UI.Toggle()
@@ -1252,7 +1253,7 @@ test("frame: clicking the best session opens it, and Back returns to Records", f
     eq(UI.state.sessionID, nil)
     UI.state.tab = "history"
     UI.Refresh()
-    local row = logRows(UI)[1]
+    local row = logRows(UI)[2]
     row.scripts.OnMouseUp(row)
     truthy(UI.state.sessionID, "a session opened from History")
     UI.frame.back.scripts.OnClick()
@@ -1334,16 +1335,118 @@ test("frame: the most gold tip lists each character and the warband bank, riches
     local head = "Most gold  " .. dateText(g.day) .. "\n" .. dateText(g.day)
     local me = s.char:match("^[^-]+")
     -- No warband reading yet: no bank line.
+    local click = "\nClick to open Wealth on All time."
     eq(tipText(recordLine(UI, "Most gold")), head .. "\n" .. me .. "  " .. UI.Coin(5000) .. "\nBob  " .. UI.Coin(3000)
-      .. "\nCarl  " .. UI.Coin(0))
+      .. "\nCarl  " .. UI.Coin(0) .. click)
     ns.Wealth.Reading(d, 20000, s.start)
     UI.Refresh()
     eq(tipText(recordLine(UI, "Most gold")), head .. "\n" .. me .. "  " .. UI.Coin(5000) .. "\nBob  " .. UI.Coin(3000)
-      .. "\nCarl  " .. UI.Coin(0) .. "\nWarband bank " .. UI.Coin(20000))
+      .. "\nCarl  " .. UI.Coin(0) .. "\nWarband bank " .. UI.Coin(20000) .. click)
     -- One character picked: its own gold is the total, so no character lines; the bank stays.
     UI.state.who = "me"
     UI.Refresh()
-    eq(tipText(recordLine(UI, "Most gold")), head .. "\nWarband bank " .. UI.Coin(20000))
+    eq(tipText(recordLine(UI, "Most gold")), head .. "\nWarband bank " .. UI.Coin(20000) .. click)
+  end)
+end)
+
+local function cardEarned(view)
+  local e = 0
+  for _, r in ipairs(view.earned) do e = e + r.copper end
+  return e
+end
+
+test("frame: Records greys the other ranges and its cards show All time; leaving brings the range back", function()
+  recordsWorld(function(w, UI, d, s)
+    local f = UI.frame
+    eq(f.cards.earned.value:GetText(), UI.Coin(cardEarned(w.ns.Query.View(d, { range = "all" }))))
+    for _, b in ipairs(f.tabs) do
+      eq(b.disabled, b.value ~= "all", b.value)
+      truthy(b:IsShown(), "the range buttons stay in place")
+    end
+    eq(UI.state.range, "session", "the picked range is kept")
+    f.tabBar[1].scripts.OnClick()
+    for _, b in ipairs(f.tabs) do eq(b.disabled, false, b.value) end
+    eq(f.cards.earned.value:GetText(), UI.Coin(cardEarned(w.ns.Query.View(d, { range = "session" }))))
+  end)
+end)
+
+test("frame: Best day and Best week open their dates, on every tab but History and Records", function()
+  recordsWorld(function(w, UI, d, s)
+    local ns, f = w.ns, UI.frame
+    local saved = d.ui.tab
+    local day = recordLine(UI, "Best day")
+    truthy(day.click, "a click on Best day")
+    truthy(tipText(day):find("Click to open that date.", 1, true), tipText(day))
+    day.click(day)
+    eq(UI.state.tab, "earned")
+    eq(UI.state.at.range, "today")
+    local v = ns.Query.View(d, { range = "today", now = UI.state.at.now })
+    eq(UI.Coin(cardEarned(v)), day.right, "the date's Earned card is the record")
+    eq(f.cards.earned.value:GetText(), day.right)
+    eq(f.back:IsShown(), true)
+    eq(f.who:IsShown(), false)
+    for _, b in ipairs(f.tabs) do eq(b:IsShown(), false) end
+    f.tabBar[2].scripts.OnClick()
+    eq(UI.state.tab, "spent")
+    truthy(UI.state.at, "Spent keeps the dates")
+    eq(d.ui.tab, saved, "a tab picked while dates are open isn't saved")
+    f.back.scripts.OnClick()
+    eq(UI.state.tab, "records")
+    eq(UI.state.at, nil)
+    truthy(f.who:IsShown())
+    local wk = recordLine(UI, "Best week")
+    truthy(wk.click, "a click on Best week")
+    wk.click(wk)
+    eq(UI.state.at.range, "week")
+    local v2 = ns.Query.View(d, { range = "week", now = UI.state.at.now })
+    eq(UI.Coin(cardEarned(v2)), wk.right, "the week's Earned card is the record")
+    UI.state.tab = "history"
+    f.tabBar[3].scripts.OnClick()
+    eq(UI.state.at, nil, "History closes the dates")
+  end)
+end)
+
+test("frame: Most gold opens Wealth and Biggest AH sale opens AH Sales, on All time", function()
+  recordsWorld(function(w, UI, d, s)
+    local g = recordLine(UI, "Most gold")
+    g.click(g)
+    eq(UI.state.tab, "wealth")
+    eq(UI.state.range, "all")
+    eq(d.ui.range, "all")
+    UI.frame.tabBar[7].scripts.OnClick()
+    local sale = recordLine(UI, "Biggest AH sale")
+    sale.click(sale)
+    eq(UI.state.tab, "sales")
+    eq(UI.state.range, "all")
+  end)
+end)
+
+test("frame: History lists sessions in columns under a header", function()
+  recordsWorld(function(w, UI, d, s)
+    UI.state.tab = "history"
+    UI.Refresh()
+    local rows = logRows(UI)
+    eq(rows[1].line.kind, "header")
+    eq(rows[1].line.cols, { "Length", "Earned", "Cash net", "Per hour" })
+    local q = w.ns.Query.Sessions(d, nil, 20, "session")
+    eq(#rows, #q + 1)
+    for i, x in ipairs(q) do
+      local line = rows[i + 1].line
+      eq(line.id, x.id)
+      eq(line.cols[1], UI.Duration(x.active))
+      eq(line.cols[2], UI.Coin(x.earned))
+      eq(line.cols[4], x.perHour and UI.Coin(x.perHour) or "-")
+      for c = 1, 4 do eq(rows[i + 1].cols[c].width, rows[1].cols[c].width, "column " .. c .. " lines up") end
+    end
+    local mine = rows[2].line
+    eq(mine.id, s.id)
+    truthy(mine.text:find("Silk run", 1, true), "the session's name after its start")
+    truthy(mine.cols[3]:find("+", 1, true), "a positive cash net is signed")
+    truthy(rows[1].cols[2].width >= #"Earned" * 6, "a column is as wide as its widest text")
+    rows[1].scripts.OnMouseUp(rows[1])
+    eq(UI.state.sessionID, nil, "the header is no button")
+    rows[2].scripts.OnMouseUp(rows[2])
+    eq(UI.state.sessionID, s.id)
   end)
 end)
 

@@ -2,7 +2,8 @@ local _, ns = ...
 
 -- The Records tab: your best session, day, reset week, gold per hour, most gold and biggest AH
 -- sale, and the streaks of profitable days and reset weeks, for the picked character(s) over all
--- time. The numbers come from Records.View; this file lays them out and reads the reset weekday
+-- time, so the cards above show All time too. A record opens what it names: a session, a date or a
+-- reset week (Back returns here), or the Wealth or AH Sales tab. The numbers come from Records.View; this file lays them out and reads the reset weekday
 -- from the game. The window's own code stays in UI.lua.
 
 local UI, Records = ns.UI, ns.Records
@@ -19,6 +20,12 @@ local function dayText(day)
   local t = (_G.time or os.time)({ year = tonumber(day:sub(1, 4)), month = tonumber(day:sub(5, 6)),
                                    day = tonumber(day:sub(7, 8)), hour = 12 })
   return dateOf("%b %d", t)
+end
+
+-- The last second of a "YYYYMMDD" date: where dates opened from a record end.
+local function endOf(day)
+  return (_G.time or os.time)({ year = tonumber(day:sub(1, 4)), month = tonumber(day:sub(5, 6)),
+                                day = tonumber(day:sub(7, 8)), hour = 23, min = 59, sec = 59 })
 end
 
 -- A span of dates: "Dec 15" for one, "Dec 15-21" within a month, "Nov 30-Dec 06" across months.
@@ -100,12 +107,18 @@ local function lines(ctx)
 
   local d = r.day
   out[#out + 1] = row("Best day", d and dayText(d.day), d and UI.Coin(d.earned),
-    d and tipOf({ dayText(d.day) }))
+    d and tipOf({ dayText(d.day), "Click to open that date." }))
+  if d then
+    out[#out].click = function() UI.OpenDates("today", endOf(d.day), dayText(d.day), "records") end
+  end
 
   local wk = r.week
   local wkDetail = wk and spanText(wk.first, wk.last)
   out[#out + 1] = row("Best week", wkDetail, wk and UI.Coin(wk.earned),
-    tipOf({ wkDetail or weekNote, wkDetail and weekNote or nil }))
+    tipOf(wk and { wkDetail, weekNote, "Click to open that week." } or { weekNote }))
+  if wk then
+    out[#out].click = function() UI.OpenDates("week", endOf(wk.last), wkDetail, "records") end
+  end
 
   out[#out + 1] = sessionRow("Best gold/hour", r.rate, function(x) return UI.Duration(x.active) end, all)
   if r.rate then out[#out].right = UI.Coin(r.rate.perHour) .. "/h" end
@@ -124,14 +137,17 @@ local function lines(ctx)
       for _, c in ipairs(list) do goldTip[#goldTip + 1] = c[1] .. "  " .. UI.Coin(c[2]) end
     end
     if g.warband and g.warband > 0 then goldTip[#goldTip + 1] = "Warband bank " .. UI.Coin(g.warband) end
+    goldTip[#goldTip + 1] = "Click to open Wealth on All time."
   end
   out[#out + 1] = row("Most gold", g and dayText(g.day), g and UI.Coin(g.total), goldTip and tipOf(goldTip))
+  if g then out[#out].click = function() UI.ShowTab("wealth", "all") end end
 
   local sale = r.sale
   if sale then
     local item = sale.i and sale.i ~= 0 and UI.ItemText(sale.i) or sale.nm or "Unknown item"
     local detail = item .. " ×" .. (sale.n or 0) .. " · " .. dateOf("%b %d", sale.t)
-    out[#out + 1] = row("Biggest AH sale", detail, UI.Coin(sale.d), tipOf({ detail }))
+    out[#out + 1] = row("Biggest AH sale", detail, UI.Coin(sale.d), tipOf({ detail, "Click to open AH Sales on All time." }))
+    out[#out].click = function() UI.ShowTab("sales", "all") end
   else
     out[#out + 1] = row("Biggest AH sale", nil, "-")
   end
@@ -145,4 +161,4 @@ local function lines(ctx)
   return out
 end
 
-UI.AddTab({ key = "records", label = "Records", empty = "No records yet.", lines = lines })
+UI.AddTab({ key = "records", label = "Records", empty = "No records yet.", lines = lines, allTime = true })

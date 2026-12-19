@@ -179,7 +179,7 @@ end
 local function lines(ctx)
   local db, state = ctx.db, ctx.state
   local day = ctx.range == "session" or ctx.range == "today"
-  local entries = Log.Entries(db, { range = ctx.range, char = ctx.char, sessionID = ctx.sessionID })
+  local entries = Log.Entries(db, { range = ctx.range, char = ctx.char, sessionID = ctx.sessionID, now = ctx.now })
   local limit = state.logLimit or PAGE
   local out = {}
   for i = 1, math.min(#entries, limit) do

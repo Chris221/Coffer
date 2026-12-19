@@ -81,7 +81,7 @@ test("records: a folding session keeps its character's best session and gold per
   S.Begin(db, "Ann-R", later, true, false)
   S.Begin(db, "Bob-R", later, true, false)
   S.Compact(db, later)
-  eq(db.records["Ann-R"].best, { earned = 2000, active = 600, id = C.id, start = C.start,
+  eq(db.records["Ann-R"].best, { earned = 2000, activity = 2000, active = 600, id = C.id, start = C.start,
                                  day = C.startDay, name = "Silk run" })
   eq(db.records["Ann-R"].rate.id, A.id)
   eq(db.records["Bob-R"], nil)
@@ -89,7 +89,8 @@ test("records: a folding session keeps its character's best session and gold per
   local E = play(nameless, "Ann-R", "20260101", 12, 30, 1000)
   S.Begin(nameless, "Ann-R", later, true, false)
   S.Compact(nameless, later)
-  eq(nameless.records["Ann-R"].best, { earned = 1000, active = 1800, id = E.id, start = E.start, day = E.startDay })
+  eq(nameless.records["Ann-R"].best, { earned = 1000, activity = 1000, active = 1800, id = E.id, start = E.start,
+                                       day = E.startDay })
 end)
 
 test("records: a session that crossed midnight keeps both dates' earned and active time", function()
@@ -103,7 +104,8 @@ test("records: a session that crossed midnight keeps both dates' earned and acti
   local later = at("20260601", 12)
   S.Begin(db, "Ann-R", later, true, false)
   S.Compact(db, later)
-  eq(db.records["Ann-R"].best, { earned = 350, active = 7800, id = night.id, start = night.start, day = "20260101" })
+  eq(db.records["Ann-R"].best, { earned = 350, activity = 350, active = 7800, id = night.id, start = night.start,
+                                 day = "20260101" })
   eq(db.records["Ann-R"].rate.earned, 350)
   eq(db.records["Ann-R"].rate.active, 7800)
 end)
@@ -150,16 +152,32 @@ test("records: best session is the highest earned, saved bests included", functi
   eq(R.View(db, { now = now, char = "Bob-R" }).session.id, second.id)
 end)
 
-test("records: earned is credited by pickup date and leaves out Other income and Gear resold", function()
+test("records: earned is credited by pickup date and is the Earned card's figure; gold/hour is Per hour's", function()
   local db = newdb()
   local A = span(db, "Ann-R", "20261214", 12, 0, 30)
   local B = S.Begin(db, "Ann-R", at("20261216", 12), true, false)
   S.Record(db, B, { { t = at("20261216", 12) + 60, d = 400, cat = "vendor", o = "herbing", s = A.id, item = 765, n = 1 },
                     { t = at("20261216", 12) + 120, d = 5000, cat = "mail" } })
   local r = R.View(db, { now = at("20261217", 12) })
-  eq(r.session.id, A.id)
-  eq(r.session.earned, 400)
-  eq(r.day, { earned = 400, day = "20261214" })
+  local by = R.DateData(db)
+  eq(by["20261214"].earned, 400, "the sale counts on the date it was picked up")
+  eq(r.session.id, B.id, "other income counts, as on the Earned card")
+  eq(r.session.earned, 5000)
+  eq(r.day, { earned = 5000, day = "20261216" })
+  local card = 0
+  for _, row in ipairs(ns.Query.View(db, { sessionID = B.id }).earned) do card = card + row.copper end
+  eq(r.session.earned, card, "the session's Earned card shows the same figure")
+  eq(r.rate.id, A.id, "gold/hour leaves other income out, as Per hour does")
+  eq(r.rate.perHour, math.floor(400 * 3600 / A.active))
+end)
+
+test("records: a best kept before the split figures rates by its earned", function()
+  local db = newdb()
+  db.records = { ["Ann-R"] = { rate = { earned = 3600, active = 1800, id = 99, start = at("20260101", 12),
+                                        day = "20260101" } } }
+  local r = R.View(db, { now = at("20261217", 12), char = "Ann-R" })
+  eq(r.rate.perHour, 7200)
+  eq(r.rate.kept, false)
 end)
 
 test("records: a session over midnight is one best session but two days", function()

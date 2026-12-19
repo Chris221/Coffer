@@ -161,7 +161,7 @@ end
 local function draw(ctx, panel)
   parts(panel)
   local live = ns.state and ns.state.session
-  panel.series = Wealth.Series(ctx.db, { range = ctx.range, char = ctx.char, sessionID = ctx.sessionID,
+  panel.series = Wealth.Series(ctx.db, { range = ctx.range, char = ctx.char, sessionID = ctx.sessionID, now = ctx.now,
                                          live = live and live.id })
   panel.allChars = ctx.char == nil
   panel:Layout()
