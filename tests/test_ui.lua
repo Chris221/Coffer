@@ -2,6 +2,7 @@
 require("fake_wow")
 
 local ns = load_addon({}, "Coffer/Core.lua")
+load_addon(ns, "Coffer/Tally.lua")
 load_addon(ns, "Coffer/Query.lua")
 load_addon(ns, "Coffer/UI.lua")
 _G.Coffer_OnCompartmentClick = nil  -- defined by UI.lua for the game; not needed here
@@ -492,4 +493,75 @@ test("ui: footer: bank transfers are named", function()
   eq(transfers, "Transfers: in " .. Money(700) .. " / out " .. Money(500)
     .. " · Warband bank in " .. Money(0) .. " / out " .. Money(500)
     .. " · Guild bank in " .. Money(700) .. " / out " .. Money(0))
+end)
+
+test("ui: spent rows expand into their detail, old-only rows do not", function()
+  local v = view({}, {
+    { cat = "vendorbuy", copper = 300, details = { { item = 2320, copper = 300, n = 3 } } },
+    { cat = "repair", copper = 200, details = { { copper = 200, n = 0 } } },
+  })
+  local lines = UI.SpentLines(v)
+  eq(#lines, 2)
+  eq({ lines[1].key, lines[1].hasItems, lines[2].hasItems }, { "spent:vendorbuy", true, false })
+  lines = UI.Bars(UI.SpentLines(v, { ["spent:vendorbuy"] = true, ["spent:repair"] = true }))
+  eq(#lines, 3)
+  eq(lines[2], { kind = "spentitem", itemID = 2320, n = 3, copper = 300, indent = 1 })
+  eq({ lines[1].expanded, lines[3].expanded }, { true, false })
+  eq(lines[3].frac, 200 / 300)
+end)
+
+test("ui: a spending detail line names the item with its count, or the label", function()
+  eq(UI.SpentItemText({ itemID = 2320, n = 3, copper = 300 }, "[Coarse Thread]"),
+     "[Coarse Thread] |cffaaaaaa×3 · each 1s|r")
+  eq(UI.SpentItemText({ itemID = 2320, n = 1, copper = 100 }, "[Coarse Thread]"), "[Coarse Thread] |cffaaaaaa×1|r")
+  eq(UI.SpentItemText({ label = "Sentinel Hill", n = 0, copper = 50 }), "Sentinel Hill")
+  eq(UI.SpentItemText({ n = 0, copper = 45 }), "|cff999999(no detail)|r")
+end)
+
+test("ui: a costed item reads sold, cost and profit each", function()
+  local it = { itemID = 4313, n = 5, costed = 5, cost = 8680, costGross = 11005, costEst = true }
+  eq(UI.CostText(it), "each: sold 22s 01c · cost ~17s 36c · profit +4s 65c")
+  it.n = 7
+  eq(UI.CostText(it), "each: sold 22s 01c · cost ~17s 36c · profit +4s 65c · cost unknown for 2")
+  eq(UI.CostText({ itemID = 1, n = 3, costed = 0 }), nil)
+  eq(UI.CostText({ itemID = 1, n = 3 }), nil)
+end)
+
+test("ui: an expanded Crafted row puts the cost line under its item", function()
+  local item = { itemID = 4313, n = 5, copper = 2325, costed = 5, cost = 8680, costGross = 11005,
+                 prices = { [2375] = 2, [2180] = 3 } }
+  local v = view({ row("crafted", 2325, { items = { item } }) })
+  local lines = UI.Lines(v, { crafted = true })
+  eq(#lines, 3)
+  eq({ lines[2].kind, lines[2].costed, lines[2].prices }, { "item", 5, { [2375] = 2, [2180] = 3 } })
+  eq(lines[3], { kind = "detail", indent = 2, text = "each: sold 22s 01c · cost 17s 36c · profit +4s 65c" })
+  lines = UI.Bars(lines)
+  eq(lines[3].frac, nil)
+end)
+
+test("ui: a loss reads as a minus profit and the row has no bar", function()
+  eq(UI.CostText({ itemID = 1, n = 1, costed = 1, cost = 300, costGross = 200 }), "each: sold 2s · cost 3s · profit -1s")
+  local lines = UI.Bars({ { kind = "origin", copper = -500 }, { kind = "origin", copper = 200 } })
+  eq({ lines[1].frac, lines[1].pctText, lines[2].frac }, { 0, "", 1 })
+end)
+
+test("ui: the item tooltip lists prices, the last craft and what is still listed", function()
+  local line = { kind = "item", itemID = 4313, n = 5, listed = 3, prices = { [2375] = 2, [2180] = 3 },
+                 costed = 5, cost = 8680, costGross = 11005, costEst = true }
+  local db = { crafts = { [4313] = { n = 1, cost = 1736, mats = {
+    { id = 2997, n = 4, copper = 720, how = "crafted" }, { id = 2318, n = 2, copper = 0, how = "market" } } } } }
+  local char = { tally = { bags = {}, listed = { [4313] = { name = "Red Woolen Boots",
+    entries = { { o = "crafted", n = 3, p = 2293 } } } } } }
+  local nameOf = function(id) return ({ [2997] = "Bolt", [2318] = "Light Leather" })[id] end
+  local texts = {}
+  for _, l in ipairs(UI.ItemTip(line, db, char, nameOf)) do texts[#texts + 1] = l.text end
+  eq(texts, {
+    "Sold for: 23s 75c ×2, 21s 80c ×3",
+    "One craft used:",
+    "  4× Bolt 1s 80c each (crafted)",
+    "  2× Light Leather 0c each (~market)",
+    "Cost each ~17s 36c · profit +4s 65c each, +23s 25c total",
+    "Still listed: 3 at 22s 93c",
+  })
+  eq(#UI.ItemTip({ kind = "item", itemID = 9, n = 2 }, {}, nil, nameOf), 0)
 end)

@@ -40,13 +40,21 @@ local function fromEntries(out, t, copper, itemID, entries, cat)
     local r = { t = t, d = shares[i], cat = cat, ch = cat, item = itemID, n = e.n, o = e.o, s = e.s }
     r.day, r.c = e.day, e.c
     if e.est then r.est = true end
-    if e.cost and e.worn then
-      -- Bought gear you wore: money back on a purchase, not a flip. Full price, no profit.
+    if e.worn and (e.cost or e.mc) then
+      -- Bought or crafted gear you wore: money back on what it cost, not a flip or a craft. Full
+      -- price, no profit.
       r.o = "gear"
     elseif e.cost then
       r.o = "bought"
-      r.profit = shares[i] - e.cost * e.n
+      r.cost = e.cost * e.n
+      r.profit = shares[i] - r.cost
+    elseif e.o == "crafted" and e.mc and not e.mp then
+      -- Crafted: the profit over what its materials cost (Craft.lua). A cost still pending is unknown.
+      r.cost = e.mc * e.n
+      r.profit = shares[i] - r.cost
+      if e.mest or e.mun then r.costEst = true end
     end
+    if e.p then r.p = e.p end
     out[#out + 1] = r
   end
 end
@@ -95,6 +103,34 @@ local function negativeCat(ctx, alts)
   if k == "reforge" then return "reforge" end
   if k == "blackmarket" then return "ahbuy" end
   return "other"
+end
+
+-- One record for a loss: its category, and what it paid for when that is known: an item (item, n)
+-- or a label (ch: the skill trained, the flight's destination, the mail's recipient or COD sender,
+-- the trade partner).
+local function negative(t, delta, ctx, alts)
+  local r = { t = t, d = delta, cat = negativeCat(ctx, alts) }
+  local cat = r.cat
+  if cat == "ahdeposit" and ctx.depositItem then
+    r.item, r.n = ctx.depositItem, 1
+  elseif cat == "ahbuy" and ctx.buy then
+    r.item, r.n = ctx.buy.id, ctx.buy.n
+  elseif cat == "vendorbuy" and ctx.vendorBuy then
+    local b = ctx.vendorBuy
+    r.item = b.id
+    if (b.cost or 0) > 0 then r.n = math.floor(-delta / b.cost + 0.5) end
+  elseif cat == "training" then
+    r.ch = ctx.trainerBuy
+  elseif cat == "flight" then
+    r.ch = ctx.taxiTo
+  elseif cat == "postage" or cat == "mail" then
+    r.ch = ctx.recipient
+  elseif cat == "cod" then
+    r.ch = ctx.codFrom
+  elseif cat == "trade" then
+    r.ch = ctx.tradePartner
+  end
+  return r
 end
 
 -- Money from one mail that is not an auction sale.
@@ -152,9 +188,9 @@ function Money.Attribute(delta, ctx, char, alts)
     local attached = math.min(-delta, math.max(0, ctx.sendMoney or 0))
     if attached > 0 then out[#out + 1] = { t = t, d = -attached, cat = "transfer" } end
     local fee = -delta - attached
-    if fee > 0 then out[#out + 1] = { t = t, d = -fee, cat = "postage" } end
+    if fee > 0 then out[#out + 1] = { t = t, d = -fee, cat = "postage", ch = ctx.recipient } end
   elseif delta < 0 then
-    out[1] = { t = t, d = delta, cat = negativeCat(ctx, alts) }
+    out[1] = negative(t, delta, ctx, alts)
   else
     local r = positive(out, t, delta, ctx, char or {}, alts)
     if r then out[#out + 1] = r end

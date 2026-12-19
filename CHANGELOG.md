@@ -12,6 +12,10 @@
 - WoW Token purchases (Spent) and sales (Other income); crafting-order fees (Spent), refunds (Other income) and commissions (Earned, under Crafted)
 - Items moved through the warband bank keep the activity and session they came from
 - Items you carry are no longer counted again as new loot when your bags are slow to load after a loading screen
+- Crafting profit: a crafted item carries the cost of what went into it, through chains (Wool Cloth into Bolt of Woolen Cloth into boots). Selling it credits Crafted with the profit, like Flipping, and its line reads "each: sold 22s 01c · cost 17s 36c · profit +4s 65c"; hover it for every price it sold for and what one craft used. Bought materials cost what you paid, drops and gathered ones nothing, anything else its auction price (marked ~)
+- Spent expands: click a category to see what you bought and at what price (vendor and AH items), the skills you trained, where you flew, who you mailed and what you posted
+- Auction purchases record the item at the buy, so bought items carry their price whether they come to your bags or by mail
+- Posting several auctions at once no longer files the extra deposits as AH purchases, and an auction you cancel comes back keeping its activity
 
 ### Changes in 1.0.0
 - First release, for WoW Forever (Interface 16001)

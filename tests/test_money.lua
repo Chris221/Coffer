@@ -108,7 +108,7 @@ test("money: only gold attached to an alt mail is transferred", function()
   local ctx = { kind = "mail", recipient = "Alty", sendMoney = 1000, now = 10 }
   eq(attr(-1030, ctx, {}, isAlt), {
     { t = 10, d = -1000, cat = "transfer" },
-    { t = 10, d = -30, cat = "postage" },
+    { t = 10, d = -30, cat = "postage", ch = "Alty" },
   })
   eq(attr(-1000, ctx, {}, isAlt), { { t = 10, d = -1000, cat = "transfer" } })
   eq(attr(-500, ctx, {}, isAlt), { { t = 10, d = -500, cat = "transfer" } })
@@ -195,4 +195,51 @@ test("money: negative deltas at transmog, barber, reforge and Black Market", fun
   eq(cat(-50, { kind = "barber" }), "barber")
   eq(cat(-50, { kind = "reforge" }), "reforge")
   eq(cat(-50, { kind = "blackmarket" }), "ahbuy")
+end)
+
+test("money: spending records carry their detail", function()
+  eq(attr(-300, { kind = "merchant", vendorBuy = { id = 2320, cost = 100 }, now = 0 })[1],
+     { t = 0, d = -300, cat = "vendorbuy", item = 2320, n = 3 })
+  eq(attr(-1500, { kind = "trainer", trainerBuy = "Tailoring (Journeyman)", now = 0 })[1].ch, "Tailoring (Journeyman)")
+  eq(attr(-50, { kind = "taxi", taxiTo = "Sentinel Hill, Westfall", now = 0 })[1].ch, "Sentinel Hill, Westfall")
+  eq(attr(-30, { kind = "mail", recipient = "Bob", now = 0 })[1].ch, "Bob")
+  eq(attr(-100, { kind = "mail", cod = true, codFrom = "Seller", now = 0 })[1].ch, "Seller")
+  eq(attr(-83, { kind = "auction", ahAction = "post", depositItem = 4313, now = 0 })[1].item, 4313)
+  eq(attr(-10, { kind = "trade", tradePartner = "Stranger", now = 0 })[1].ch, "Stranger")
+  eq(attr(-200, { kind = "merchant", repair = true, now = 0 })[1].item, nil)
+  local alt = attr(-130, { kind = "mail", recipient = "Alty", sendMoney = 100, now = 0 }, nil, isAlt)
+  eq({ alt[1].cat, alt[1].ch, alt[2].cat, alt[2].ch }, { "transfer", nil, "postage", "Alty" })
+end)
+
+test("money: a crafted sale credits the profit and carries its cost", function()
+  local char = {}
+  T.Add(char, 4313, { o = "crafted", n = 2, mc = 1736, mest = true, s = 1 })
+  T.List(char, 4313, "Red Woolen Boots", 2, 2293)
+  local r = attr(4360, { kind = "mail", invoice = { name = "Red Woolen Boots", count = 2, gross = 4586, cut = 226,
+    deposit = 0 } }, char)
+  eq({ r[1].o, r[1].d, r[1].cost, r[1].profit, r[1].costEst, r[1].p }, { "crafted", 4360, 3472, 4360 - 3472, true, 2293 })
+end)
+
+test("money: a crafted sale with no material cost is credited whole", function()
+  local char = {}
+  T.Add(char, 4313, { o = "crafted", n = 1 })
+  local r = attr(50, { kind = "merchant", sold = { { 4313, 1, 50 } } }, char)
+  eq({ r[1].o, r[1].d, r[1].profit, r[1].cost }, { "crafted", 50, nil, nil })
+  T.Add(char, 4313, { o = "crafted", n = 1, mc = 0, mp = true })
+  r = attr(50, { kind = "merchant", sold = { { 4313, 1, 50 } } }, char)
+  eq({ r[1].profit, r[1].cost }, { nil, nil }, "a cost still pending is not a cost of 0")
+end)
+
+test("money: bought items carry their cost too", function()
+  local char = {}
+  T.Add(char, 2318, { o = "bought", n = 2, cost = 30 })
+  local r = attr(100, { kind = "merchant", sold = { { 2318, 2, 100 } } }, char)
+  eq({ r[1].o, r[1].cost, r[1].profit }, { "bought", 60, 40 })
+end)
+
+test("money: worn crafted gear sold later is Gear resold at the full price", function()
+  local char = {}
+  T.Add(char, 4313, { o = "crafted", n = 1, mc = 1736, worn = true })
+  local r = attr(300, { kind = "merchant", sold = { { 4313, 1, 300 } } }, char)
+  eq({ r[1].o, r[1].d, r[1].profit, r[1].cost }, { "gear", 300, nil, nil })
 end)

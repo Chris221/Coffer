@@ -22,6 +22,8 @@ local AUCTIONABLE_TOKEN_ITEM_ID = 122270  -- the tradable WoW Token (Blizzard_Au
 local LOOT_AFTER = 1       -- s: autoloot coins can land just after LOOT_CLOSED
 local BANK_MONEY_WINDOW = 3  -- s: a warband/guild bank gold call -> the money change
 local LEGACY_POST_WINDOW = 5  -- s: a legacy AH post owes a deposit this long after its call or latest evidence
+E.BUY_WINDOW = 10          -- s: an AH purchase call -> the money it takes
+E.CANCEL_WINDOW = 10       -- s: an auction cancelled -> its item back in the bags
 local TICK = 30
 
 local state = {
@@ -40,8 +42,14 @@ local state = {
   sold = {},          -- merchant sales waiting for their money: { itemID, n, price } (FIFO)
   buys = {},          -- itemID -> { cost } bought at the open merchant
   repair = false, lastSpend = nil,
-  posts = 0,          -- AH posts created whose deposit has not been charged yet
-  pendingPosts = {},  -- posts sent, not yet answered: { id, name, n, charged } (FIFO)
+  ahBuy = nil,        -- the AH purchase under way: { id, n, total, at } (Hooks.lua: buying)
+  cancels = {},       -- itemID -> { n, at }: auctions cancelled, their items not back yet
+  vendorBuys = {},    -- merchant purchases waiting for their money: { id, cost, at } (FIFO)
+  trainerBuys = {},   -- trainer purchases waiting for their money: { name, at } (FIFO)
+  taxiTo = nil, codFrom = nil,
+  posts = 0,          -- deposits owed by created AH posts, not charged yet
+  postIDs = {},       -- the item of each of those deposits, in step with posts (FIFO)
+  pendingPosts = {},  -- posts sent, not yet answered: { id, name, n, price, owed, charged } (FIFO)
   warnedPost = nil,
   legacyPost = nil,   -- the legacy AH post under way: { id, name, stackSize, total, price, listed, charged, created }
   sellItem = nil,     -- legacy AH: the item last put in the sell slot { id, name }
@@ -51,6 +59,8 @@ local state = {
   recipient = nil, cod = nil, sendMoney = nil,
   tradePartner = nil, tradeSnap = nil, tradeDoneAt = nil,
   craftAt = nil, openedAt = nil,
+  craft = nil,        -- the craft under way: its materials so far (Craft.New), from the cast on
+  craftMade = nil,    -- a product tallied before its materials showed: { id, n } (Bags.CraftUse)
   settleUntil = nil,  -- loading screen: bag reads never lower the bags as last seen till then (Bags.Settle)
   bagsRead = nil,     -- the last carried read's { slots, units }, for the probe (Bags.Settle)
   bankMoves = nil,    -- the bank is open: half moves waiting for their other side (Bags.AtBank)
@@ -302,6 +312,20 @@ end
 
 -- Merchant sales the money covers: from the front until their prices reach delta (at least one),
 -- so a junk seller's burst of sales is credited per PLAYER_MONEY.
+-- Purchases waiting for the money they take (vendor items, trainer skills): one per loss, oldest
+-- first; one older than QUEUE_AGE took no money (bought with something else, or refused).
+local QUEUE_AGE = 5
+function E.queue(q, entry)
+  entry.at = now()
+  q[#q + 1] = entry
+end
+local function dequeue(q)
+  while #q > 0 do
+    local e = table.remove(q, 1)
+    if now() - e.at <= QUEUE_AGE then return e end
+  end
+end
+
 local function takeSold(delta)
   local out, sum = {}, 0
   while #state.sold > 0 and (#out == 0 or sum < delta) do
@@ -361,12 +385,22 @@ local function buildCtx(delta)
   end
   local ctx = {
     kind = kind ~= "none" and kind or nil, now = epoch(), session = state.session.id,
-    repair = state.repair, ahAction = E.depositOwed() and "post" or nil, recipient = state.recipient, cod = state.cod,
+    repair = state.repair, recipient = state.recipient, cod = state.cod,
     sendMoney = state.sendMoney,
     tradePartner = state.tradePartner, lootOrigin = state.lootOrigin,
     bankCh = kind == "bankmoney" and state.bankMoney.ch or nil,
   }
   if kind == "merchant" and delta > 0 then ctx.sold = takeSold(delta) end
+  if kind == "auction" and delta < 0 then E.ahLoss(ctx, delta) end
+  if delta < 0 then
+    if kind == "merchant" and not state.repair then ctx.vendorBuy = dequeue(state.vendorBuys) end
+    if kind == "trainer" then
+      local b = dequeue(state.trainerBuys)
+      ctx.trainerBuy = b and b.name
+    end
+    if kind == "taxi" then ctx.taxiTo = state.taxiTo end
+    if kind == "mail" then ctx.codFrom = state.codFrom end
+  end
   if mails and #mails > 1 then
     ctx.mails = mails
   elseif mails then
@@ -376,10 +410,31 @@ local function buildCtx(delta)
   return ctx
 end
 
+-- A loss with the AH open: a purchase under way whose total is exactly the loss, else a deposit
+-- when one is owed, else the purchase under way, else a purchase of nothing known.
+-- A charge this close to a purchase's quote (a tenth of it) is the purchase, even with a deposit
+-- owed: a commodity's price can move between the quote and the buy.
+local function nearQuote(total, loss)
+  return total ~= nil and math.abs(total - loss) <= math.max(1, math.floor(total / 10))
+end
+function E.ahLoss(ctx, delta)
+  local b = state.ahBuy
+  if b and now() - b.at > E.BUY_WINDOW then b = nil end
+  local buy = b and { id = b.id, n = b.n, arrived = b.arrived }
+  if b and (b.total == -delta or nearQuote(b.total, -delta)) then
+    ctx.ahAction, ctx.buy = "buy", buy
+  elseif E.depositOwed() then
+    ctx.ahAction, ctx.depositItem = "post", E.nextDepositItem()
+  elseif b then
+    ctx.ahAction, ctx.buy = "buy", buy
+  end
+end
+
 -- AH deposits owed: by a created post, or by a pending one (the charge can come before the answer).
+-- A post owes one deposit per auction it puts up (p.owed); p.charged counts those charged so far.
 local function unchargedPending()
   for _, p in ipairs(state.pendingPosts) do
-    if not p.charged then return p end
+    if (p.charged or 0) < (p.owed or 1) then return p end
   end
 end
 -- Legacy AH (Classic Era, TBC Anniversary): list the post's stacks up to n as they are seen.
@@ -396,10 +451,21 @@ local function legacyOwed()
   return lp ~= nil and lp.charged < lp.total and now() - lp.at <= LEGACY_POST_WINDOW
 end
 function E.depositOwed() return state.posts > 0 or unchargedPending() ~= nil or legacyOwed() end
-function E.chargeDeposit()
-  if state.posts > 0 then state.posts = state.posts - 1 return true end
+-- The item the next deposit is charged for, without charging it (nil when unknown or none owed).
+function E.nextDepositItem()
+  if state.posts > 0 then return state.postIDs[1] or nil end
   local p = unchargedPending()
-  if p then p.charged = true return true end
+  if p then return p.id end
+  if legacyOwed() then return state.legacyPost.id end
+end
+function E.chargeDeposit()
+  if state.posts > 0 then
+    state.posts = state.posts - 1
+    table.remove(state.postIDs, 1)
+    return true
+  end
+  local p = unchargedPending()
+  if p then p.charged = (p.charged or 0) + 1 return true end
   if legacyOwed() then
     local lp = state.legacyPost
     lp.charged, lp.at = lp.charged + 1, now()
@@ -423,16 +489,37 @@ local function onMoney()
     local records = ns.Money.Attribute(delta, ctx, char, isAlt)
     ns.Sessions.Record(d, state.session, records)
     if delta < 0 and ctx.kind == "auction" then
-      if not E.chargeDeposit() then state.lastSpend = { at = now(), delta = delta } end
+      if ctx.ahAction == "post" and E.chargeDeposit() then
+        probe(string.format("deposit charged for item %s", tostring(ctx.depositItem)))
+      else
+        local left = true
+        if ctx.ahAction == "buy" then
+          state.ahBuy = nil
+          -- Units that already arrived (Bags.Pickup, before this money) need no lot.
+          local buy, n, total = ctx.buy, ctx.buy.n, -delta
+          if n and buy.arrived then
+            local rest = n - buy.arrived
+            total, n, left = rest > 0 and math.floor(total * rest / buy.n) or 0, rest, rest > 0
+          end
+          if left then ns.Bags.AddLot(char, buy.id, n, total, epoch()) end
+        end
+        if left then state.lastSpend = { at = now(), delta = delta } end
+      end
     end
     if delta < 0 and ctx.kind == "merchant" then state.repair = false end
-    if delta < 0 and ctx.kind == "taxi" then state.taxiAt = nil end
+    if delta > 0 and ctx.kind == "mail" then
+      if ctx.ahRefund then ns.Bags.DropLot(char, delta) end
+      for _, m in ipairs(ctx.mails or {}) do
+        if m.ahRefund then ns.Bags.DropLot(char, m.money) end
+      end
+    end
+    if delta < 0 and ctx.kind == "taxi" then state.taxiAt, state.taxiTo = nil, nil end
     if delta < 0 and ctx.kind == "token" then state.tokenBuy = nil end
     if delta < 0 and ctx.kind == "craftorder" then state.orderAt = nil end
     -- A bank gold call waits for the change of its own sign (contextKind).
     if ctx.kind == "bankmoney" then state.bankMoney = nil end
     -- One-shots belong to this money change only.
-    state.recipient, state.cod, state.sendMoney = nil, nil, nil
+    state.recipient, state.cod, state.sendMoney, state.codFrom = nil, nil, nil, nil
     activity()
   end
   char.lastMoney = money
@@ -536,6 +623,7 @@ function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
   if isInitialLogin then
     ns.Sessions.Compact(d, t)
     ns.Bags.PruneTransit(d, t)
+    ns.Bags.PruneLots(char, t)
   end
 
   local money = tonumber(ask(api.GetMoney))
@@ -592,7 +680,12 @@ function handlers.UNIT_SPELLCAST_SUCCEEDED(unit, _, spellID)
   else
     local tsu = E.api.C_TradeSkillUI
     local recipe = tsu and type(ask(tsu.GetRecipeInfo, spellID)) == "table"
-    if state.context.tradeskill or recipe then state.craftAt = now() end
+    if state.context.tradeskill or recipe then
+      local char = charData()
+      if char then ns.Bags.CraftSettle(char) end
+      state.craftAt = now()
+      state.craft = ns.Craft.New(now())
+    end
   end
   activity()
 end
@@ -624,7 +717,7 @@ local OPEN = {
   BLACK_MARKET_OPEN = { "blackmarket", true }, BLACK_MARKET_CLOSE = { "blackmarket", false },
 }
 
-local function clearMerchant() state.sold, state.buys, state.repair = {}, {}, false end
+local function clearMerchant() state.sold, state.buys, state.repair, state.vendorBuys = {}, {}, false, {} end
 handlers.MERCHANT_SHOW = clearMerchant
 handlers.MERCHANT_CLOSED = clearMerchant
 local function clearMail()
@@ -637,7 +730,8 @@ function handlers.MAIL_SHOW()
 end
 handlers.MAIL_CLOSED = clearMail
 function handlers.AUCTION_HOUSE_CLOSED()
-  state.posts, state.pendingPosts, state.warnedPost = 0, {}, nil
+  state.posts, state.postIDs, state.pendingPosts, state.warnedPost = 0, {}, {}, nil
+  state.cancels, state.ahBuy = {}, nil
   state.legacyPost, state.sellItem = nil, nil
   state.tokenBuy = nil -- the token buy dialog closes with the auction house
 end
@@ -814,11 +908,14 @@ end
 E.HOOK_TARGETS = {
   { name = "BuyMerchantItem" }, { name = "PickupMerchantItem" }, { name = "RepairAllItems" },
   { name = "TakeInboxMoney" }, { name = "TakeInboxItem" }, { name = "AutoLootMailItem" },
-  { name = "SetSendMailMoney" }, { name = "SendMail" }, { name = "TakeTaxiNode" },
+  { name = "SetSendMailMoney" }, { name = "SendMail" }, { name = "TakeTaxiNode" }, { name = "BuyTrainerService" },
   { owner = "C_MerchantFrame", name = "SellAllJunkItems" },
   { owner = "C_AuctionHouse", name = "PostItem" }, { owner = "C_AuctionHouse", name = "PostCommodity" },
   { owner = "C_AuctionHouse", name = "ConfirmPostItem" }, { owner = "C_AuctionHouse", name = "ConfirmPostCommodity" },
-  { name = "PostAuction" },
+  { owner = "C_AuctionHouse", name = "StartCommoditiesPurchase" },
+  { owner = "C_AuctionHouse", name = "ConfirmCommoditiesPurchase" }, { owner = "C_AuctionHouse", name = "PlaceBid" },
+  { owner = "C_AuctionHouse", name = "CancelAuction" },
+  { name = "PostAuction" }, { name = "PlaceAuctionBid" },
   { owner = "C_Bank", name = "DepositMoney" }, { owner = "C_Bank", name = "WithdrawMoney" },
   { name = "DepositGuildBankMoney" }, { name = "WithdrawGuildBankMoney" },
   { owner = "C_CraftingOrders", name = "PlaceNewOrder" },
