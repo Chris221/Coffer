@@ -653,13 +653,14 @@ end
 local ENDED_BY_LOADING = { "transmog", "barber", "reforge", "blackmarket" }
 
 -- The warband bank's gold, saved one number a day (Wealth.Reading). Clients without the API save
--- nothing; so does a read that gives no number.
-local function readWarband(d)
+-- nothing; so does a read that gives no number. Entering the world (`entering`: login, reload or a
+-- loading screen) the account's data may not have loaded yet, so a 0 read then is not saved.
+local function readWarband(d, entering)
   local api = E.api
   if not (api.C_Bank and api.C_Bank.FetchDepositedMoney and api.Enum and api.Enum.BankType
     and api.Enum.BankType.Account ~= nil) then return end
   local copper = tonumber((ask(api.C_Bank.FetchDepositedMoney, api.Enum.BankType.Account)))
-  if copper then ns.Wealth.Reading(d, copper, epoch()) end
+  if copper and (copper > 0 or not entering) then ns.Wealth.Reading(d, copper, epoch()) end
 end
 
 -- PLAYER_ENTERING_WORLD: who we are, the session, the login money check, the bag baseline.
@@ -698,7 +699,7 @@ function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
     end
     char.lastMoney = money
   end
-  readWarband(d)
+  readWarband(d, true)
 
   local bags, _, slots, units = ns.Bags.Carried()
   ns.Bags.ProbeContainers("entering world", units)

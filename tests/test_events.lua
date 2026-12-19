@@ -3287,6 +3287,23 @@ test("events: no warband bank, no reading", function()
   end
 end)
 
+-- At login the account's data may not have loaded yet, so a 0 there is not saved; once the game
+-- says the balance changed, or at the bank, 0 is a real balance.
+test("events: a 0 at login is not saved, a 0 on ACCOUNT_MONEY is", function()
+  local w = new_world({ money = 1000, client = "retail" })
+  w.warbandMoney = 0
+  w:login()
+  eq(w:db().warbandGold, nil)
+  w:fire("ACCOUNT_MONEY")
+  eq(w:db().warbandGold[w.ns.DayKey(w.api.time())], 0)
+  local b = new_world({ money = 1000, client = "forever" })
+  b.warbandMoney = 0
+  b:login()
+  eq(b:db().warbandGold, nil)
+  b:fire("BANKFRAME_OPENED")
+  eq(b:db().warbandGold[b.ns.DayKey(b.api.time())], 0)
+end)
+
 test("events: a missing balance is not saved", function()
   local w = new_world({ money = 1000, client = "retail" })
   w.warbandMoney = nil
