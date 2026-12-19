@@ -379,21 +379,34 @@ test("panel: the reset button resets the window", function()
 end)
 
 test("panel: without a minimap button the box is disabled", function()
-  optionsWorld({ InterfaceOptions_AddCategory = function() end,
-                 InterfaceOptionsFrame_OpenToCategory = function() end }, function(w)
-    local O = w.ns.Options
-    local disabled = 0
-    local base = _G.CreateFrame
-    _G.CreateFrame = function(kind, name, parent, template)
+  local disabled = 0
+  local base = S.GLOBALS.CreateFrame
+  optionsWorld({
+    InterfaceOptions_AddCategory = function() end,
+    InterfaceOptionsFrame_OpenToCategory = function() end,
+    CreateFrame = function(kind, name, parent, template)
       local f = base(kind, name)
       if template == "UICheckButtonTemplate" then
         f.Text = f:CreateFontString()
         f.Disable = function() disabled = disabled + 1 end
       end
       return f
-    end
-    O.panel:Show()
-    _G.CreateFrame = base
+    end,
+  }, function(w)
+    w.ns.Options.panel:Show()
     eq(disabled, 1)
+  end)
+end)
+
+test("panel: deleting a character the saved window choice names, before the window opens", function()
+  pageWorld({}, function(w)
+    seedOld(w)
+    local UI = w.ns.UI
+    w:db().ui = { who = "Old-Realm" }
+    eq(UI.state.who, "me")
+    eq(w.ns.Options.DeleteCharacter("Old-Realm"), true)
+    eq(w:db().ui.who, "me")
+    UI.Toggle()
+    eq(UI.state.who, "me")
   end)
 end)
