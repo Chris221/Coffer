@@ -28,7 +28,7 @@
 - **A new coin right after the newest coin entry was fixed:** it must start a new entry, never fold into a fixed one; otherwise undoing the fix would move the new coin too. Test in Task 1.
 - **A log entry whose session no longer exists** (data from a deleted character, odd saves): the Log tab skips it without an error, and `Log.Targets` returns nil for it. Test in Task 2.
 - **Undo when the same pickup also holds entries genuinely under the target activity:** undo must move back only the entries that carry the fix, never the genuine ones. Test in Task 4.
-- **A sale whose pickup session was folded into daily totals** (sold more than 90 days after pickup): the fix finds the credit in `db.days`. Test in Task 4.
+- **A sale whose pickup home moved or went away:** if the pickup session was folded into daily totals (sold more than 90 days after pickup), the fix finds the credit in `db.days` (test in Task 4). If the picking character was deleted (`Chars.Delete` removes events by `sid`, not `s`, so another character's sale of its items stays logged), the credit has no home: `Log.Targets` returns nil, so no fix can drive a cell negative (test in Task 2).
 - **The window refreshes while the fix chooser is open** (money change, the 30-second ticker): no error, and a pick still applies to the entry it was opened for. Test in Task 6.
 
 ---
@@ -160,22 +160,23 @@ git commit -m "Log: keep 30 days (cap 20,000), fold runs of looted coin into one
   - `Log.Char(db, ev) -> charKey | nil`: `db.sessions[ev.sid].char`.
   - `Log.Text(ev, itemName) -> string`: what the entry was (table below). `itemName(id)` returns the item's display text.
   - `Log.Original(ev) -> { o, est, cat, ch }`: `ev.fx` when fixed, else the entry's own fields.
-  - `Log.Current(ev) -> key`: `"transfer"` when `ev.cat == "transfer"`; `"spent:" .. ev.cat` when `ev.d < 0`; `ev.o` when it has one; else `"income"`.
-  - `Log.Targets(db, ev) -> { key, ... } | nil`: keys are activity keys, `"income"`, `"transfer"` or `"spent:<cat>"`. Nil when not fixable.
+  - `Log.Key(c, d) -> key`: the key of a classification `c = { o, est, cat }` for an entry of sign `d`: `"transfer"` when `c.cat == "transfer"`; `"spent:" .. c.cat` when `d < 0`; `c.o .. (c.est and "*" or "")` when `c.o`; else `"income"`. A guessed activity's key is starred (`"herbing*"`).
+  - `Log.Current(ev) = Log.Key(ev, ev.d)`; `Log.OriginalKey(ev) = Log.Key(Log.Original(ev), ev.d)`.
+  - `Log.Targets(db, ev) -> { key, ... } | nil`: keys are activity keys (plain, or the starred original), `"income"`, `"transfer"` or `"spent:<cat>"`. Nil when not fixable. The list always holds `Log.OriginalKey(ev)` (added after the table's keys when it isn't among them), so a guess can be confirmed (pick the plain activity) and any fix undone (pick the original).
 
-**`Log.Text` wording** (exact; `·` is U+00B7, `×` is U+00D7, as the window already uses):
+**`Log.Text` wording** (exact; `·` is U+00B7, `×` is U+00D7, as the window already uses). Every optional part is added only when its field is present: real entries can lack `item` (a merchant sale with no sold list, an unmatched AH sale), `n` (a vendor purchase of a free item; an unmatched AH sale's count) and `o`. `Log.Text` never errors on a missing field.
 
 | Entry | Text |
 |---|---|
 | Coin (`cat` loot, `ch` coin) | `"Looted coin"` + (`" ×" .. coins` when `coins`) + `" · " .. Labels.Origin(o, est)` |
-| Vendor sale (`cat` vendor, `d > 0`) | `"Vendor sale · " .. itemName(item) .. " ×" .. n .. " · " .. Labels.Origin(o, est)` |
-| AH sale (`cat` ah, `d > 0`) | as vendor with `"AH sale"`; with no `item`: `"AH sale ×" .. n .. " · " .. Labels.Origin(o, est)` |
+| Vendor sale (`cat` vendor, `d > 0`) | `"Vendor sale"` + (`" · " .. itemName(item)` when `item`) + (`" ×" .. n` when `n`) + (`" · " .. Labels.Origin(o, est)` when `o`) |
+| AH sale (`cat` ah, `d > 0`) | as vendor, with `"AH sale"` |
 | Quest (`cat` quest) | `"Quest reward · " .. Labels.Origin(o, est)` |
 | Commission (`cat` craftorder, `ch` commission) | `"Crafting order commission · " .. Labels.Origin(o, est)` |
 | Other income with an activity after a fix | its base from `INCOME_TEXT[original cat]`, then `" · " .. Labels.Origin(o)` |
 | Other income (no `o`, `d > 0`, not transfer) | `INCOME_TEXT[cat] .. " · Other income"` where `INCOME_TEXT = { mail = "Mail", trade = "Trade", other = "Other", token = "WoW Token", craftorder = "Crafting order refund", ahbuy = "AH refund", ahdeposit = "AH deposit back" }` (fallback `tostring(cat)`) |
 | Transfer | `"Transfer"` + (`" · " .. Labels.transfers[ch]` when known) |
-| Spending (`d < 0`) | `Labels.Spent(cat)` + (`" · " .. itemName(item) .. " ×" .. n` when `item`) or (`" · " .. ch` when `ch` and `ch ~= "-"`) |
+| Spending (`d < 0`) | `Labels.Spent(cat)` + either (`" · " .. itemName(item)` + (`" ×" .. n` when `n`)) when `item`, or (`" · " .. ch` when `ch` and `ch ~= "-"`) |
 
 **`Log.Targets` rules** (by the entry's *original* classification, `Log.Original(ev)`, so the menu stays the same after a fix and the original is always on it for undo):
 
@@ -190,14 +191,16 @@ git commit -m "Log: keep 30 days (cap 20,000), fold runs of looted coin into one
 | other income with an `o` (coin, quest, commission) | `ACTIVITIES` + `"income"` |
 | other income without `o` | `ACTIVITIES` + `"income"` + `"transfer"` |
 
-Also nil when `db.sessions[ev.sid]` is missing.
+Also nil when `db.sessions[ev.sid]` is missing, and when a sale's pickup home is gone: `ev.s` and `ev.item` are set but `Sessions.Target(db, nil, ev)` returns nil (no pickup session, and no folded day for it).
 
 - [ ] **Step 1: Write the failing tests** in `tests/test_log.lua`. Load `Core`, `Tally`, `Sessions`, `Query`, `UI`, `Log` with `load_addon` (as `test_query.lua` does). Tests:
   - `"log: entries follow the range and character, newest first"`: two characters' sessions, entries today and 3 days ago; `Log.Entries(db, { range = "today", char = "Me-R", now = NOW })` returns only Me-R's today entries, newest first; `range = "all"` with no char returns all of them.
   - `"log: an entry whose session is gone is skipped and not fixable"`: an event with `sid = 99`; `#Log.Entries(db, { range = "all", now = NOW }) == 0`; `Log.Targets(db, ev) == nil`.
+  - `"log: a sale whose picking character was deleted can't be fixed"`: a sale by Me-R's session with `s = 7`, `item = 2589`, `c = "Gone-R"`, where no session 7, no `sessionDay[7]` and no `db.days` key exist; `Log.Targets(db, ev) == nil`.
   - `"log: each kind of entry reads as it should"`: one entry per table row above, with `itemName = function(id) return "Item" .. id end`; for example `eq(Log.Text({ cat = "loot", ch = "coin", o = "mob", d = 120, coins = 37 }, name), "Looted coin ×37 · Mob drops")` and `eq(Log.Text({ cat = "ah", ch = "ah", o = "herbing", est = true, item = 765, n = 20, d = 400 }, name), "AH sale · Item765 ×20 · Herbing (estimated)")` and `eq(Log.Text({ cat = "transfer", ch = "warband", d = -5000 }, name), "Transfer · Warband bank")` and `eq(Log.Text({ cat = "flight", ch = "Ironforge", d = -150 }, name), "Flights · Ironforge")`.
-  - `"log: targets for each kind of entry"`: a guessed vendor sale gets exactly `Log.ACTIVITIES`; a bought sale (`o = "bought", cost = 30`) gets nil; a warband transfer gets nil; a mail-from-player income gets `ACTIVITIES` + income + transfer; a repair gets the 16 `spent:` keys + transfer; a coin gets `ACTIVITIES` + income.
-  - `"log: current and original of a fixed entry"`: an entry `{ o = "mob", cat = "vendor", d = 50, fx = { o = "herbing", est = true, cat = "vendor", ch = "vendor" } }` has `Log.Current == "mob"` and `Log.Original == ev.fx`.
+  - `"log: entries with missing fields read without errors"`: `eq(Log.Text({ cat = "vendor", ch = "vendor", o = "unknown", d = 30 }, name), "Vendor sale · Already owned")`; `eq(Log.Text({ cat = "vendorbuy", item = 159, d = -5 }, name), "Vendor purchases · Item159")`; `eq(Log.Text({ cat = "ah", ch = "ah", o = "unknown", d = 900 }, name), "AH sale · Already owned")`.
+  - `"log: targets for each kind of entry"`: a guessed vendor sale (`o = "herbing", est = true`) gets `Log.ACTIVITIES` followed by `"herbing*"`; a bought sale (`o = "bought", cost = 30`) gets nil; a warband transfer gets nil; a mail-from-player income gets `ACTIVITIES` + income + transfer; a repair gets the 16 `spent:` keys + transfer; a coin gets `ACTIVITIES` + income.
+  - `"log: current and original of a fixed entry"`: an entry `{ o = "mob", cat = "vendor", d = 50, fx = { o = "herbing", est = true, cat = "vendor", ch = "vendor" } }` has `Log.Current == "mob"`, `Log.OriginalKey == "herbing*"` and `Log.Original == ev.fx`; an unfixed guessed entry's `Log.Current` is `"herbing*"`.
 
 - [ ] **Step 2: Run to verify they fail**
 
@@ -238,7 +241,7 @@ git commit -m "Log: pick, describe and offer targets for log entries" -- Coffer/
   - `"income"`: `o = nil`, `est = nil`; `cat`, `ch` as for an activity.
   - `"transfer"`: `o = nil`, `est = nil`, `cat = "transfer"`, `ch = nil`.
   - `"spent:<c>"`: `cat = c`; `ch` = original `ch` (nil when the original was a transfer).
-- **Undo:** when `key` names the original classification (`key == original.o`; or `"income"` with no original `o` and original `cat` not transfer; or `"transfer"` with original `cat` transfer; or `"spent:" .. original.cat`), restore all four original fields and set `fx = nil`.
+- **Undo:** when `key == Log.OriginalKey(ev)`, restore all four original fields (the guess mark included) and set `fx = nil`. Picking the plain activity of a guessed entry (`"herbing"` for `"herbing*"`) is an ordinary fix: it confirms the guess and drops the mark, and the starred original undoes it.
 
 - [ ] **Step 1: Write the failing tests** in `tests/test_log.lua`. Build each world with `S.Begin` and `S.Record` (so the cells are exactly what the game would write), then fix `db.events[i]`:
 
@@ -273,7 +276,13 @@ end)
 test("log: a guessed sale with no pickup moves its credit and keeps its cash", function()
   -- record { t, d = 60, cat = "vendor", ch = "vendor", item = 2589, n = 3, o = "herbing", est = true }
   -- (no s): Fix to "mob" -> s.activity["herbing*"] == nil, s.activity.mob.vendor[2589] == {60, 3},
-  -- s.cash["in"].vendor.vendor[2589] unchanged; Fix back to "herbing" restores est = true and s exactly.
+  -- s.cash["in"].vendor.vendor[2589] unchanged; Fix back to "herbing*" restores est = true and s exactly.
+end)
+
+test("log: confirming a guess drops the mark, and the guess undoes it", function()
+  -- the same sale: Fix(ev, "herbing*") returns false (current); Fix(ev, "herbing") returns true,
+  -- ev.o == "herbing", ev.est == nil, s.activity.herbing.vendor[2589] == {60, 3}, ev.fx set;
+  -- Fix(ev, "herbing*") restores s exactly and clears fx.
 end)
 
 test("log: a fix refuses targets the entry does not offer", function()
@@ -322,7 +331,7 @@ git commit -m "Log: move one entry to another activity or category, and back" --
 - **Untracked** (`ev.s` absent): the seller is `Log.Char(db, ev)`. Also `s` absent.
   - Logged: sales whose `Log.Char` is the seller.
   - Held: the seller's `tally.bags[item]` and `tally.listed[item].entries` only.
-- **Moving:** each logged entry goes through Task 3's move (each in its own session's bucket, its credit in its own `Sessions.Target`). Each held entry gets `o = key`, `est = nil`, `fx = { o, est }` (first fix), or on undo (`key == fx.o`) its original `o` and `est` back and `fx = nil`.
+- **Moving:** each logged entry goes through Task 3's move (each in its own session's bucket, its credit in its own `Sessions.Target`). Each held entry gets `o = key`, `est = nil`, `fx = { o, est }` (first fix), or on undo (`key` is its original key, `fx.o .. (fx.est and "*" or "")`) its original `o` and `est` back and `fx = nil`.
 
 - [ ] **Step 1: Write the failing tests.**
 
@@ -335,7 +344,7 @@ In `tests/test_log.lua` (a world of two characters, Me-R and Alt-R, item 2589, e
   - both sales' credit moved in session 1's bucket;
   - all four held batch entries are `o = "mob"`, `est = nil`, `fx = { o = "herbing", est = true }`;
   - the `s = 2` entry and the genuine mob entry are untouched.
-- `"log: undo moves back only the fixed entries"`: after the fix above, `Fix(sale1, "herbing")`:
+- `"log: undo moves back only the fixed entries"`: after the fix above, `Fix(sale1, "herbing*")`:
   - `deepcopy` of `db.sessions`, every character's tally, `db.transit` and `db.warband` equal what they were before the fix;
   - the genuine mob entry is still `o = "mob"` with no `fx`.
 - `"log: an untraced sale moves that character's untraced units and sales only"`:
@@ -383,10 +392,10 @@ git commit -m "Log: a fixed sale moves the rest of its batch, held or sold, and 
   - `f.back`: the "< Back" button.
 
 **The bar:**
-- **Template**, in order:
-  - `PanelTabButtonTemplate` when `_G.PanelTabButtonMixin` exists;
-  - else `CharacterFrameTabButtonTemplate` when `_G.CharacterFrameTab1` exists (the character frame's own tab, so its template is loaded);
-  - else `UIPanelButtonTemplate`.
+- **Template, by client** (a missing template makes `CreateFrame` error, so pick by client, as BugSack does): the client is `ns.Report.Client(interface)`, with `interface` the fourth value of `_G.GetBuildInfo()`.
+  - Retail and Forever: `PanelTabButtonTemplate` (BugSack 12.1.13 uses it on both).
+  - Mists, Era and TBC: `CharacterFrameTabButtonTemplate` (BugSack uses it there; installed addons use it on all five clients).
+  - Unknown client, or no `GetBuildInfo`: `UIPanelButtonTemplate`.
 - **Names:** buttons are `"CofferFrameTab" .. i`, so `PanelTemplates_*` find them.
 - **Placement:**
   - The first tab hangs below the frame's bottom-left (`"TOPLEFT", f, "BOTTOMLEFT"`).
@@ -407,7 +416,7 @@ git commit -m "Log: a fixed sale moves the rest of its batch, held or sold, and 
 
 - [ ] **Step 1: Update and write the tests** in `tests/test_frame.lua`.
   - In `"frame: builds and shows every tab without errors"`, `f.views[2]` becomes the Spent tab in `f.tabBar`, and `f.views[3].scripts.OnClick()` becomes `f.back.scripts.OnClick()`, then `eq(UI.state.tab, "history")`.
-  - Add `"frame: the tab bar uses the client's tab template"`. Wrap `CreateFrame` to record each button's template by name. With `PanelTabButtonMixin = {}` in the extra globals, `CofferFrameTab1` uses `PanelTabButtonTemplate`; with only `CharacterFrameTab1 = {}`, `CharacterFrameTabButtonTemplate`; with neither, `UIPanelButtonTemplate`. In each case clicking `f.tabBar[2]` sets `UI.state.tab == "spent"`.
+  - Add `"frame: the tab bar uses the client's tab template"`. Wrap `CreateFrame` to record each button's template by name, and set `GetBuildInfo = function() return "x", "1", "d", interface end` in the extra globals. `CofferFrameTab1` uses `PanelTabButtonTemplate` for 120107 and 16001; `CharacterFrameTabButtonTemplate` for 50504, 11509 and 20506; `UIPanelButtonTemplate` for 30400 and with no `GetBuildInfo`. In each case clicking `f.tabBar[2]` sets `UI.state.tab == "spent"`.
   - Add `"frame: PanelTemplates select the current tab where the client has them"`. Stub `PanelTemplates_SetNumTabs`, `PanelTemplates_SetTab` and `PanelTemplates_TabResize` to record calls: after Toggle the last `SetTab` is `(UI.frame, 1)`, after clicking Spent it is `(UI.frame, 2)`, and `UI.frame.numTabs == 3`.
   - Add `"frame: a registered tab shows its lines and runs their click and tooltip"`. `UI.AddTab({ key = "t", label = "T", lines = function(ctx) return { { kind = "row", text = "hello", right = "1g", click = function() clicked = true end, tip = function(tip) tipped = true end } } end })` before Toggle. Select it: `f.list.rows[1].label:GetText() == "hello"`, `f.list.rows[1].money:GetText() == "1g"`. `OnMouseUp` sets `clicked`, and `OnEnter` sets `tipped`. A `lines` returning `{}` shows the tab's `empty` text.
   - Add `"frame: an unknown saved tab opens Earned"`: `w:db().ui = { tab = "wealth" }` before the first Toggle leaves `UI.state.tab == "earned"`.
@@ -471,8 +480,8 @@ git commit -m "Window: tabs along the bottom edge, a tab registry, and Back from
 **The chooser** (Coffer-drawn on every client; no `MenuUtil`):
 - **The frame:** built on first use as `CofferFixMenu`, `DIALOG` strata, a dark background texture, a title line (the entry's text), and one button per target.
   - Activity labels from `Labels.Origin`, `"Other income"`, `"Transfer"`, spending labels from `Labels.Spent`.
-  - The current one (`Log.Current`) is in gold; a guessed current activity reads "<Activity> (estimated)".
-  - The original, when fixed, ends with "(Coffer's)".
+  - A starred key reads `Labels.Origin(o, true)`, for example "Herbing (estimated)".
+  - The current one (`Log.Current`) is in gold, and the original (`Log.OriginalKey`) ends with "(Coffer's)"; on an entry never fixed they are the same button.
 - **Placement:** below the clicked row, clamped to the screen.
 - **Closing:**
   - It is in `UISpecialFrames`, so Escape closes it.
@@ -486,7 +495,7 @@ git commit -m "Window: tabs along the bottom edge, a tab registry, and Back from
     - Toggle, select the Log tab: three rows, the first the repair (`"Repairs"`), the last `"Looted coin ×2 · Mob drops"`.
     - Each row's `right` holds the coin text.
   - `"frame: clicking a sale opens the chooser and a pick files it elsewhere"`. Sell an item that was already in the bags at login, so its activity is a guess (`est`).
-    - Click its row: `UI.FixMenu:IsShown()`, with exactly the 11 activities.
+    - Click its row: `UI.FixMenu:IsShown()`, with 12 buttons: the 11 activities, then Coffer's starred guess.
     - Click the "Quests" button (an activity Coffer never guesses from an item's type): the Earned tab shows Quests with that sale's copper, the log row ends with the marker, and the menu is hidden.
     - Open it again and pick the original activity (the button ending "(Coffer's)"): the marker goes and Earned is back as it was.
   - `"frame: a refresh while the chooser is open doesn't change the pick"`. Open the chooser on the sale, `w:pay(-10)` (a refresh runs), pick "Mob drops": the sale moved, and the new money change is unaffected.
@@ -522,8 +531,8 @@ git commit -m "Log tab: every gold change of the last 30 days, click an entry to
 
 ## After the tasks
 
-- Whole-branch review (subagent-driven-development's final review) and one fix wave.
+- Whole-branch review (subagent-driven-development's final review) and one fix wave. As part of it, copy Forever's saved `Coffer.lua` (read-only; WoW may be running) into the scratchpad, never into the repo: it holds character names and Coffer is public. Run a scratchpad script that puts every logged entry through `Log.Text` and `Log.Targets`, and through `Log.Fix` to each target and back (checking `deepcopy` equality after the undo and that no cell goes negative).
 - `git fetch` and `git merge origin/main` (no rebase, no force-push); tests on both Lua versions.
 - Push `feat/accountant-log`, open the PR against `main` with:
-  - the in-game checklist for the five clients;
-  - how to load the branch in game.
+  - the in-game checklist for the five clients, including dragging the window to the bottom edge of the screen (the clamp's sign can only be checked in game) and the tabs fitting at the smallest width;
+  - how to load the branch in game, with a warning: once he plays on it, stay on it (later, the top of the PR stack) until it merges. Switching the main checkout back to `main` trims the month of log to 2,000 entries at the next gold change, and `main`'s tally merges fixed held items back into unfixed ones.
