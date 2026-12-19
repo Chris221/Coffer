@@ -119,6 +119,8 @@ function Board.Peers(db, extra)
   end
   table.sort(ids)
   for _, id in ipairs(ids) do peerEntries(entries, id, db.peers[id], nil) end
-  for _, x in ipairs(extra or {}) do peerEntries(entries, x.id, x, x.mark) end
+  for _, x in ipairs(extra or {}) do
+    if not (db.hidden and db.hidden[x.id]) then peerEntries(entries, x.id, x, x.mark) end
+  end
   return entries
 end

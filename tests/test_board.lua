@@ -190,3 +190,22 @@ test("board: other players rank with your characters", function()
   eq(tm[4].name, "Zed")
   eq(tm[4].mark, "test")
 end)
+
+test("board: hidden echo and made-up players give no entries until shown again", function()
+  load_addon(ns, "Coffer/Share.lua")
+  local db = newdb({})
+  local odb = newdb({ "Bob-R" })
+  farmFor(odb, "Bob-R", 1448, 60, 5000)
+  local p = ns.Share.Decode(ns.Share.Encode(ns.Share.Payload(odb, NOW, "Bob-R")))
+  local extra = {
+    { id = "Echo000001", name = "Me", heard = NOW, chars = p.chars, names = p.names, mark = "echo" },
+    { id = "Test000001", name = "Zed", heard = NOW, chars = p.chars, names = p.names, mark = "test" },
+  }
+  eq(#B.Peers(db, extra), 2)
+  ns.Share.Hide(db, "Echo000001", "Me")
+  eq(#B.Peers(db, extra), 1)
+  ns.Share.Hide(db, "Test000001", "Zed")
+  eq(#B.Peers(db, extra), 0)
+  ns.Share.ShowHidden(db)
+  eq(#B.Peers(db, extra), 2)
+end)
