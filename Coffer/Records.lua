@@ -182,6 +182,35 @@ local function sessionRecords(db, char)
   return best, rate
 end
 
+-- The streaks over played periods (dates or reset weeks, oldest first): { key, net }. A profitable
+-- period has net above 0; an unplayed one is simply absent; a played one that isn't profitable
+-- breaks the run. The current run ends at the last period, except that today, while not yet
+-- profitable, is left out and the run before it stays alive. A tie keeps the earlier longest run.
+local function streaks(items, todayKey)
+  local out = { current = 0, longest = 0, played = #items > 0 }
+  local runStart
+  for i, it in ipairs(items) do
+    if it.net > 0 then
+      runStart = runStart or i
+      if i - runStart + 1 > out.longest then
+        out.longest = i - runStart + 1
+        out.first, out.last = items[runStart].key, it.key
+      end
+    else
+      runStart = nil
+    end
+  end
+  local e = #items
+  if e > 0 and items[e].key == todayKey and items[e].net <= 0 then e = e - 1 end
+  local i = e
+  while i >= 1 and items[i].net > 0 do i = i - 1 end
+  if e >= 1 and i < e then
+    out.current = e - i
+    out.from, out.to = items[i + 1].key, items[e].key
+  end
+  return out
+end
+
 -- The records of the picked character (char nil: All characters), over all time:
 -- opts = { char, now, resetWday }. A record is nil when nothing earns it.
 function Records.View(db, opts)
@@ -195,15 +224,24 @@ function Records.View(db, opts)
   r.session, r.rate = sessionRecords(db, char)
 
   local by, dates = dateData(db, char)
-  local weeks, weekOrder = {}, {}
+  local weeks, nets, weekOrder, dayItems = {}, {}, {}, {}
   for _, day in ipairs(dates) do
     local e = by[day].earned
     if e > 0 and (not r.day or e > r.day.earned) then r.day = { earned = e, day = day } end
+    dayItems[#dayItems + 1] = { key = day, net = by[day].net }
     local first = Records.WeekStart(day, resetWday)
-    if not weeks[first] then weeks[first] = 0; weekOrder[#weekOrder + 1] = first end
+    if not weeks[first] then weeks[first] = 0; nets[first] = 0; weekOrder[#weekOrder + 1] = first end
     weeks[first] = weeks[first] + e
+    nets[first] = nets[first] + by[day].net
   end
   table.sort(weekOrder)
+  local today = ns.DayKey(now)
+  local weekItems = {}
+  for _, first in ipairs(weekOrder) do
+    weekItems[#weekItems + 1] = { key = first, net = nets[first] }
+  end
+  r.days = streaks(dayItems, today)
+  r.weeks = streaks(weekItems, Records.WeekStart(today, resetWday))
   for _, first in ipairs(weekOrder) do
     local e = weeks[first]
     if e > 0 and (not r.week or e > r.week.earned) then
