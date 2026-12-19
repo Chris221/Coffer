@@ -324,17 +324,42 @@ test("farm: a dungeon the game gives no map for counts as one place by its insta
   eq(later.ns.UI.ZoneName(-99), "Unknown zone")
 end)
 
-test("farm: a dungeon the game does map counts by its map, as before", function()
+test("farm: inside a dungeon the instance counts whatever map the game gives, so it is always one place", function()
   local w = new_world({ money = 10 })
   w:login()
-  w.map = 292
+  w.instance = DEADMINES
+  local day = function() return w:db().farm["Mainy-Realm"][today(w)].mob end
+  w.map = 292 -- a floor the game maps
+  w:wait(60)
+  kill(w, 37)
+  w.map = 1415 -- the continent, as in the Deadmines' tunnel
+  w:wait(30)
+  kill(w, 5)
+  w.map = 1436 -- the zone outside
+  w:wait(30)
+  kill(w, 5)
+  eq(day()[-36], { 120, 47 })
+  eq(day()[291], nil)
+  eq(day()[1436], nil)
+end)
+
+test("farm: a client that answers IsInInstance with 1 or nil counts the dungeon too", function()
+  local w = new_world({ money = 10 })
+  w:login()
+  w.api.IsInInstance = function() return w.instance and 1 or nil end
+  w.map = nil
   w.instance = DEADMINES
   w:wait(60)
   kill(w, 37)
-  eq(w:db().farm["Mainy-Realm"][today(w)].mob[291], { 60, 37 })
+  w.instance, w.map = nil, 1448
+  w:wait(30)
+  kill(w, 5)
+  local day = w:db().farm["Mainy-Realm"][today(w)].mob
+  eq(day[-36], { 60, 37 })
+  eq(day[1448], { 30, 5 })
 end)
 
-test("farm: inside an instance on a client that won't say which, the zone is 0", function()
+test("farm: inside an instance the game won't number, the map counts, else zone 0", function()
   local w = new_world({ money = 10 })
   w:login()
   w.api.GetInstanceInfo = nil
@@ -342,7 +367,26 @@ test("farm: inside an instance on a client that won't say which, the zone is 0",
   w.instance = DEADMINES
   w:wait(60)
   kill(w, 37)
+  local other = new_world({ money = 10 })
+  other:login()
+  other.map = 1448
+  other.instance = { name = "Nowhere", type = "party", id = 0 }
+  other:wait(60)
+  kill(other, 37)
   eq(w:db().farm["Mainy-Realm"][today(w)].mob[0], { 60, 37 })
+  eq(other:db().farm["Mainy-Realm"][today(other)].mob[1448], { 60, 37 })
+  eq(other:db().instances, nil)
+end)
+
+test("farm: a probe line names a dungeon even before the window's code loads", function()
+  local w = new_world({ money = 10 })
+  w:login()
+  w.ns.state.probe = true
+  w.map = nil
+  w.instance = DEADMINES
+  w:wait(60)
+  kill(w, 37)
+  eq(clockLines(w), { "clock: mob +60s (lead) zone -36 The Deadmines map 0 type ? instance party 36" })
 end)
 
 test("farm: a place the game files under a whole continent counts as the zone at the player's spot", function()
@@ -369,6 +413,12 @@ test("farm: a place the game files under a whole continent counts as the zone at
   kill(w, 5)
   eq(day.mob[1414], { 30, 5 })
   eq(clockLines(w)[3], "clock: mob +30s (same) zone 1414 Kalimdor map 1414 type 2")
+  -- From the world map the spot steps down through the continent to the zone.
+  w.map = 947
+  w.spot = { { on = 947, x = 0.2, y = 0.3, map = 1415 }, { on = 1415, x = 0.4, y = 0.7, map = 1436 } }
+  w:wait(30)
+  kill(w, 5)
+  eq(day.mob[1436], { 90, 42 })
 end)
 
 test("farm: looted coin from a mob counts time and gold at once", function()

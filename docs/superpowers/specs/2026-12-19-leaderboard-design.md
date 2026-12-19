@@ -164,12 +164,14 @@ in, up to 5 minutes**.
   place the game won't name): zone 0, shown as "Unknown zone". New entries always carry a zone, 0
   included; an entry with no zone at all is from before this version.
   - **Found in game (Forever, 19 Dec):** inside the Deadmines the game gave no map at all, and in its
-    entrance tunnel it gave the Eastern Kingdoms continent map. So *(Claude's call)*: inside an
-    instance the game gives no map for, the zone is **minus the instance's number** from
-    `GetInstanceInfo()` (its 8th return; minus, so it never meets a map number), and the game's own
-    name for it is kept in `db.instances[number]` while there, so the board names it after you
-    leave. No call names an instance by number on every client, which is why the name is kept.
-    Where the map is a continent or bigger and you're not in an instance, the zone is the map at
+    entrance tunnel it gave the Eastern Kingdoms continent map. So *(Claude's call)*: **inside any
+    instance** (`IsInInstance`), whatever map the game gives, the zone is **minus the instance's
+    number** from `GetInstanceInfo()` (its 8th return; minus, so it never meets a map number), so a
+    client that maps some floors and not others can't split a dungeon. This replaces the first-floor
+    map above. The game's own name for it is kept in `db.instances[number]` while there, so the board
+    names it after you leave. No call names an instance by number on every client, which is why the
+    name is kept. An instance the game won't number (no `GetInstanceInfo`, or 0) falls back to the map.
+    Outside an instance, where the map is a continent or bigger, the zone is the map at
     your spot on it (`C_Map.GetPlayerMapPosition` and `C_Map.GetMapInfoAtPosition`), walked up as
     above; where the spot finds nothing, the continent stays. Sharing (PR 2) must send an instance's
     name with its number, since the receiver may never have been inside.

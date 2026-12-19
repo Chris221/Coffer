@@ -25,9 +25,10 @@ local ITEMS = {
   [2321] = { name = "Fine Thread", class = 7, sub = 5, quality = 1, sell = 25 },
 }
 
--- The maps C_Map knows: two continents, three zones, a cave in one and a cave below that, and a
+-- The maps C_Map knows: the world, two continents, three zones, a cave in one and a cave below that, and a
 -- dungeon's two floors (one map group).
 local MAPS = {
+  [947] = { mapID = 947, name = "Azeroth", mapType = 1, parentMapID = 946 },
   [1414] = { mapID = 1414, name = "Kalimdor", mapType = 2, parentMapID = 947 },
   [1415] = { mapID = 1415, name = "Eastern Kingdoms", mapType = 2, parentMapID = 947 },
   [1448] = { mapID = 1448, name = "Felwood", mapType = 3, parentMapID = 1414 },
@@ -129,8 +130,8 @@ function new_world(opts)
     containers = {}, -- any other bag ID -> { slots, items = slot -> { id, n } }: see w:container
     timers = {},     -- C_Timer.After callbacks waiting: { at, fn }; w:wait fires them when due
     map = 1448,      -- the player's map (C_Map.GetBestMapForUnit); a test may set w.class and w.level
-    -- w.spot = { on = mapID, x, y, map = mapID }: where the player stands on map `on`, and the map
-    -- C_Map.GetMapInfoAtPosition finds there. w.instance = { name, type, id }: the instance the
+    -- w.spot = { on = mapID, x, y, map = mapID }, or a list of them: where the player stands on map
+    -- `on`, and the map C_Map.GetMapInfoAtPosition finds there. w.instance = { name, type, id }: the instance the
     -- player is in (IsInInstance, GetInstanceInfo); nil outside one.
   }
   local hasWarband = opts.client == "retail" or opts.client == "forever"
@@ -156,13 +157,12 @@ function new_world(opts)
     GetMapGroupMembersInfo = function(g) if g == 7 then return { { mapID = 292 }, { mapID = 291 } } end end,
     -- A position as the game gives one: a vector with x and y fields and GetXY.
     GetPlayerMapPosition = function(id, unit)
-      local s = w.spot
-      if unit ~= "player" or not s or s.on ~= id then return nil end
-      return { x = s.x, y = s.y, GetXY = function(v) return v.x, v.y end }
+      local s = unit == "player" and w:spotOn(id)
+      if s then return { x = s.x, y = s.y, GetXY = function(v) return v.x, v.y end } end
     end,
     GetMapInfoAtPosition = function(id, x, y)
-      local s = w.spot
-      if s and s.on == id and x == s.x and y == s.y then return MAPS[s.map] end
+      local s = w:spotOn(id)
+      if s and x == s.x and y == s.y then return MAPS[s.map] end
     end,
   }
   -- Outside an instance the game names the continent and gives type "none".
@@ -426,6 +426,14 @@ function new_world(opts)
     self:add(m.id, m.stack)
   end
   -- Recorded events for this db, optionally filtered by category.
+  -- The spot (w.spot, one or a list) on map id, or nil.
+  function w:spotOn(id)
+    local spots = self.spot
+    if spots and spots.on then spots = { spots } end
+    for _, s in ipairs(spots or {}) do
+      if s.on == id then return s end
+    end
+  end
   function w:events(cat)
     local out = {}
     for _, e in ipairs(self:db().events) do

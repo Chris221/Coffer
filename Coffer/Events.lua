@@ -472,17 +472,18 @@ end
 local function spotMap(cmap, id)
   local pos = ask(cmap.GetPlayerMapPosition, id, "player")
   if type(pos) ~= "table" then return nil end
-  local x, y = tonumber(pos.x), tonumber(pos.y)
+  local x, y = tonumber(plain(pos.x)), tonumber(plain(pos.y))
   if not (x and y) then return nil end
   local info = ask(cmap.GetMapInfoAtPosition, id, x, y)
-  local found = type(info) == "table" and tonumber(info.mapID)
+  local found = type(info) == "table" and tonumber(plain(info.mapID))
   if found and found ~= id then return found end
   return nil
 end
 
--- The zone the player is in, as the board counts zones (Farm.ZoneOf); 0 with no map. Where that
--- is no zone at all: inside an instance the game gives no map for (as in Forever's dungeons), the
--- instance (instanceZone); elsewhere, where the game gives a whole continent (as in a tunnel it
+-- The zone the player is in, as the board counts zones. Inside an instance, the instance
+-- (instanceZone), whatever map the game gives: Forever's game gives none in a dungeon and a whole
+-- continent in its tunnel, and a client mapping some floors and not others would split it. Else
+-- the map (Farm.ZoneOf), 0 with none; where that is a continent or bigger (a tunnel the game
 -- doesn't map), the zone at the player's spot on it, or the continent where the spot finds none.
 -- Then, for the probe, the map the game gave, its map type, and how the zone was found when not
 -- from that map ("instance <type> <number>", "spot <map>"). C_Map is read through ask, and ZoneOf
@@ -505,22 +506,18 @@ function E.Zone()
     local info = id and id ~= 0 and proxy.GetMapInfo and proxy.GetMapInfo(id)
     return type(info) == "table" and tonumber(info.mapType) or nil
   end
-  local how
+  local inside, how = instanceZone()
+  if inside then return inside, raw, mapType(raw), how end
   local zoneType = mapType(zone)
-  if zone == 0 or (zoneType and zoneType < ZONE) then
-    local inside, note = instanceZone()
-    if inside then
-      zone, how = inside, note
-    elseif zone ~= 0 then
-      local id = zone
-      for _ = 1, 3 do
-        local found = spotMap(cmap, id)
-        if not found then break end
-        id = found
-        if (mapType(id) or ZONE) >= ZONE then break end
-      end
-      if id ~= zone then zone, how = ns.Farm.ZoneOf(id, proxy, micro), "spot " .. id end
+  if zone ~= 0 and zoneType and zoneType < ZONE then
+    local id = zone
+    for _ = 1, 3 do
+      local found = spotMap(cmap, id)
+      if not found then break end
+      id = found
+      if (mapType(id) or ZONE) >= ZONE then break end
     end
+    if id ~= zone then zone, how = ns.Farm.ZoneOf(id, proxy, micro), "spot " .. id end
   end
   return zone, raw, mapType(raw), how
 end
