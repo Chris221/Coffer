@@ -44,9 +44,222 @@ function Options.SetSeparator(db, sep)
   if ns.UI and ns.UI.Refresh then ns.UI.Refresh() end
 end
 
--- Task 5 fills these in: Build creates the widgets (once), RefreshPanel syncs them to the saved data.
-function Options.Build() end
-function Options.RefreshPanel() end
+local function db() return ns.Events and ns.Events.db() end
+
+-- The dropdown entry the saved choice names (Game's own when none, or one no longer in the list).
+local function currentEntry(d)
+  local saved = d and d.settings and d.settings.separator
+  if saved ~= nil then
+    for _, entry in ipairs(Options.SEPARATORS) do
+      if entry.sep == saved then return entry end
+    end
+  end
+  return Options.SEPARATORS[1]
+end
+
+local function chooseEntry(entry)
+  local d = db()
+  if not d then return end
+  d.settings = d.settings or {}
+  Options.SetSeparator(d, entry.sep)
+  Options.RefreshPanel()
+end
+
+-- The six radios, for the template dropdown and for the MenuUtil menu.
+local function fillMenu(root)
+  for _, entry in ipairs(Options.SEPARATORS) do
+    root:CreateRadio(Options.EntryText(entry), function() return currentEntry(db()) == entry end,
+      function() chooseEntry(entry) end)
+  end
+end
+
+-- Delete one character's records, then put the window and the page right. False when it refuses
+-- (the logged-in or an unknown character).
+function Options.DeleteCharacter(key)
+  local d = db()
+  if not (d and ns.Chars) then return false end
+  if not ns.Chars.Delete(d, key, ns.state and ns.state.charKey) then return false end
+  if ns.UI and ns.UI.ForgetCharacter then ns.UI.ForgetCharacter(key) end
+  Options.RefreshPanel()
+  return true
+end
+
+local DELETE_TEXT = "Delete all of Coffer's data for %s?\nIts sessions and totals leave All characters too, "
+  .. "including what it gathered for your other characters to sell. This can't be undone."
+
+-- Ask before deleting. Without StaticPopup_Show nothing is deleted.
+function Options.ConfirmDelete(key)
+  local show, dialogs = _G.StaticPopup_Show, _G.StaticPopupDialogs
+  if not (show and dialogs) then return end
+  if not dialogs.COFFER_DELETE_CHARACTER then
+    dialogs.COFFER_DELETE_CHARACTER = {
+      text = DELETE_TEXT,
+      button1 = "Delete",
+      button2 = "Cancel",
+      OnAccept = function(_, data) Options.DeleteCharacter(data) end,
+      hideOnEscape = true,
+      timeout = 0,
+      whileDead = true,
+      showAlert = true,
+    }
+  end
+  show("COFFER_DELETE_CHARACTER", key, nil, key)
+end
+
+local ROW_H = 24
+
+local function addonVersion()
+  local get = (_G.C_AddOns and _G.C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
+  return get and get("Coffer", "Version") or nil
+end
+
+local function buildCheck(panel)
+  local check = _G.CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+  check:SetPoint("TOPLEFT", 16, -52)
+  local label = check.Text or check.text
+  if not label then
+    label = check:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    label:SetPoint("LEFT", check, "RIGHT", 4, 0)
+  end
+  label:SetText("Show minimap button")
+  check:SetScript("OnClick", function(self)
+    if ns.UI and ns.UI.SetMinimapShown then ns.UI.SetMinimapShown(self:GetChecked() and true or false) end
+    Options.RefreshPanel()
+  end)
+  return check
+end
+
+-- The dropdown, of the best kind the client has: template, MenuUtil menu, or stepping button.
+local function buildDropdown(panel)
+  local CreateFrame = _G.CreateFrame
+  local xml = _G.C_XMLUtil
+  if xml and xml.GetTemplateInfo and xml.GetTemplateInfo("WowStyle1DropdownTemplate") then
+    local dd = CreateFrame("DropdownButton", nil, panel, "WowStyle1DropdownTemplate")
+    dd:SetWidth(220)
+    dd:SetupMenu(function(_, root) fillMenu(root) end)
+    dd.kind = "template"
+    return dd
+  end
+  local btn = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+  btn:SetSize(220, 24)
+  local MenuUtil = _G.MenuUtil
+  if MenuUtil and MenuUtil.CreateContextMenu then
+    btn.kind = "menu"
+    btn:SetScript("OnClick", function(self)
+      MenuUtil.CreateContextMenu(self, function(_, root) fillMenu(root) end)
+    end)
+  else
+    btn.kind = "step"
+    btn:SetScript("OnClick", function()
+      local current = currentEntry(db())
+      for i, entry in ipairs(Options.SEPARATORS) do
+        if entry == current then
+          chooseEntry(Options.SEPARATORS[i % #Options.SEPARATORS + 1])
+          return
+        end
+      end
+    end)
+  end
+  return btn
+end
+
+-- Create the page's widgets, once (the first time the page is shown).
+function Options.Build()
+  local panel, CreateFrame = Options.panel, _G.CreateFrame
+  if not (panel and CreateFrame) then return end
+
+  local title = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+  title:SetPoint("TOPLEFT", 16, -16)
+  local version = addonVersion()
+  title:SetText(version and ("Coffer " .. version) or "Coffer")
+
+  Options.check = buildCheck(panel)
+
+  local sepLabel = panel:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+  sepLabel:SetPoint("TOPLEFT", Options.check, "BOTTOMLEFT", 4, -14)
+  sepLabel:SetText("Thousands separator")
+  Options.dropdown = buildDropdown(panel)
+  Options.dropdown:SetPoint("LEFT", sepLabel, "RIGHT", 12, 0)
+
+  Options.resetButton = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+  Options.resetButton:SetSize(220, 24)
+  Options.resetButton:SetPoint("TOPLEFT", sepLabel, "BOTTOMLEFT", 0, -16)
+  Options.resetButton:SetText("Reset window size and position")
+  Options.resetButton:SetScript("OnClick", function() ns.Events.ResetWindow() end)
+
+  local heading = panel:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+  heading:SetPoint("TOPLEFT", Options.resetButton, "BOTTOMLEFT", 0, -20)
+  heading:SetText("Characters")
+  local help = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+  help:SetPoint("TOPLEFT", heading, "BOTTOMLEFT", 0, -4)
+  help:SetText("Delete a character's Coffer data, for characters you renamed or deleted.")
+
+  Options.scroll = CreateFrame("ScrollFrame", nil, panel, "UIPanelScrollFrameTemplate")
+  Options.scroll:SetPoint("TOPLEFT", help, "BOTTOMLEFT", 0, -8)
+  Options.scroll:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -32, 12)
+  Options.content = CreateFrame("Frame", nil, Options.scroll)
+  Options.content:SetSize(400, ROW_H)
+  Options.scroll:SetScrollChild(Options.content)
+  Options.rows = {}
+end
+
+local function makeRow(i)
+  local frame = _G.CreateFrame("Frame", nil, Options.content)
+  frame:SetHeight(ROW_H)
+  frame:SetPoint("TOPLEFT", Options.content, "TOPLEFT", 0, -(i - 1) * ROW_H)
+  frame:SetPoint("TOPRIGHT", Options.content, "TOPRIGHT", 0, -(i - 1) * ROW_H)
+  local label = frame:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+  label:SetPoint("LEFT", 4, 0)
+  local delete = _G.CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+  delete:SetSize(70, 22)
+  delete:SetPoint("RIGHT", -4, 0)
+  delete:SetText("Delete")
+  local row = { frame = frame, label = label, delete = delete }
+  delete:SetScript("OnClick", function() if row.key then Options.ConfirmDelete(row.key) end end)
+  return row
+end
+
+local function refreshRows(d)
+  local list = ns.Chars.List(d, ns.state and ns.state.charKey)
+  local rows = Options.rows
+  for i, entry in ipairs(list) do
+    local row = rows[i] or makeRow(i)
+    rows[i] = row
+    row.key = entry.key
+    row.label:SetText(entry.current and (entry.key .. " (logged in)") or entry.key)
+    if entry.current then row.delete:Hide() else row.delete:Show() end
+    row.frame:Show()
+  end
+  for i = #list + 1, #rows do
+    rows[i].key = nil
+    rows[i].frame:Hide()
+  end
+  local width = Options.scroll:GetWidth()
+  if width and width > 0 then Options.content:SetWidth(width) end
+  Options.content:SetHeight(math.max(#list, 1) * ROW_H)
+end
+
+-- Sync the widgets to the saved data: the minimap box, the dropdown's text, the character rows.
+function Options.RefreshPanel()
+  if not Options.check then return end
+  local shown = ns.UI and ns.UI.MinimapShown and ns.UI.MinimapShown()
+  if shown == nil then
+    Options.check:Disable()
+    Options.check:SetChecked(false)
+  else
+    Options.check:Enable()
+    Options.check:SetChecked(shown)
+  end
+  local d = db()
+  if not d then return end
+  local dd = Options.dropdown
+  if dd.kind == "template" then
+    if dd.GenerateMenu then dd:GenerateMenu() end
+  else
+    dd:SetText(Options.EntryText(currentEntry(d)))
+  end
+  refreshRows(d)
+end
 
 local built = false
 local function onShow()

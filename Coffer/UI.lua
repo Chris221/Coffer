@@ -989,9 +989,36 @@ end
 -- /coffer minimap: show or hide the button. Returns true when it is now shown, nil when there is
 -- no button (libraries missing).
 function UI.ToggleMinimapButton()
+  local shown = UI.MinimapShown()
+  if shown == nil then return nil end
+  return UI.SetMinimapShown(not shown)
+end
+
+-- true when the button is shown, false when hidden, nil when there is no button.
+function UI.MinimapShown()
   local d = db()
-  if not (d and UI.icon) then return nil end
-  d.minimap.hide = not d.minimap.hide or nil
-  if d.minimap.hide then UI.icon:Hide("Coffer") else UI.icon:Show("Coffer") end
+  if not (d and d.minimap and UI.icon) then return nil end
   return not d.minimap.hide
+end
+
+-- Show or hide the button and save the choice. Returns the new state (nil with no button).
+function UI.SetMinimapShown(shown)
+  local d = db()
+  if not (d and d.minimap and UI.icon) then return nil end
+  d.minimap.hide = (not shown) or nil
+  if d.minimap.hide then UI.icon:Hide("Coffer") else UI.icon:Show("Coffer") end
+  return UI.MinimapShown()
+end
+
+-- A character's records were deleted: if the window shows it, go back to "This character",
+-- and leave a session that no longer exists.
+function UI.ForgetCharacter(key)
+  if cur.who == key then
+    cur.who = "me"
+    local d = db()
+    if d and d.ui and d.ui.who ~= nil then d.ui.who = "me" end
+  end
+  local d = db()
+  if cur.sessionID and not (d and d.sessions[cur.sessionID]) then cur.sessionID = nil end
+  UI.Refresh()
 end
