@@ -1184,83 +1184,6 @@ test("frame: the tabs fit the window at its smallest", function()
   end)
 end)
 
--- The game's PanelTemplates_TabResize: sides are the two end caps (10 each here); the label is 6 a
--- character; maxWidth caps the label part only; an absolute size wins.
-local function tabResizeStub()
-  return function(tab, padding, absoluteSize, minWidth, maxWidth)
-    local sides = 2 * tab.Left:GetWidth()
-    local text = tab.Text:GetStringWidth()
-    local width
-    if absoluteSize then
-      width = absoluteSize - sides
-    else
-      width = text + (padding or 24)
-      if maxWidth and width > maxWidth then width = maxWidth + (padding or 24) end
-      if minWidth and width < minWidth then width = minWidth end
-    end
-    tab:SetWidth(width + sides)
-  end
-end
-
--- Tabs the way the game builds them: end caps and a label to measure.
-local function templatedFrames(gf)
-  return function(kind, name, parent, template)
-    local b = gf(kind, name, parent, template)
-    if template and template:find("Tab", 1, true) then
-      b.Left = { GetWidth = function() return 10 end }
-      b.Text = { GetStringWidth = function() return 6 * #(b.text or "") end }
-    end
-    return b
-  end
-end
-
-for _, case in ipairs({ { "Retail", 120107, 5 }, { "Era", 11509, 16 } }) do
-  test("frame: the tabs fit the window on a templated client (" .. case[1] .. ") and keep fitting on reopen", function()
-    local resize = tabResizeStub()
-    local extra = {
-      GetBuildInfo = function() return "x", "1", "d", case[2] end,
-      PanelTemplates_SetNumTabs = function() end,
-      PanelTemplates_TabResize = resize,
-      CreateFrame = templatedFrames(S.GLOBALS.CreateFrame),
-    }
-    withFrameApi(function()
-      local w = new_world({ money = 1000 })
-      w:login()
-      load_addon(w.ns, "Coffer/Query.lua")
-      load_addon(w.ns, "Coffer/UI.lua")
-      local UI = w.ns.UI
-      for i = 4, 8 do UI.AddTab({ key = "t" .. i, label = "Tab number " .. i, lines = function() return {} end }) end
-      UI.Toggle()
-      local f = UI.frame
-      local gap = -case[3]
-      local function span()
-        local sum = gap * (#f.tabBar - 1)
-        for _, b in ipairs(f.tabBar) do sum = sum + b:GetWidth() end
-        return sum
-      end
-      -- The stub frame answers any unset field with a function; the game answers nil.
-      local function reopen(b)
-        resize(b, rawget(f, "tabPadding"), nil, rawget(f, "minTabWidth"), rawget(f, "maxTabWidth"))
-      end
-      local natural = {}
-      for i, b in ipairs(f.tabBar) do natural[i] = b.natural end
-      f:SetSize(520, 400)
-      f.scripts.OnSizeChanged(f, 520, 400)
-      truthy(span() <= 496, "tabs span " .. span())
-      local fitted = {}
-      for i, b in ipairs(f.tabBar) do fitted[i] = b:GetWidth() end
-      -- The template sizes the tab again each time the window shows, from the parent's fields.
-      for _, b in ipairs(f.tabBar) do reopen(b) end
-      for i, b in ipairs(f.tabBar) do eq(b:GetWidth(), fitted[i], "tab " .. i .. " after a reopen") end
-      f:SetSize(1400, 400)
-      f.scripts.OnSizeChanged(f, 1400, 400)
-      for i, b in ipairs(f.tabBar) do eq(b:GetWidth(), natural[i], "tab " .. i .. " widened back") end
-      for _, b in ipairs(f.tabBar) do reopen(b) end
-      for i, b in ipairs(f.tabBar) do eq(b:GetWidth(), natural[i], "tab " .. i .. " after a reopen, wide") end
-    end, extra)
-  end)
-end
-
 test("frame: clicking the best session opens it, and Back returns to Records", function()
   recordsWorld(function(w, UI, d, s)
     local line = recordLine(UI, "Best session")
@@ -1580,6 +1503,7 @@ local function boardWorld(fn, opts)
       herbRun(bob, opts.bob or 3, 2)
     end
     local UI = loadBoard(w)
+    if opts.before then opts.before(w, UI) end  -- before the window is built
     UI.Toggle()
     UI.state.tab = "board"
     UI.Refresh()
@@ -1675,40 +1599,212 @@ test("frame: the Board greys the range buttons", function()
   end)
 end)
 
-test("frame: eight tabs fit the window at its smallest", function()
+-- Drag the window's corner to `width`: it stops at the narrowest width the window allows (the stub
+-- keeps the bounds the code set but doesn't enforce them). Returns the width it stopped at.
+local function drag(f, width)
+  local bounds = f.calls.SetResizeBounds or f.calls.SetMinResize
+  width = math.max(width, bounds and bounds[1] or 0)
+  f:SetSize(width, 400)
+  f.scripts.OnSizeChanged(f, width, 400)
+  return width
+end
+
+test("frame: eight plain tabs share the window at its smallest", function()
   boardWorld(function(w, UI)
     local f = UI.frame
     eq(#f.tabBar, 8)
     eq(UI.SIZE.minW, 520)
+    eq(f.tabTemplated, false)
     local function rightEdge()
       local x = f.tabBar[1].anchor.x
       for i, b in ipairs(f.tabBar) do x = x + b:GetWidth() + (i > 1 and 4 or 0) end
       return x
     end
-    f:SetSize(UI.SIZE.minW, 400)
-    f.scripts.OnSizeChanged(f, UI.SIZE.minW, 400)
+    eq(drag(f, 300), UI.SIZE.minW)
     for _, b in ipairs(f.tabBar) do eq(b:GetWidth(), 58) end
     truthy(rightEdge() <= UI.SIZE.minW - 12, "last tab ends at " .. rightEdge())
+    drag(f, 900)
+    for _, b in ipairs(f.tabBar) do eq(b:GetWidth(), 90) end
   end)
-  -- And on a templated client (Retail's tabs, which overlap the least).
-  local resize = tabResizeStub()
-  boardWorld(function(w, UI)
-    local f = UI.frame
-    eq(#f.tabBar, 8)
-    eq(f.tabTemplated, true)
-    f:SetSize(520, 400)
-    f.scripts.OnSizeChanged(f, 520, 400)
-    local span = -5 * (#f.tabBar - 1)
-    for _, b in ipairs(f.tabBar) do span = span + b:GetWidth() end
-    truthy(span <= 496, "tabs span " .. span)
-  end, { extra = {
-    GetBuildInfo = function() return "x", "1", "d", 120107 end,
-    PanelTemplates_SetNumTabs = function() end,
-    PanelTemplates_TabResize = resize,
-    CreateFrame = templatedFrames(S.GLOBALS.CreateFrame),
-  } })
 end)
 
+-- The game's two tab templates, modelled here (their behaviour, in this file's own code) and keyed
+-- by template name. A label measures tabChar px a character (6, as the stub's font strings do).
+--   Mainline (Retail, Forever: PanelTabButtonTemplate): end caps 35 and 37 px, their atlas sizes. A
+--     tab is its label + 20 + padding; a maxWidth caps the whole tab, and then no floor applies;
+--     otherwise the tab is at least minWidth, else the two end caps. The selected tab's right cap
+--     reaches 8 px past its edge. Each show sizes it again from the parent's tabPadding, minTabWidth
+--     and maxTabWidth.
+--   Classic (Era, TBC, Mists: CharacterFrameTabButtonTemplate): an end cap of 20 px each side. The
+--     label part is the label + padding (24 with none); over a maxWidth it is maxWidth + padding;
+--     then it is at least minWidth. The tab is that and both caps, and its art ends at its edge.
+--     Each show sizes it with padding 0, a floor of 36 and the parent's maxTabWidth, else 88.
+local tabChar = 6
+local function labelOf(b) return tabChar * #(rawget(b, "text") or "") end
+
+local TAB_MODELS = {
+  PanelTabButtonTemplate = {
+    caps = { 35, 37 }, gap = -5, overhang = 8,
+    resize = function(tab, padding, absoluteSize, minWidth, maxWidth)
+      local sides = tab.Left:GetWidth() + tab.Right:GetWidth()
+      local width = labelOf(tab) + 20 + (padding or 0)
+      minWidth = minWidth or sides
+      if absoluteSize then
+        width = math.max(absoluteSize, sides)
+      elseif maxWidth and width > maxWidth then
+        width = maxWidth
+      elseif width < minWidth then
+        width = minWidth
+      end
+      tab:SetWidth(width)
+    end,
+    -- The stub frame answers an unset field with a function; the game answers nil.
+    show = function(m, tab, parent)
+      m.resize(tab, rawget(parent, "tabPadding"), nil, rawget(parent, "minTabWidth"), rawget(parent, "maxTabWidth"))
+    end,
+    natural = function(tab) return math.max(labelOf(tab) + 20, 35 + 37) end,
+  },
+  CharacterFrameTabButtonTemplate = {
+    caps = { 20, 20 }, gap = -16, overhang = 0,
+    resize = function(tab, padding, absoluteSize, minWidth, maxWidth)
+      local sides = 2 * tab.Left:GetWidth()
+      if absoluteSize then return tab:SetWidth(math.max(absoluteSize, sides)) end
+      local width = labelOf(tab) + (padding or 24)
+      if maxWidth and width > maxWidth then width = maxWidth + (padding or 24) end
+      if minWidth and width < minWidth then width = minWidth end
+      tab:SetWidth(width + sides)
+    end,
+    show = function(m, tab, parent) m.resize(tab, 0, nil, 36, rawget(parent, "maxTabWidth") or 88) end,
+    natural = function(tab) return math.max(labelOf(tab), 36) + 40 end,
+  },
+}
+
+-- Tabs the way each template builds them: end caps and a label to measure. The Mainline template
+-- names its label Text; both give it as the button's font string.
+local function templatedFrames(gf)
+  return function(kind, name, parent, template)
+    local b = gf(kind, name, parent, template)
+    local m = template and TAB_MODELS[template]
+    if m then
+      b.model, b.tabParent = m, parent
+      b.Left = { GetWidth = function() return m.caps[1] end }
+      b.Right = { GetWidth = function() return m.caps[2] end }
+      local label = { GetStringWidth = function() return labelOf(b) end, SetWidth = function() end }
+      b.GetFontString = function() return label end
+      if template == "PanelTabButtonTemplate" then b.Text = label end
+    end
+    return b
+  end
+end
+
+local function templatedClient(interface)
+  return { extra = {
+    GetBuildInfo = function() return "x", "1", "d", interface end,
+    PanelTemplates_SetNumTabs = function() end,
+    PanelTemplates_TabResize = function(tab, ...) return tab.model.resize(tab, ...) end,
+    CreateFrame = templatedFrames(S.GLOBALS.CreateFrame),
+  } }
+end
+
+-- Where the last tab's art ends: the first tab's inset, the tabs and their overlaps, the overhang.
+local function tabEdge(f)
+  local m = f.tabBar[1].model
+  local x = f.tabBar[1].anchor.x + m.gap * (#f.tabBar - 1) + m.overhang
+  for _, b in ipairs(f.tabBar) do x = x + b:GetWidth() end
+  return x
+end
+
+-- The template sizes every tab again each time the window shows.
+local function reopen(f)
+  for _, b in ipairs(f.tabBar) do b.model:show(b, f) end
+end
+
+-- Each client, its template and the narrowest window the eight tabs need with these models: the
+-- first tab's inset 8, the tabs and their overlaps, 8 for the art past the last tab, a 24 margin.
+-- Mainline: every label is under its end caps, so 8 tabs of 72 overlapping 5: 8 + 541 + 8 + 24.
+-- Classic: label parts 36 36 42 36 48 36 42 36 and 40 of caps each, overlapping 16: 8 + 520 + 8 + 24.
+local TEMPLATED = {
+  { "Retail", 120107, "PanelTabButtonTemplate", 581 }, { "Forever", 16001, "PanelTabButtonTemplate", 581 },
+  { "Era", 11509, "CharacterFrameTabButtonTemplate", 560 },
+  { "TBC", 20506, "CharacterFrameTabButtonTemplate", 560 },
+  { "Mists", 50504, "CharacterFrameTabButtonTemplate", 560 },
+}
+
+-- Every tab at its own width (its label whole) and the last one's art inside the window.
+local function tabsWhole(f, width, when)
+  for i, b in ipairs(f.tabBar) do
+    eq(b:GetWidth(), b.model.natural(b), "tab " .. i .. " (" .. tostring(rawget(b, "text")) .. ") " .. when)
+  end
+  truthy(tabEdge(f) <= width, "the tabs end at " .. tabEdge(f) .. " in a window " .. width .. " wide, " .. when)
+end
+
+for _, case in ipairs(TEMPLATED) do
+  test("frame: at its narrowest the window holds every tab whole (" .. case[1] .. ")", function()
+    boardWorld(function(w, UI)
+      local f = UI.frame
+      eq(#f.tabBar, 8)
+      eq(f.tabTemplated, true)
+      eq(f.tabBar[1].model, TAB_MODELS[case[3]], "the " .. case[3])
+      local width = drag(f, 300)
+      tabsWhole(f, width, "at the narrowest")
+      reopen(f)
+      tabsWhole(f, width, "after a reopen")
+      eq(width, case[4], "the narrowest width")
+      eq(drag(f, 300), width, "a second drag stops at the same width")
+    end, templatedClient(case[2]))
+  end)
+end
+
+test("frame: a saved narrower window opens as wide as its tabs need, and a reset keeps that", function()
+  local client = templatedClient(16001)
+  client.before = function(w) w:db().ui = { w = 530, h = 400 } end
+  boardWorld(function(w, UI)
+    local f = UI.frame
+    eq(f.calls.SetResizeBounds[1], 581)
+    eq(f:GetWidth(), 581, "the saved 530 opens at the tabs' width")
+    eq(f.cards.earned:GetWidth(), UI.CardWidth(581), "the cards laid out at that width")
+    tabsWhole(f, 581, "when opened")
+    f:SetSize(900, 400)
+    UI.Reset()
+    eq(f:GetWidth(), 581, "a reset goes back to the default 560, held at the tabs' width")
+  end, client)
+end)
+
+test("frame: the tabs are measured again when the window shows", function()
+  -- The labels measure nothing when the window is built (their font not drawn yet).
+  tabChar = 0
+  local ok, err = pcall(boardWorld, function(w, UI)
+    local f = UI.frame
+    eq(f.calls.SetResizeBounds[1], 536, "every label part at the 36 floor: 8 + 496 + 8 + 24")
+    eq(drag(f, 300), 536)
+    tabChar = 6
+    f:Hide()
+    f:Show()
+    eq(f.calls.SetResizeBounds[1], 560)
+    eq(f:GetWidth(), 560, "widened to hold them")
+    eq(f.cards.earned:GetWidth(), UI.CardWidth(560), "the cards laid out again")
+    tabsWhole(f, 560, "after the show")
+  end, templatedClient(11509))
+  tabChar = 6
+  if not ok then error(err, 0) end
+end)
+
+test("frame: a classic label wider than the template's 88 cap stays whole", function()
+  local client = templatedClient(11509)
+  client.before = function(w, UI)
+    UI.AddTab({ key = "long", label = "Gold earned on every alt", lines = function() return {} end })
+  end
+  boardWorld(function(w, UI)
+    local f = UI.frame
+    eq(#f.tabBar, 9)
+    local long = f.tabBar[9]
+    eq(long.model.natural(long), 144 + 40)
+    local width = drag(f, 300)
+    tabsWhole(f, width, "at the narrowest")
+    reopen(f)
+    tabsWhole(f, width, "after a reopen")
+  end, client)
+end)
 test("frame: an alt with no class or level saved", function()
   boardWorld(function(w, UI, d)
     -- Bob herbed 30 minutes and more, so his line is ranked, but he hasn't logged in since this version.
