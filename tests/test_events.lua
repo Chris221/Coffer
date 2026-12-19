@@ -1775,8 +1775,11 @@ end)
 test("events: probe names every cast and the loot line shows the last one", function()
   local w = new_world({ money = 0 })
   w.api.C_Spell = { GetSpellName = function(id) return id == 366252 and "Herbalism" or nil end }
+  local printed = {}
+  w.api.DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) printed[#printed + 1] = m end }
   w:login(); w.ns.state.probe = true
   w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", nil, 366252)
+  for _, m in ipairs(printed) do truthy(not m:find("cast 366252", 1, true), "a cast is saved, not printed: " .. m) end
   w.loot = { { id = 765, n = 1, guid = "GameObject-0-1" } }
   w:fire("LOOT_READY", false)
   local p = w:db().probe
@@ -3382,7 +3385,7 @@ test("events: a missing balance is not saved", function()
   eq(w:db().warbandGold, nil)
 end)
 
-test("probe: a quiet line is saved without printing, and the save keeps the newest 5000", function()
+test("probe: a quiet line is saved without printing, and the save keeps the newest 20000", function()
   local w = new_world()
   local printed = {}
   w.api.DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) printed[#printed + 1] = m end }
@@ -3395,11 +3398,11 @@ test("probe: a quiet line is saved without printing, and the save keeps the newe
   truthy(printed[1]:find("said aloud", 1, true), printed[1])
   truthy(probeHas(w, "said aloud"), "the printed line is saved too")
   truthy(probeHas(w, "kept quiet"), "the quiet line is saved")
-  for i = 1, 5000 do E.probe("line " .. i, true) end
+  for i = 1, 20000 do E.probe("line " .. i, true) end
   local p = w:db().probe
-  eq(#p, 5000)
+  eq(#p, 20000)
   truthy(p[1]:find("line 1$"), p[1])
-  truthy(p[5000]:find("line 5000$"), p[5000])
+  truthy(p[20000]:find("line 20000$"), p[20000])
   eq(#printed, 1, "none of them printed")
 end)
 

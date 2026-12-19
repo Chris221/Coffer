@@ -14,7 +14,7 @@ local unpack = unpack or table.unpack
 local PREFIX = "|cffffd100Coffer probe:|r"
 -- Raised from 300 for in-game testing of the leaderboard (a saved line for every pickup's farming
 -- clock step); back to 300 before release.
-local PROBE_CAP = 5000
+local PROBE_CAP = 20000
 local QUEST_WINDOW = 3     -- s: QUEST_TURNED_IN -> money / items
 local TAXI_WINDOW = 3      -- s: TakeTaxiNode -> the flight's money (the map closes before it lands)
 local TOKEN_ARMED = 60     -- s: a WoW Token buy dialog at a known price -> the player's Accept and the gold taken
@@ -822,7 +822,8 @@ function handlers.UNIT_SPELLCAST_SUCCEEDED(unit, _, spellID)
   local name = spellName(spellID)
   state.lastCast = { id = spellID, name = name, at = now() }
   local kind = ns.Origin.SpellKind(spellID, name)
-  probe(string.format("cast %d %s -> %s", spellID, name or "?", kind or "-"))
+  -- Saved, not printed: a fight casts spell after spell, and a mob run would bury the chat.
+  probe(string.format("cast %d %s -> %s", spellID, name or "?", kind or "-"), true)
   if kind then
     state.lastSpell = { kind = kind, at = now() }
   else
