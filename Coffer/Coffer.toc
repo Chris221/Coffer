@@ -35,6 +35,7 @@ Wealth.lua
 UI.lua
 LogTab.lua
 SalesTab.lua
+WealthTab.lua
 Options.lua
 Bags.lua
 Report.lua

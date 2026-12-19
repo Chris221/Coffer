@@ -824,3 +824,155 @@ test("frame: AH Sales keeps the undated-units line last through every page", fun
     end
   end)
 end)
+
+-- The Wealth tab.
+local function loadWealth(w)
+  local UI = loadSales(w)
+  load_addon(w.ns, "Coffer/WealthTab.lua")
+  return UI
+end
+
+-- The game's time() with the fake world's clock, so Wealth's "now" is the world's now.
+local function worldTime(get)
+  return function(t)
+    if t then return os.time(t) end
+    return get().api.time()
+  end
+end
+
+-- A world with this character (today's session), Bob (an older session) and one warband reading
+-- today, all written the way Coffer writes them, and the Wealth tab open on Week.
+local function wealthWorld(fn)
+  local w
+  withFrameApi(function()
+    w = new_world({ money = 5000 })
+    w:login()
+    local UI = loadWealth(w)
+    local ns = w.ns
+    local d, s = ns.Events.db(), ns.state.session
+    ns.Sessions.Record(d, s, { { t = s.start + 60, d = 800, cat = "loot", ch = "coin", o = "mining" } })
+    d.chars["Bob-Realm"] = { lastMoney = 3000 }
+    local b = ns.Sessions.Begin(d, "Bob-Realm", s.start - 2 * 86400, true)
+    ns.Sessions.Record(d, b, { { t = b.start + 60, d = 200, cat = "loot", ch = "coin", o = "mining" } })
+    ns.Sessions.Touch(b, b.start + 3600)
+    ns.Wealth.Reading(d, 20000, s.start)
+    UI.Toggle()
+    UI.state.tab, UI.state.range, UI.state.who = "wealth", "week", "all"
+    UI.Refresh()
+    fn(w, UI, d, s)
+  end, { time = worldTime(function() return w end) })
+end
+
+local function shownBars(panel)
+  local out = {}
+  for _, b in ipairs(panel.bars or {}) do
+    if b:IsShown() then out[#out + 1] = b end
+  end
+  return out
+end
+
+test("frame: the Wealth tab draws one bar per point and its sub line", function()
+  wealthWorld(function(w, UI, d)
+    local f = UI.frame
+    eq(UI.frame.tabBar[6]:GetText(), "Wealth")
+    eq(f.list.scroll:IsShown(), false)
+    local panel = f.panels.wealth
+    eq(panel:IsShown(), true)
+    local series = w.ns.Wealth.Series(d, { range = "week" })
+    truthy(#series.points >= 3, "a few dates of data")
+    eq(#shownBars(panel), #series.points)
+    eq(f.sub:GetText(), w.ns.Wealth.SubText(series))
+  end)
+end)
+
+test("frame: hovering a bar shows its date, total, warband and characters", function()
+  wealthWorld(function(w, UI, d)
+    local said = {}
+    _G.GameTooltip = setmetatable({
+      SetText = function(_, t) said[#said + 1] = t end,
+      AddLine = function(_, t) said[#said + 1] = t end,
+    }, { __index = function() return function() end end })
+    local series = w.ns.Wealth.Series(d, { range = "week" })
+    local bars = shownBars(UI.frame.panels.wealth)
+    bars[#bars].scripts.OnEnter(bars[#bars])
+    local text = table.concat(said, "\n")
+    local p = series.points[#series.points]
+    truthy(text:find(p.title, 1, true), text)
+    truthy(text:find("Total " .. UI.Coin(p.total), 1, true), text)
+    truthy(text:find("Warband bank " .. UI.Coin(p.warband), 1, true), text)
+    local rich = {}
+    for key, g in pairs(p.byChar) do rich[#rich + 1] = { key:match("^[^-]+"), g } end
+    table.sort(rich, function(a, b) return a[2] > b[2] end)
+    eq(#rich, 2)
+    local at = 0
+    for _, c in ipairs(rich) do
+      local line = c[1] .. "  " .. UI.Coin(c[2])
+      local found = text:find(line, at + 1, true)
+      truthy(found and found > at, "line " .. line .. " in order: " .. text)
+      at = found
+    end
+    -- one character: no character lines
+    UI.state.who = "me"
+    UI.Refresh()
+    said = {}
+    bars = shownBars(UI.frame.panels.wealth)
+    bars[#bars].scripts.OnEnter(bars[#bars])
+    truthy(not table.concat(said, "\n"):find("Bob", 1, true), "no character lines")
+  end)
+end)
+
+test("frame: Wealth with no gold history says so", function()
+  wealthWorld(function(w, UI, d)
+    for _, c in pairs(d.chars) do c.lastMoney = nil end
+    UI.Refresh()
+    local panel = UI.frame.panels.wealth
+    eq(panel.empty:GetText(), "No gold history yet.")
+    eq(#shownBars(panel), 0)
+  end)
+end)
+
+test("frame: other tabs bring the list back", function()
+  wealthWorld(function(w, UI)
+    local f = UI.frame
+    f.tabBar[4].scripts.OnClick()
+    eq(f.panels.wealth:IsShown(), false)
+    eq(f.list.scroll:IsShown(), true)
+    eq(UI.state.tab, "log")
+    UI.Refresh()
+    -- the Log has no entries in this world; a row of text still draws
+    truthy(#f.list.rows >= 1 and f.list.rows[1]:IsShown(), "a row draws")
+  end)
+end)
+
+test("frame: sixty bars fit the smallest window and follow a resize", function()
+  local w
+  withFrameApi(function()
+    w = new_world({ money = 100000 })
+    w:login()
+    local UI = loadWealth(w)
+    local ns = w.ns
+    local d, s = ns.Events.db(), ns.state.session
+    local key = ns.state.session.char
+    for i = 1, 59 do
+      local sess = ns.Sessions.Begin(d, key, s.start - i * 86400, true)
+      ns.Sessions.Record(d, sess, { { t = sess.start + 60, d = 100, cat = "loot", ch = "coin", o = "mining" } })
+      ns.Sessions.Touch(sess, sess.start + 600)
+    end
+    UI.Toggle()
+    UI.state.tab, UI.state.range = "wealth", "all"
+    UI.Refresh()
+    local panel = UI.frame.panels.wealth
+    panel:SetWidth(496)
+    panel.scripts.OnSizeChanged(panel, 496, 270)
+    local bars = shownBars(panel)
+    local n = #bars
+    truthy(n >= 55 and n <= 60, "about sixty bars, got " .. n)
+    for _, b in ipairs(bars) do truthy(b:GetWidth() >= 1, "bar width " .. tostring(b:GetWidth())) end
+    local narrow = bars[1]:GetWidth()
+    panel:SetWidth(900)
+    panel.scripts.OnSizeChanged(panel, 900, 270)
+    bars = shownBars(panel)
+    eq(#bars, n)
+    truthy(bars[1]:GetWidth() > narrow, "wider after the resize")
+  end, { time = worldTime(function() return w end) })
+end)

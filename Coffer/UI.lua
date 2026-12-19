@@ -429,6 +429,9 @@ local TABS = {
 
 -- def = { key, label, lines = function(ctx) -> lines, empty = text shown for no lines }, called at
 -- load, before the window is built. ctx = { db, char, range, sessionID, view, state }.
+-- A tab may instead carry draw(ctx, panel): the window then hides the list and shows a panel of
+-- the tab's own (built the first time the tab shows, on the window's body, where the list sits),
+-- and draw returns the text for the line under the cards, or nil to keep the usual one.
 function UI.AddTab(def)
   TABS[#TABS + 1] = def
 end
@@ -1026,6 +1029,7 @@ local function build()
   line:SetHeight(1)
   line:SetColorTexture(1, 0.82, 0, 0.25)
   f.list = makeList(body, "CofferListScroll", 12, -128, -36, 32)
+  f.panels = {}  -- a tab with its own panel (def.draw) keeps it here, by key
   local report = _G.CreateFrame("Button", nil, body, "UIPanelButtonTemplate")
   report:SetSize(110, 18)
   report:SetPoint("BOTTOMRIGHT", -24, 12)
@@ -1143,8 +1147,29 @@ function UI.Refresh()
 
   local lines
   local def = TABS[tabIndex(cur.tab)]
+  local ctx = { db = d, char = char, range = cur.range, sessionID = cur.sessionID, view = v, state = cur }
+
+  for key, p in pairs(f.panels) do
+    if key ~= def.key then p:Hide() end
+  end
+  if def.draw then
+    local panel = f.panels[def.key]
+    if not panel then
+      panel = _G.CreateFrame("Frame", nil, f.body)
+      panel:SetPoint("TOPLEFT", 12, -128)
+      panel:SetPoint("BOTTOMRIGHT", -12, 32)
+      panel.emptyText = def.empty
+      f.panels[def.key] = panel
+    end
+    f.list.scroll:Hide()
+    panel:Show()
+    local text = def.draw(ctx, panel)
+    if text ~= nil then f.sub:SetText(text) end
+    return
+  end
+  f.list.scroll:Show()
   if def.lines then
-    lines = def.lines({ db = d, char = char, range = cur.range, sessionID = cur.sessionID, view = v, state = cur })
+    lines = def.lines(ctx)
     if #lines == 0 then lines = { { text = def.empty or "" } } end
   elseif cur.tab == "spent" then
     lines = UI.Bars(UI.SpentLines(v, cur.expanded))
