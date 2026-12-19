@@ -1,6 +1,6 @@
 # Crafting profit and detailed spending: design
 
-Date: 2026-12-18. Status: approved by Chris in chat (the design as proposed, with his rule for
+Date: 2026-12-18. Status: built 2026-12-18 (plan 2026-12-18-craft-profit.md), not yet checked in game; approved by Chris in chat (the design as proposed, with his rule for
 materials he did not buy). Builds on `feat/multi-client` (f07180a), the code running in game; its
 pull request targets `feat/multi-client`, so it carries only this work.
 
