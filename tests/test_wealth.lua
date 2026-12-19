@@ -45,7 +45,8 @@ test("wealth: a character's gold at the end of each date, back from its gold now
   eq(m.gold("20261216"), 9500)
   eq(m.gold("20261215"), nil)
   -- the first fixture with its extra day
-  db.sessions[1].extraDays = { ["20261218"] = cash({ { "in", "other", "other", 250 } }) }
+  local b = ns.Sessions.Bucket(db.sessions[1], "20261218")
+  b.cash = cash({ { "in", "other", "other", 250 } })
   m = ns.Wealth.Model(db, nil)
   eq(m.gold("20261218"), 10000)
   eq(m.gold("20261217"), 10750)

@@ -73,7 +73,7 @@ function Wealth.Model(db, char)
     local key = s.char
     if key then
       add(key, s.startDay or (s.start and ns.DayKey(s.start)), s.cash)
-      for day, bucket in pairs(s.extraDays or {}) do add(key, day, bucket) end
+      for day, bucket in pairs(s.extraDays or {}) do add(key, day, bucket.cash) end
     end
   end
   for key, d in pairs(db.days or {}) do
