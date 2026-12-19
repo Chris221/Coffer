@@ -161,8 +161,8 @@ end
 local function draw(ctx, panel)
   parts(panel)
   local live = ns.state and ns.state.session
-  panel.series = Wealth.Series(ctx.db, { range = ctx.range, char = ctx.char, sessionID = ctx.sessionID,
-                                         live = live and live.id })
+  panel.series = Wealth.Series(ctx.db, { range = ctx.range, char = ctx.char, sessionID = ctx.sessionID, now = ctx.now,
+                                         clock = ctx.now and (_G.time or os.time)(), live = live and live.id })
   panel.allChars = ctx.char == nil
   panel:Layout()
   if #panel.series.points == 0 then return nil end

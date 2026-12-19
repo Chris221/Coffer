@@ -141,10 +141,13 @@ function Wealth.Model(db, char)
   local wS = series(wnet)
   function m.warband(day, plus)
     if not m.hasWarband then return nil end
-    local r = readings[#readings]
-    for _, d in ipairs(readings) do
-      if d >= day then r = d; break end
+    -- Binary search: the first reading on or after the day, else the last one.
+    local lo, hi = 1, #readings
+    while lo < hi do
+      local mid = math.floor((lo + hi) / 2)
+      if readings[mid] >= day then hi = mid else lo = mid + 1 end
     end
+    local r = readings[lo]
     local w = db.warbandGold[r] + wS.upTo(r) - wS.upTo(day) + (plus or 0)
     if w < 0 then w = 0 end
     return w
@@ -298,22 +301,35 @@ local function datePlan(m, range, now)
   return plan, m.first
 end
 
--- The points for the window's range: `opts = { range, char, sessionID, now, live }`, live being the
+-- The points for the window's range: `opts = { range, char, sessionID, now, clock, live }`, live being the
 -- id of the session running on the logged-in character (nil when there is none).
 function Wealth.Series(db, opts)
   opts = opts or {}
+  -- now: the end of the range; clock: the time it is, when now ends dates opened from Records (else
+  -- now is the clock). Those dates end at their last second, which can be later today or later this
+  -- week: points stop at the clock, and the line says "End" for dates in the past.
   local now = opts.now or timeFn()()
+  local clock = opts.clock or now
   local range = opts.sessionID and "session" or opts.range or "all"
   local m = Wealth.Model(db, opts.char)
-  local out = { points = {}, hasWarband = m.hasWarband }
+  local out = { points = {}, hasWarband = m.hasWarband, ended = now < clock }
   if not m.first then return out end
 
   -- start: the total at the start of the range, as the points work it out (the change counts from it)
   local points, start = out.points, nil
-  if range == "today" or range == "session" then
+  local today = ns.DayKey(clock)
+  local day = ns.DayKey(now)
+  if range == "today" and day <= ns.DayKey(clock - ns.Sessions.LOG_AGE) then
+    -- A date the log no longer holds (whole, or the oldest, cut part-way): its hours can't be worked
+    -- back, so one bar for the date, and the change from the date's start.
+    local pt = datePoint(m, day, now)
+    if pt then points[#points + 1] = pt end
+    local chars = m.before(day)
+    if chars then start = chars + (m.warbandBefore(day) or 0) end
+  elseif range == "today" or range == "session" then
     local first, stop
     if range == "today" then
-      first, stop = midnight(now), now
+      first, stop = midnight(now), math.min(now, clock)
     else
       local s
       s, stop = newestSession(db, opts, now)
@@ -328,7 +344,7 @@ function Wealth.Series(db, opts)
   else
     local plan, from = datePlan(m, range, now)
     for _, p in ipairs(plan) do
-      local pt = datePoint(m, p.day, p.t, p.weekly and "Week to " or nil)
+      local pt = p.day <= today and datePoint(m, p.day, p.t, p.weekly and "Week to " or nil)
       if pt then points[#points + 1] = pt end
     end
     local chars = from and m.before(from)
@@ -360,11 +376,12 @@ function Wealth.Scale(points)
   return bottom, top, low, high
 end
 
--- The line under the cards: the gold now, the warband bank, and the change over the period.
+-- The line under the cards: the gold now (at the end, for dates in the past), the warband bank, and the
+-- change over the period.
 function Wealth.SubText(series)
   local Money = ns.Format.Money
   local change = series.change or 0
-  local parts = { "Now " .. Money(series.total or 0) }
+  local parts = { (series.ended and "End " or "Now ") .. Money(series.total or 0) }
   if series.hasWarband and series.warband then parts[#parts + 1] = "warband " .. Money(series.warband) end
   parts[#parts + 1] = (change >= 0 and "+" or "-") .. Money(math.abs(change)) .. " this period"
   return table.concat(parts, " · ")

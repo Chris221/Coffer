@@ -114,6 +114,25 @@ test("sales view: totals come from the daily totals, folded days included", func
   eq(rows[1].low, nil); eq(rows[1].profit, nil); eq(rows[1].sales, {}); eq(rows[1].undated, 15)
 end)
 
+test("sales view: sorted by gold, or by newest sale with undated items last", function()
+  local db = newdb()
+  cashSession(db, 1, "Ann-Realm", NOW - 3600, { [765] = { 950, 10 }, [2589] = { 10, 1 }, [2770] = { 500, 5 } })
+  db.sales = {
+    { t = NOW - 200, i = 765, n = 10, d = 950, c = "Ann-Realm", sid = 1 },
+    { t = NOW - 100, i = 2589, n = 1, d = 10, c = "Ann-Realm", sid = 1 },
+  }
+  local function items(rows)
+    local out = {}
+    for i, r in ipairs(rows) do out[i] = r.item end
+    return out
+  end
+  eq(items(ns.Sales.View(db, { range = "all", now = NOW })), { 765, 2770, 2589 })
+  local rows = ns.Sales.View(db, { range = "all", now = NOW, sort = "date" })
+  eq(items(rows), { 2589, 765, 2770 })
+  eq(rows[1].last, NOW - 100)
+  eq(rows[3].last, nil)
+end)
+
 test("sales view: low-high and profit from the dated sales; undated units", function()
   local db = newdb()
   cashSession(db, 1, "Ann-Realm", NOW - 3600, { [100] = { 15120, 140 } })

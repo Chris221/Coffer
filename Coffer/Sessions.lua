@@ -245,6 +245,7 @@ function Sessions.Compact(db, now)
       ids[#ids + 1] = id
     end
   end
+  table.sort(ids) -- oldest first, so a tie for a saved best keeps the earlier session
   local function archive(day, char, bucket)
     local key = Sessions.ArchiveKey(day, char)
     local d = db.days[key]
@@ -262,6 +263,7 @@ function Sessions.Compact(db, now)
   end
   for _, id in ipairs(ids) do
     local s = db.sessions[id]
+    if ns.Records then ns.Records.Keep(db, s) end
     db.sessionDay[id] = archive(s.startDay, s.char, s)
     for day, bucket in pairs(s.extraDays or {}) do archive(day, s.char, bucket) end
     db.sessions[id] = nil

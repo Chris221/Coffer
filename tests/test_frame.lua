@@ -44,7 +44,8 @@ test("frame: builds and shows every tab without errors", function()
     w:login()
     UI.Refresh()
     local f = UI.frame
-    local row = f.list.rows[2]
+    eq(f.list.rows[1].line.kind, "header", "History's column titles come first")
+    local row = f.list.rows[3]
     row.scripts.OnMouseUp(row)
     eq(UI.state.sessionID, old.id)
     eq(UI.state.tab, "earned")
@@ -58,7 +59,7 @@ test("frame: builds and shows every tab without errors", function()
     f.back.scripts.OnClick()
     eq(UI.state.tab, "history")
     eq(UI.state.sessionID, nil)
-    truthy(f.list.rows[2].line.text:find("Herb loop", 1, true))
+    truthy(f.list.rows[3].line.text:find("Herb loop", 1, true))
     truthy(f.who:IsShown())
     UI.Reset()
     UI.Toggle()
@@ -726,9 +727,29 @@ test("frame: AH Sales shows Unknown item and undated units", function()
     for i, r in ipairs(rows) do
       if r == unknown or r.label:GetText():find("Unknown item", 1, true) then at = i end
     end
-    eq(#rows, 3)
+    eq(#rows, 4)  -- the sort line, two items, and the open item's undated line
     truthy(rows[at + 1].label:GetText():find("+ 2 earlier units sold, no dates", 1, true), rows[at + 1].label:GetText())
     eq(rows[at + 1].line.sub, true)
+  end)
+end)
+
+test("frame: AH Sales sorts by gold or by newest sale, a click on the top line, and keeps it", function()
+  salesWorld(function(w, UI, d, s)
+    eq(logRows(UI)[1].label:GetText():find("Most gold first", 1, true), nil, "one item: no sort line")
+    w.ns.Sales.Add(d, s, { { t = s.start + 120, i = 2589, n = 1, d = 10 } })
+    UI.Refresh()
+    local rows = logRows(UI)
+    eq(#rows, 3)
+    truthy(rows[1].label:GetText():find("Most gold first", 1, true), rows[1].label:GetText())
+    truthy(rows[2].label:GetText():find("Silverleaf", 1, true), "950 before 10")
+    rows[1].scripts.OnMouseUp(rows[1])
+    eq(d.ui.salesSort, "date")
+    rows = logRows(UI)
+    truthy(rows[1].label:GetText():find("Newest sale first", 1, true), rows[1].label:GetText())
+    truthy(rows[3].label:GetText():find("Silverleaf", 1, true), "the newer sale first")
+    rows[1].scripts.OnMouseUp(rows[1])
+    eq(d.ui.salesSort, nil)
+    truthy(logRows(UI)[2].label:GetText():find("Silverleaf", 1, true))
   end)
 end)
 
@@ -1059,5 +1080,433 @@ test("frame: sixty bars fit the smallest window and follow a resize", function()
     bars = shownBars(panel)
     eq(#bars, n)
     truthy(bars[1]:GetWidth() > narrow, "wider after the resize")
+  end, { time = worldTime(function() return w end) })
+end)
+
+-- The Records tab.
+local function loadRecords(w)
+  local UI = loadWealth(w)
+  load_addon(w.ns, "Coffer/Records.lua")
+  load_addon(w.ns, "Coffer/RecordsTab.lua")
+  return UI
+end
+
+-- A world with this character (today's session: 40 minutes, named, one AH sale), Bob (an older
+-- one) and Carl, whose faster session folded into daily totals long ago and left a saved best
+-- gold per hour. The Records tab is open on All characters, the range on Session.
+local function recordsWorld(fn)
+  local w
+  withFrameApi(function()
+    w = new_world({ money = 5000 })
+    w:login()
+    local UI = loadRecords(w)
+    local ns = w.ns
+    local d, s = ns.Events.db(), ns.state.session
+    ns.Sessions.Record(d, s, { { t = s.start + 60, d = 800, cat = "loot", ch = "coin", o = "mining" } })
+    d.chars["Bob-Realm"] = { lastMoney = 3000 }
+    local b = ns.Sessions.Begin(d, "Bob-Realm", s.start - 2 * 86400, true)
+    ns.Sessions.Record(d, b, { { t = b.start + 60, d = 200, cat = "loot", ch = "coin", o = "mining" } })
+    ns.Sessions.Touch(b, b.start + 3600)
+    for m = 5, 40, 5 do ns.Sessions.Touch(s, s.start + m * 60, false) end
+    s.name = "Silk run"
+    ns.Sales.Add(d, s, { { t = s.start + 120, i = 765, n = 10, d = 950 } })
+    d.chars["Carl-Realm"] = { lastMoney = 0 }
+    local c = ns.Sessions.Begin(d, "Carl-Realm", s.start - 100 * 86400, true)
+    ns.Sessions.Record(d, c, { { t = c.start + 60, d = 700, cat = "loot", ch = "coin", o = "mining" } })
+    for m = 5, 30, 5 do ns.Sessions.Touch(c, c.start + m * 60, false) end
+    ns.Sessions.Begin(d, "Carl-Realm", s.start - 99 * 86400, true)  -- a new login closes the old one
+    ns.Sessions.Compact(d, s.start)
+    UI.Toggle()
+    UI.state.tab, UI.state.range, UI.state.who = "records", "session", "all"
+    UI.Refresh()
+    fn(w, UI, d, s)
+  end, { time = worldTime(function() return w end) })
+end
+
+-- The shown line whose text starts with `text` (colour codes aside).
+local function recordLine(UI, text)
+  for _, r in ipairs(logRows(UI)) do
+    local plain = (r.line.text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    if plain:sub(1, #text) == text then return r.line end
+  end
+end
+
+local function tipText(line)
+  local said = {}
+  local tooltip = setmetatable({
+    SetText = function(_, t) said[#said + 1] = t end,
+    AddLine = function(_, t) said[#said + 1] = t end,
+  }, { __index = function() return function() end end })
+  line.tip(tooltip, line)
+  return table.concat(said, "\n")
+end
+
+test("frame: the Records tab lists the records and streaks", function()
+  recordsWorld(function(w, UI, d)
+    eq(UI.frame.tabBar[7]:GetText(), "Records")
+    local rows = logRows(UI)
+    eq(rows[1].line.text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""), "All time · All characters")
+    for _, label in ipairs({ "Records", "Best session", "Best day", "Best week", "Best gold/hour", "Most gold",
+                             "Biggest AH sale", "Streaks", "Profitable days", "Profitable weeks" }) do
+      truthy(recordLine(UI, label), "a " .. label .. " line")
+    end
+    local best = w.ns.Records.View(d, {}).day
+    eq(recordLine(UI, "Best day").right, UI.Coin(best.earned))
+    eq(recordLine(UI, "Profitable days").right:sub(1, 8), "current ")
+  end)
+end)
+
+test("frame: records ignore the range buttons", function()
+  recordsWorld(function(w, UI)
+    UI.state.range = "session"
+    UI.Refresh()
+    local first = recordLine(UI, "Best day").right
+    UI.state.range = "all"
+    UI.Refresh()
+    eq(recordLine(UI, "Best day").right, first)
+  end)
+end)
+
+test("frame: the tabs fit the window at its smallest", function()
+  recordsWorld(function(w, UI)
+    local f = UI.frame
+    local function rightEdge()
+      local x = f.tabBar[1].anchor.x
+      for i, b in ipairs(f.tabBar) do x = x + b:GetWidth() + (i > 1 and 4 or 0) end
+      return x
+    end
+    f:SetSize(UI.SIZE.minW, 400)
+    f.scripts.OnSizeChanged(f, UI.SIZE.minW, 400)
+    truthy(rightEdge() <= UI.SIZE.minW - 12, "last tab ends at " .. rightEdge())
+    f:SetSize(900, 400)
+    f.scripts.OnSizeChanged(f, 900, 400)
+    for _, b in ipairs(f.tabBar) do eq(b:GetWidth(), 90) end
+  end)
+end)
+
+-- The game's PanelTemplates_TabResize: sides are the two end caps (10 each here); the label is 6 a
+-- character; maxWidth caps the label part only; an absolute size wins.
+local function tabResizeStub()
+  return function(tab, padding, absoluteSize, minWidth, maxWidth)
+    local sides = 2 * tab.Left:GetWidth()
+    local text = tab.Text:GetStringWidth()
+    local width
+    if absoluteSize then
+      width = absoluteSize - sides
+    else
+      width = text + (padding or 24)
+      if maxWidth and width > maxWidth then width = maxWidth + (padding or 24) end
+      if minWidth and width < minWidth then width = minWidth end
+    end
+    tab:SetWidth(width + sides)
+  end
+end
+
+-- Tabs the way the game builds them: end caps and a label to measure.
+local function templatedFrames(gf)
+  return function(kind, name, parent, template)
+    local b = gf(kind, name, parent, template)
+    if template and template:find("Tab", 1, true) then
+      b.Left = { GetWidth = function() return 10 end }
+      b.Text = { GetStringWidth = function() return 6 * #(b.text or "") end }
+    end
+    return b
+  end
+end
+
+for _, case in ipairs({ { "Retail", 120107, 5 }, { "Era", 11509, 16 } }) do
+  test("frame: the tabs fit the window on a templated client (" .. case[1] .. ") and keep fitting on reopen", function()
+    local resize = tabResizeStub()
+    local extra = {
+      GetBuildInfo = function() return "x", "1", "d", case[2] end,
+      PanelTemplates_SetNumTabs = function() end,
+      PanelTemplates_TabResize = resize,
+      CreateFrame = templatedFrames(S.GLOBALS.CreateFrame),
+    }
+    withFrameApi(function()
+      local w = new_world({ money = 1000 })
+      w:login()
+      load_addon(w.ns, "Coffer/Query.lua")
+      load_addon(w.ns, "Coffer/UI.lua")
+      local UI = w.ns.UI
+      for i = 4, 8 do UI.AddTab({ key = "t" .. i, label = "Tab number " .. i, lines = function() return {} end }) end
+      UI.Toggle()
+      local f = UI.frame
+      local gap = -case[3]
+      local function span()
+        local sum = gap * (#f.tabBar - 1)
+        for _, b in ipairs(f.tabBar) do sum = sum + b:GetWidth() end
+        return sum
+      end
+      -- The stub frame answers any unset field with a function; the game answers nil.
+      local function reopen(b)
+        resize(b, rawget(f, "tabPadding"), nil, rawget(f, "minTabWidth"), rawget(f, "maxTabWidth"))
+      end
+      local natural = {}
+      for i, b in ipairs(f.tabBar) do natural[i] = b.natural end
+      f:SetSize(520, 400)
+      f.scripts.OnSizeChanged(f, 520, 400)
+      truthy(span() <= 496, "tabs span " .. span())
+      local fitted = {}
+      for i, b in ipairs(f.tabBar) do fitted[i] = b:GetWidth() end
+      -- The template sizes the tab again each time the window shows, from the parent's fields.
+      for _, b in ipairs(f.tabBar) do reopen(b) end
+      for i, b in ipairs(f.tabBar) do eq(b:GetWidth(), fitted[i], "tab " .. i .. " after a reopen") end
+      f:SetSize(1400, 400)
+      f.scripts.OnSizeChanged(f, 1400, 400)
+      for i, b in ipairs(f.tabBar) do eq(b:GetWidth(), natural[i], "tab " .. i .. " widened back") end
+      for _, b in ipairs(f.tabBar) do reopen(b) end
+      for i, b in ipairs(f.tabBar) do eq(b:GetWidth(), natural[i], "tab " .. i .. " after a reopen, wide") end
+    end, extra)
+  end)
+end
+
+test("frame: clicking the best session opens it, and Back returns to Records", function()
+  recordsWorld(function(w, UI, d, s)
+    local line = recordLine(UI, "Best session")
+    truthy(line.click, "a click on a kept session")
+    line.click(line)
+    eq(UI.state.sessionID, s.id)
+    eq(UI.state.tab, "earned")
+    UI.frame.back.scripts.OnClick()
+    eq(UI.state.tab, "records")
+    eq(UI.state.sessionID, nil)
+    UI.state.tab = "history"
+    UI.Refresh()
+    local row = logRows(UI)[2]
+    row.scripts.OnMouseUp(row)
+    truthy(UI.state.sessionID, "a session opened from History")
+    UI.frame.back.scripts.OnClick()
+    eq(UI.state.tab, "history")
+    eq(UI.state.sessionID, nil)
+  end)
+end)
+
+test("frame: clicking the Records tab while a session is open closes the session", function()
+  recordsWorld(function(w, UI, d, s)
+    UI.OpenSession(s.id, "history")
+    eq(UI.state.sessionID, s.id)
+    eq(UI.state.tab, "earned")
+    UI.frame.tabBar[7].scripts.OnClick()
+    eq(UI.state.tab, "records")
+    eq(UI.state.sessionID, nil)
+    eq(UI.frame.back:IsShown(), false)
+    truthy(recordLine(UI, "Best session"), "the records, not the session's cards")
+  end)
+end)
+
+test("frame: the reset weekday comes from the game's countdown, else the region", function()
+  local names = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" }
+  recordsWorld(function(w, UI)
+    w.api.C_DateAndTime = { GetSecondsUntilWeeklyReset = function() return 2 * 86400 end }
+    UI.Refresh()
+    local want = names[os.date("*t", w.api.time() + 2 * 86400).wday]
+    truthy(tipText(recordLine(UI, "Best week")):find("Weeks start on " .. want, 1, true), want)
+    w.api.C_DateAndTime = nil
+    w.api.GetCurrentRegion = nil
+    UI.Refresh()
+    want = names[os.date("*t", 1797346800).wday]
+    truthy(tipText(recordLine(UI, "Best week")):find("Weeks start on " .. want, 1, true), want)
+  end)
+end)
+
+local function plainText(line)
+  return (line.text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+end
+
+local function dateText(day)
+  return os.date("%b %d", os.time({ year = tonumber(day:sub(1, 4)), month = tonumber(day:sub(5, 6)),
+                                    day = tonumber(day:sub(7, 8)), hour = 12 }))
+end
+
+test("frame: the records show a session's name, its time and per hour, a saved best and the sale", function()
+  recordsWorld(function(w, UI, d, s)
+    local R = w.ns.Records.View(d, {})
+    local who = s.char:match("^[^-]+")
+    local best = recordLine(UI, "Best session")
+    eq(best.right, UI.Coin(800))
+    eq(plainText(best), "Best session  " .. dateText(R.session.day) .. " · " .. who .. " · \"Silk run\"")
+    truthy(best.click, "a kept session opens")
+    -- Carl's 30 minutes at 1400 an hour beat this session's 1200; its session is gone, so no click.
+    local rate = recordLine(UI, "Best gold/hour")
+    eq(rate.right, UI.Coin(1400) .. "/h")
+    eq(plainText(rate), "Best gold/hour  " .. dateText(R.rate.day) .. " · 30m · Carl")
+    eq(rate.click, nil)
+    truthy(tipText(rate):find("Its session is in the daily totals now.", 1, true), tipText(rate))
+    truthy(tipText(best):find("Click to open the session.", 1, true), tipText(best))
+    local sale = recordLine(UI, "Biggest AH sale")
+    eq(sale.right, UI.Coin(950))
+    eq(plainText(sale), "Biggest AH sale  " .. (w.ns.UI.ItemText(765)) .. " ×10 · " .. os.date("%b %d", s.start + 120))
+    -- An unmatched sale shows the name from its mail; one with neither shows Unknown item.
+    w.ns.Sales.Add(d, s, { { t = s.start + 130, n = 3, d = 5000, nm = "Mystery goods" } })
+    UI.Refresh()
+    truthy(plainText(recordLine(UI, "Biggest AH sale")):find("Mystery goods ×3", 1, true))
+    w.ns.Sales.Add(d, s, { { t = s.start + 140, i = 0, n = 1, d = 9000 } })
+    UI.Refresh()
+    truthy(plainText(recordLine(UI, "Biggest AH sale")):find("Unknown item ×1", 1, true))
+    eq(recordLine(UI, "Biggest AH sale").right, UI.Coin(9000))
+  end)
+end)
+
+test("frame: the most gold tip lists each character and the warband bank, richest first", function()
+  recordsWorld(function(w, UI, d, s)
+    local ns = w.ns
+    local g = ns.Records.View(d, {}).gold
+    local head = "Most gold  " .. dateText(g.day) .. "\n" .. dateText(g.day)
+    local me = s.char:match("^[^-]+")
+    -- No warband reading yet: no bank line.
+    local click = "\nClick to open Wealth on All time."
+    eq(tipText(recordLine(UI, "Most gold")), head .. "\n" .. me .. "  " .. UI.Coin(5000) .. "\nBob  " .. UI.Coin(3000)
+      .. "\nCarl  " .. UI.Coin(0) .. click)
+    ns.Wealth.Reading(d, 20000, s.start)
+    UI.Refresh()
+    eq(tipText(recordLine(UI, "Most gold")), head .. "\n" .. me .. "  " .. UI.Coin(5000) .. "\nBob  " .. UI.Coin(3000)
+      .. "\nCarl  " .. UI.Coin(0) .. "\nWarband bank " .. UI.Coin(20000) .. click)
+    -- One character picked: its own gold is the total, so no character lines; the bank stays.
+    UI.state.who = "me"
+    UI.Refresh()
+    eq(tipText(recordLine(UI, "Most gold")), head .. "\nWarband bank " .. UI.Coin(20000) .. click)
+  end)
+end)
+
+local function cardEarned(view)
+  local e = 0
+  for _, r in ipairs(view.earned) do e = e + r.copper end
+  return e
+end
+
+test("frame: Records greys the other ranges and its cards show All time; leaving brings the range back", function()
+  recordsWorld(function(w, UI, d, s)
+    local f = UI.frame
+    eq(f.cards.earned.value:GetText(), UI.Coin(cardEarned(w.ns.Query.View(d, { range = "all" }))))
+    for _, b in ipairs(f.tabs) do
+      eq(b.disabled, b.value ~= "all", b.value)
+      truthy(b:IsShown(), "the range buttons stay in place")
+    end
+    eq(UI.state.range, "session", "the picked range is kept")
+    local saved = d.ui.range
+    for _, b in ipairs(f.tabs) do if b.value == "all" then b.scripts.OnClick() end end
+    eq(UI.state.range, "session", "All time on Records changes nothing")
+    eq(d.ui.range, saved)
+    f.tabBar[1].scripts.OnClick()
+    for _, b in ipairs(f.tabs) do eq(b.disabled, false, b.value) end
+    eq(f.cards.earned.value:GetText(), UI.Coin(cardEarned(w.ns.Query.View(d, { range = "session" }))))
+  end)
+end)
+
+test("frame: Best day and Best week open their dates, on every tab but History and Records", function()
+  recordsWorld(function(w, UI, d, s)
+    local ns, f = w.ns, UI.frame
+    local saved = d.ui.tab
+    local day = recordLine(UI, "Best day")
+    truthy(day.click, "a click on Best day")
+    truthy(tipText(day):find("Click to open that date.", 1, true), tipText(day))
+    day.click(day)
+    eq(UI.state.tab, "earned")
+    eq(UI.state.at.range, "today")
+    local v = ns.Query.View(d, { range = "today", now = UI.state.at.now })
+    eq(UI.Coin(cardEarned(v)), day.right, "the date's Earned card is the record")
+    eq(f.cards.earned.value:GetText(), day.right)
+    eq(f.back:IsShown(), true)
+    eq(f.who:IsShown(), false)
+    for _, b in ipairs(f.tabs) do eq(b:IsShown(), false) end
+    f.tabBar[2].scripts.OnClick()
+    eq(UI.state.tab, "spent")
+    truthy(UI.state.at, "Spent keeps the dates")
+    eq(d.ui.tab, saved, "a tab picked while dates are open isn't saved")
+    f.back.scripts.OnClick()
+    eq(UI.state.tab, "records")
+    eq(UI.state.at, nil)
+    truthy(f.who:IsShown())
+    local wk = recordLine(UI, "Best week")
+    truthy(wk.click, "a click on Best week")
+    wk.click(wk)
+    eq(UI.state.at.range, "week")
+    local v2 = ns.Query.View(d, { range = "week", now = UI.state.at.now })
+    eq(UI.Coin(cardEarned(v2)), wk.right, "the week's Earned card is the record")
+    UI.state.tab = "history"
+    f.tabBar[3].scripts.OnClick()
+    eq(UI.state.at, nil, "History closes the dates")
+    -- Forgetting the picked character closes dates opened for it.
+    f.tabBar[7].scripts.OnClick()
+    local again = recordLine(UI, "Best day")
+    again.click(again)
+    truthy(UI.state.at)
+    UI.state.who = "Gone-Realm"
+    UI.ForgetCharacter("Gone-Realm")
+    eq(UI.state.who, "me")
+    eq(UI.state.at, nil)
+  end)
+end)
+
+test("frame: Most gold opens Wealth and Biggest AH sale opens AH Sales, on All time, for a look", function()
+  recordsWorld(function(w, UI, d, s)
+    local f = UI.frame
+    local picked, saved = UI.state.range, d.ui.range
+    local g = recordLine(UI, "Most gold")
+    g.click(g)
+    eq(UI.state.tab, "wealth")
+    eq(UI.state.at.range, "all")
+    eq(UI.state.range, picked, "the picked range stays")
+    eq(d.ui.range, saved)
+    eq(f.back:IsShown(), true)
+    for _, b in ipairs(f.tabs) do eq(b:IsShown(), false) end
+    f.back.scripts.OnClick()
+    eq(UI.state.tab, "records")
+    eq(UI.state.at, nil)
+    local sale = recordLine(UI, "Biggest AH sale")
+    sale.click(sale)
+    eq(UI.state.tab, "sales")
+    eq(UI.state.at.range, "all")
+    -- Another tab closes the look: Earned shows the picked range, and is saved as the tab.
+    f.tabBar[1].scripts.OnClick()
+    eq(UI.state.tab, "earned")
+    eq(UI.state.at, nil)
+    eq(d.ui.tab, "earned")
+    eq(f.cards.earned.value:GetText(), UI.Coin(cardEarned(w.ns.Query.View(d, { range = picked }))))
+  end)
+end)
+
+test("frame: History lists sessions in columns under a header", function()
+  recordsWorld(function(w, UI, d, s)
+    UI.state.tab = "history"
+    UI.Refresh()
+    local rows = logRows(UI)
+    eq(rows[1].line.kind, "header")
+    eq(rows[1].line.cols, { "Length", "Earned", "Cash net", "Per hour" })
+    local q = w.ns.Query.Sessions(d, nil, 20, "session")
+    eq(#rows, #q + 1)
+    for i, x in ipairs(q) do
+      local line = rows[i + 1].line
+      eq(line.id, x.id)
+      eq(line.cols[1], UI.Duration(x.active))
+      eq(line.cols[2], UI.Coin(x.earned))
+      eq(line.cols[4], x.perHour and UI.Coin(x.perHour) or "-")
+      for c = 1, 4 do eq(rows[i + 1].cols[c].width, rows[1].cols[c].width, "column " .. c .. " lines up") end
+    end
+    local mine = rows[2].line
+    eq(mine.id, s.id)
+    truthy(mine.text:find("Silk run", 1, true), "the session's name after its start")
+    truthy(mine.cols[3]:find("+", 1, true), "a positive cash net is signed")
+    truthy(rows[1].cols[2].width >= #"Earned" * 6, "a column is as wide as its widest text")
+    rows[1].scripts.OnMouseUp(rows[1])
+    eq(UI.state.sessionID, nil, "the header is no button")
+    rows[2].scripts.OnMouseUp(rows[2])
+    eq(UI.state.sessionID, s.id)
+  end)
+end)
+
+test("frame: a record with no data shows a dash", function()
+  local w
+  withFrameApi(function()
+    w = new_world({ money = 5000 })
+    w:login()
+    local UI = loadRecords(w)
+    UI.Toggle()
+    UI.state.tab, UI.state.who = "records", "all"
+    UI.Refresh()
+    for _, label in ipairs({ "Best session", "Best day", "Best gold/hour", "Biggest AH sale" }) do
+      eq(recordLine(UI, label).right, "-")
+    end
   end, { time = worldTime(function() return w end) })
 end)

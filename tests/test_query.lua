@@ -283,7 +283,8 @@ test("query: sessions list newest first with limit", function()
   local l = Q.Sessions(db, "A-R", 5)
   eq(#l, 2)
   eq(l[1].id, c.id)
-  eq(l[2], { id = a.id, char = "A-R", start = NOW - 3000, active = 120, net = 800, earned = 1000, perHour = 30000 })
+  eq(l[2], { id = a.id, char = "A-R", start = NOW - 3000, active = 120, net = 800, earned = 1000, activity = 1000,
+                perHour = 30000 })
   eq(#Q.Sessions(db, nil, 2), 2)
   eq(Q.Sessions(db, nil, 2)[1].id, c.id)
   eq(#Q.Sessions(db, nil), 3)
@@ -348,7 +349,8 @@ test("query: other income row so earned minus spent matches net", function()
   eq(earned - spent, v.net)
   eq(v.cashIn, 274)
   eq(v.perHour, math.floor(100 * 3600 / 240), "per hour counts activity only")
-  eq(Q.Sessions(db, "Me-R")[1].earned, 100)
+  eq(Q.Sessions(db, "Me-R")[1].earned, earned, "a session's earned is the Earned card's figure")
+  eq(Q.Sessions(db, "Me-R")[1].activity, 100, "less other income, for per hour")
 end)
 
 test("query: uses the game's time and date when they exist", function()
@@ -451,4 +453,26 @@ test("query: earned items carry costed units, cost, gross and prices", function(
   eq({ it.itemID, it.n, it.copper, it.costed, it.cost, it.costGross, it.costEst },
      { 4313, 3, 1133, 2, 3472, 4555, true })
   eq(it.prices, { [2375] = 1, [2180] = 1 })
+end)
+
+test("query: Earned and CashNet agree with the views", function()
+  local db = ns.InitDB({})
+  local s = S.Begin(db, "Main", NOW, true, false)
+  S.Record(db, s, {
+    { t = NOW, d = 500, cat = "quest", o = "quest" },
+    { t = NOW, d = 100, cat = "mail" },
+    { t = NOW, d = 200, cat = "vendor", o = "gear", item = 765, n = 1 },
+    { t = NOW, d = -50, cat = "repair" },
+    { t = NOW, d = -300, cat = "transfer", ch = "warband" },
+  })
+  local activity, all = Q.Earned(s)
+  eq(activity, 500)
+  local card = 0
+  for _, row in ipairs(Q.View(db, {}).earned) do card = card + row.copper end
+  eq(all, card, "the second figure is the Earned card's")
+  eq(all, 800)
+  eq(Q.CashNet(s), 750)
+  eq(Q.View(db, {}).net, 750)
+  eq(Q.Sessions(db)[1].earned, 800)
+  eq(Q.Sessions(db)[1].activity, 500)
 end)

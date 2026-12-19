@@ -1,7 +1,8 @@
 local _, ns = ...
 
 -- The AH Sales tab: what was sold on the auction house in the window's range, one line per item,
--- with each item's dated sales a click away. The rows come from Sales.View; the window's own code
+-- with each item's dated sales a click away. Sorted by gold, or by newest sale (a click on the top
+-- line, saved as db.ui.salesSort). The rows come from Sales.View; the window's own code
 -- stays in UI.lua, and this file adds a tab to it.
 
 local UI, Sales = ns.UI, ns.Sales
@@ -66,8 +67,22 @@ end
 
 local function lines(ctx)
   local state = ctx.state
-  local rows = Sales.View(ctx.db, { range = ctx.range, char = ctx.char, sessionID = ctx.sessionID })
+  local saved = ctx.db.ui
+  local byDate = saved and saved.salesSort == "date"
+  local rows = Sales.View(ctx.db, { range = ctx.range, char = ctx.char, sessionID = ctx.sessionID, now = ctx.now,
+                                    sort = byDate and "date" or nil })
   local out = {}
+  if #rows > 1 then
+    out[1] = {
+      kind = "row", text = (byDate and "Newest sale first" or "Most gold first")
+        .. GREY .. "  ·  click to sort by " .. (byDate and "gold" or "newest sale") .. "|r",
+      click = function()
+        ctx.db.ui = ctx.db.ui or {}
+        ctx.db.ui.salesSort = (not byDate) and "date" or nil
+        UI.Refresh()
+      end,
+    }
+  end
   for _, row in ipairs(rows) do
     local key = "sale:" .. row.item
     local open = state.expanded[key] == true

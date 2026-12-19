@@ -336,7 +336,33 @@ function UI.Footer(view)
   return line, transfers
 end
 
--- One past session (from Query.Sessions). fmt(start) gives the date text.
+-- Cash net with its sign and colour: green above 0, red below.
+local function netText(copper)
+  if copper > 0 then return "|cff66ff80+" .. Money(copper) .. "|r" end
+  if copper < 0 then return "|cffff7366-" .. Money(-copper) .. "|r" end
+  return Money(0)
+end
+
+-- History's column titles, over the rows UI.HistoryLine makes.
+function UI.HistoryHeader()
+  return { kind = "header", text = "Started", cols = { "Length", "Earned", "Cash net", "Per hour" } }
+end
+
+-- One past session (from Query.Sessions) as a History row: its start, name and character (All
+-- characters only) on the left, then length, earned (the Earned card's figure), cash net and gold per
+-- hour in columns. The whole line in words is its tip.
+function UI.HistoryLine(s, showChar, fmt)
+  local extra = {}
+  if s.name then extra[#extra + 1] = s.name end
+  if showChar then extra[#extra + 1] = s.char end
+  local text = s.startLabel or fmt(s.start)
+  if #extra > 0 then text = text .. "  |cff999999" .. table.concat(extra, " · ") .. "|r" end
+  return { kind = "history", id = s.id, text = text, tip = UI.SessionLine(s, showChar, fmt),
+           cols = { UI.Duration(s.active), UI.Coin(s.earned or 0), netText(s.net or 0),
+                    s.perHour and UI.Coin(s.perHour) or "-" } }
+end
+
+-- One past session (from Query.Sessions) in words. fmt(start) gives the date text.
 function UI.SessionLine(s, showChar, fmt)
   local parts = { s.startLabel or fmt(s.start) }
   if s.name then parts[#parts + 1] = s.name end
@@ -428,7 +454,9 @@ local TABS = {
 }
 
 -- def = { key, label, lines = function(ctx) -> lines, empty = text shown for no lines }, called at
--- load, before the window is built. ctx = { db, char, range, sessionID, view, state }.
+-- load, before the window is built. ctx = { db, char, range, now, sessionID, view, state }: now is set
+-- for dates opened from Records (the end of the last date), and a tab passes it on with the range.
+-- allTime = true: the tab spans all time, so the cards show All time and the other ranges grey out.
 -- A tab may instead carry draw(ctx, panel): the window then hides the list and shows a panel of
 -- the tab's own (built the first time the tab shows, on the window's body, where the list sits),
 -- and draw returns the text for the line under the cards, or nil to keep the usual one. The
@@ -446,6 +474,7 @@ local REFRESH_DELAY = 0.5
 local PAST = 20
 local BAR_TEXTURE = "Interface\\TargetingFrame\\UI-StatusBar"
 local PCT_W = 38
+local COL_GAP = 14  -- between History's columns
 
 -- who: "me", "all" or a char key; tab: the key of one of TABS
 local cur = { range = "session", who = "me", tab = "earned", expanded = {} }
@@ -472,6 +501,7 @@ local function whoLabel(who)
   if who == "all" then return "All characters" end
   return who
 end
+UI.WhoLabel = whoLabel
 
 local requested = {}  -- itemIDs asked for once; GET_ITEM_INFO_RECEIVED then refreshes the window
 
@@ -555,12 +585,11 @@ local function makeList(parent, name, x, y, right, bottom)
     r.label = r:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     r.label:SetJustifyH("LEFT")
     r.label:SetWordWrap(false)
+    r.cols = {}  -- History's columns, made when a line first has them
     r:SetScript("OnMouseUp", function(row)
       local line = row.line
       if line and line.kind == "history" then
-        cur.sessionID, cur.tab, cur.expanded, cur.logLimit = line.id, "earned", {}, nil
-        scroll:SetVerticalScroll(0)
-        UI.Refresh()
+        UI.OpenSession(line.id, "history")
       elseif line and (line.kind == "origin" or line.kind == "spent") and line.hasItems then
         cur.expanded[line.key] = not cur.expanded[line.key] or nil
         UI.Refresh()
@@ -571,6 +600,7 @@ local function makeList(parent, name, x, y, right, bottom)
     r:SetScript("OnEnter", function(row)
       local line = row.line
       if not line then return end
+      if line.kind == "header" then return end
       if line.kind and (line.kind ~= "row" or line.click) then row.hl:Show() end
       if line.kind == "row" then
         if line.tip then
@@ -584,7 +614,7 @@ local function makeList(parent, name, x, y, right, bottom)
       if line.kind == "history" then
         local tip = _G.GameTooltip
         tip:SetOwner(row, "ANCHOR_RIGHT")
-        tip:SetText(line.text)
+        tip:SetText(line.tip or line.text)
         tip:AddLine("Click to inspect the full session.", 0.5, 0.8, 1)
         tip:Show()
         return
@@ -620,12 +650,30 @@ local function makeList(parent, name, x, y, right, bottom)
     return r
   end
 
-  -- lines: from UI.Lines / SpentLines (after UI.Bars), history lines { kind = "history", text },
+  -- The columns of a row (History's), made the first time a line has them.
+  local function columns(r, n)
+    for i = #r.cols + 1, n do
+      local fs = r:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+      fs:SetJustifyH("RIGHT")
+      fs:SetWordWrap(false)
+      r.cols[i] = fs
+    end
+    return r.cols
+  end
+
+  local function textWidth(fs)
+    local w = fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth() or fs:GetStringWidth()
+    return tonumber(w) or 0
+  end
+
+  -- lines: from UI.Lines / SpentLines (after UI.Bars), history lines { kind = "history", text, cols }
+  -- under a { kind = "header", text, cols }: each column as wide as its widest text,
   -- generic rows { kind = "row", text, icon, right, click, tip, sub (indented, small font) } from a
   -- registered tab, or { text } only for an empty list.
   function list:Show(lines)
     self.lines = lines
     local stripe = 0
+    local widths, ncols = {}, 0
     for i, line in ipairs(lines) do
       local r = self:Row(i)
       r.line = line
@@ -696,9 +744,39 @@ local function makeList(parent, name, x, y, right, bottom)
       else
         r.label:SetPoint("RIGHT", r, "RIGHT", -4, 0)
       end
-      if kind == nil or kind == "detail" then r.label:SetTextColor(0.6, 0.6, 0.6) else r.label:SetTextColor(1, 1, 1) end
+      for _, fs in ipairs(r.cols) do fs:SetText(""); fs:Hide() end
+      if line.cols then
+        local cols = columns(r, #line.cols)
+        local grey = kind == "header"
+        for c, t in ipairs(line.cols) do
+          cols[c]:SetWidth(0)  -- measured unsized: a set width can cap what some clients report
+          cols[c]:SetText(t)
+          if grey then cols[c]:SetTextColor(0.6, 0.6, 0.6) else cols[c]:SetTextColor(1, 1, 1) end
+          cols[c]:Show()
+          widths[c] = math.max(widths[c] or 0, textWidth(cols[c]))
+        end
+        ncols = math.max(ncols, #line.cols)
+        r.label:SetPoint("RIGHT", cols[1], "LEFT", -COL_GAP, 0)
+      end
+      if kind == nil or kind == "detail" or kind == "header" then r.label:SetTextColor(0.6, 0.6, 0.6) else r.label:SetTextColor(1, 1, 1) end
       r.label:SetText(text)
       r:Show()
+    end
+    -- Columns right to left, each as wide as its widest text, the same on every row.
+    for i, line in ipairs(lines) do
+      local cols = line.cols and self.rows[i].cols
+      if cols then
+        for c = ncols, 1, -1 do
+          local fs = cols[c]
+          if fs then
+            fs:ClearAllPoints()
+            local width = math.ceil(widths[c] or 0)
+            fs:SetWidth(width > 0 and width + 2 or 0)  -- 0: a font not ready yet; unsized, never hidden
+            if c == ncols then fs:SetPoint("RIGHT", self.rows[i], "RIGHT", -8, 0)
+            else fs:SetPoint("RIGHT", cols[c + 1], "LEFT", -COL_GAP, 0) end
+          end
+        end
+      end
     end
     for i = #lines + 1, #self.rows do
       self.rows[i].line = nil
@@ -731,7 +809,7 @@ local function makeList(parent, name, x, y, right, bottom)
 end
 
 local function chooseWho(who)
-  cur.sessionID = nil
+  cur.sessionID, cur.at = nil, nil
   cur.logLimit = nil
   cur.who = who
   local u = uiSaved()
@@ -800,15 +878,49 @@ local function makeCard(parent, key, label, x, y, w, h)
   return c
 end
 
+-- Opens a past session on the Earned tab; Back returns to the tab it was opened from.
+function UI.OpenSession(id, from)
+  cur.sessionID, cur.at, cur.tab, cur.expanded, cur.logLimit, cur.from = id, nil, "earned", {}, nil, from
+  UI.frame.list.scroll:SetVerticalScroll(0)
+  UI.Refresh()
+end
+
+-- Opens dates on the Earned tab, the way a session opens: range "today" (one date) or "week" (the
+-- seven dates) ending at `now` (the last date's end), titled `label`. Every tab but History and
+-- Records shows those dates; Back returns to the tab it was opened from.
+function UI.OpenDates(range, now, label, from)
+  cur.sessionID, cur.at = nil, { range = range, now = now, label = label }
+  cur.tab, cur.expanded, cur.logLimit, cur.from = "earned", {}, nil, from
+  UI.frame.list.scroll:SetVerticalScroll(0)
+  UI.Refresh()
+end
+
+-- A range, a tab or a who choice. History and Records ignore an open session or dates (Records, like
+-- History, spans every session), so choosing either closes it, and so does a new range.
 local function saveChoice(field, value)
+  if field == "range" then
+    local def = TABS[tabIndex(cur.tab)]
+    if def and def.allTime and not cur.sessionID and not cur.at then return end
+  end
   cur.logLimit = nil
-  if field == "range" or value == "history" then
-    cur.sessionID = nil
+  if field == "range" or value == "history" or value == "records"
+    or (field == "tab" and cur.at and cur.at.tab and cur.at.tab ~= value) then
+    cur.sessionID, cur.at = nil, nil
     UI.frame.list.scroll:SetVerticalScroll(0)
   end
   cur[field] = value
   local u = uiSaved()
-  if u and not cur.sessionID then u[field] = value end
+  if u and not cur.sessionID and not cur.at then u[field] = value end
+  UI.Refresh()
+end
+
+-- Opens one tab on a range for a look, as Records' Most gold and Biggest AH sale do: like opened dates
+-- the picked range stays as it was and Back returns to Records; another tab closes it (it is that
+-- tab's look only).
+function UI.ShowTab(tab, range, label)
+  cur.sessionID, cur.at = nil, { range = range, label = label, tab = tab }
+  cur.tab, cur.expanded, cur.logLimit, cur.from = tab, {}, nil, "records"
+  UI.frame.list.scroll:SetVerticalScroll(0)
   UI.Refresh()
 end
 
@@ -858,13 +970,51 @@ local function buildTabBar(f)
   end
   -- The PanelTemplates_* functions work on the tab templates' textures; plain buttons have none.
   f.tabTemplated = not plain
+  f.tabGap = plain and 4 or (template == "PanelTabButtonTemplate" and -5 or -16)
   if not plain and _G.PanelTemplates_SetNumTabs then _G.PanelTemplates_SetNumTabs(f, #out) end
+  -- The template sizes a tab again each time it shows, reading the padding and the width limits from
+  -- its parent, so those fields are what fitTabs steers; padding 0 matches the call below.
+  if not plain then f.tabPadding = 0 end
   if not plain and _G.PanelTemplates_TabResize then
     for _, b in ipairs(out) do _G.PanelTemplates_TabResize(b, 0) end
+  end
+  for _, b in ipairs(out) do
+    b.natural = b:GetWidth()
+    -- What the tab is wider than its label: the end caps. A cap on the label has to leave room for it.
+    local label = b.Text or (b.GetFontString and b:GetFontString())
+    local kind = type(label)
+    local text = (kind == "table" or kind == "userdata") and label.GetStringWidth and label:GetStringWidth()
+    b.overhead = type(text) == "number" and math.max(0, b.natural - text) or 0
   end
   -- Keep the tabs on screen with the window.
   if f.SetClampRectInsets then f:SetClampRectInsets(0, 0, 0, plain and -22 or -32) end
   return out
+end
+
+-- When the tabs and the gaps between them are wider than the window less 24 px, every tab is
+-- capped at an equal share; at a width where they fit again they go back to their own size. On a
+-- templated client the cap goes through f.maxTabWidth, which the template reads again whenever it
+-- resizes a tab (on every open); it limits the label alone, so the tab ends are taken off the share.
+local function fitTabs(f, width)
+  local tabs, gap = f.tabBar, f.tabGap
+  local n = #tabs
+  local natural = gap * (n - 1)
+  local overhead = 0
+  for _, b in ipairs(tabs) do
+    natural = natural + b.natural
+    overhead = math.max(overhead, b.overhead or 0)
+  end
+  local available = width - 24
+  local share = natural > available and math.floor((available - gap * (n - 1)) / n) or nil
+  if f.tabTemplated then
+    local cap = share and math.max(1, share - overhead) or nil
+    f.maxTabWidth = cap
+    if _G.PanelTemplates_TabResize then
+      for _, b in ipairs(tabs) do _G.PanelTemplates_TabResize(b, 0, nil, nil, cap) end
+    end
+  else
+    for _, b in ipairs(tabs) do b:SetWidth(share or b.natural) end
+  end
 end
 
 local function placeCards(f, width)
@@ -997,7 +1147,11 @@ local function build()
   f.back:SetSize(72, 22)
   f.back:SetPoint("TOPLEFT", 12, -28)
   f.back:SetText("< Back")
-  f.back:SetScript("OnClick", function() saveChoice("tab", "history") end)
+  f.back:SetScript("OnClick", function()
+    local from = cur.from or "history"
+    cur.from = nil
+    saveChoice("tab", from)
+  end)
 
   -- Content sits on its own frame above the template's Inset: a child frame (the Inset) draws over
   -- every region of its parent, so text created on f itself would be hidden behind the Inset's Bg.
@@ -1024,6 +1178,7 @@ local function build()
 
   -- The tabs sit along the bottom edge; they all share the one list.
   f.tabBar = buildTabBar(f)
+  fitTabs(f, f:GetWidth())
   local line = body:CreateTexture(nil, "ARTWORK")
   line:SetPoint("TOPLEFT", 12, -122)
   line:SetPoint("TOPRIGHT", -12, -122)
@@ -1055,6 +1210,7 @@ local function build()
   f.grip = grip
   f:SetScript("OnSizeChanged", function(self, width)
     placeCards(self, width)
+    fitTabs(self, width)
     self.list:Relayout(width - 48)
   end)
   f.list:Relayout(f:GetWidth() - 48)
@@ -1096,9 +1252,22 @@ function UI.Refresh()
   local char = charFilter()
   if not tabIndex(cur.tab) then cur.tab = "earned" end  -- a saved tab no tab has
   local run = d.sessions[cur.sessionID]
-  local v = ns.Query.View(d, { range = cur.range, char = char, sessionID = cur.sessionID,
+  local def = TABS[tabIndex(cur.tab)]
+  -- Dates opened from Records, else a tab spanning all time (Records), else the range picked.
+  local at = not run and cur.at or nil
+  local range = (at and at.range) or (def.allTime and not run and "all") or cur.range
+  local now = at and at.now
+  local v = ns.Query.View(d, { range = range, char = char, sessionID = cur.sessionID, now = now,
                                price = ns.Prices and ns.Prices.Value })
-  if run then
+  if at then
+    setTitle(f, "Coffer · " .. at.label .. " · " .. (char and (char:match("^[^-]+") or char) or "All characters"))
+    f.runLabel:Hide()
+    f.runName:ClearFocus()
+    f.runName:Hide()
+    f.saveName:Hide()
+    f.back:Show()
+    f.who:Hide()
+  elseif run then
     setTitle(f, "Coffer · " .. run.startLabel .. " · " .. run.char)
     f.runLabel:Show()
     if not f.runName:HasFocus() then f.runName:SetText(run.name or "") end
@@ -1117,8 +1286,10 @@ function UI.Refresh()
   end
 
   for _, b in ipairs(f.tabs) do
-    if run then b:Hide() else b:Show() end
-    if b.value == cur.range then b:LockHighlight() else b:UnlockHighlight() end  -- lit = the current choice
+    if run or at then b:Hide() else b:Show() end
+    if b.value == range then b:LockHighlight() else b:UnlockHighlight() end  -- lit = the range shown
+    -- A tab spanning all time (Records): the other ranges don't apply, so they are greyed.
+    if def.allTime and b.value ~= "all" then b:Disable() else b:Enable() end
   end
   if f.tabTemplated and _G.PanelTemplates_SetTab then
     _G.PanelTemplates_SetTab(f, tabIndex(cur.tab))
@@ -1147,8 +1318,7 @@ function UI.Refresh()
   f.sub:SetText(v.sharedArchive and "Older shared days appear only under All characters." or UI.SubLine(v))
 
   local lines
-  local def = TABS[tabIndex(cur.tab)]
-  local ctx = { db = d, char = char, range = cur.range, sessionID = cur.sessionID, view = v, state = cur }
+  local ctx = { db = d, char = char, range = range, now = now, sessionID = cur.sessionID, view = v, state = cur }
 
   for key, p in pairs(f.panels) do
     if key ~= def.key then p:Hide() end
@@ -1180,12 +1350,12 @@ function UI.Refresh()
     if #lines == 0 then lines = { { text = "Nothing spent." } } end
   elseif cur.tab == "history" then
     lines = {}
-    for _, s in ipairs(ns.Query.Sessions(d, char, PAST, cur.range)) do
+    for _, s in ipairs(ns.Query.Sessions(d, char, PAST, range, now)) do
       local run = d.sessions[s.id]
       s.name, s.startLabel = run.name, run.startLabel
-      lines[#lines + 1] = { kind = "history", id = s.id, text = UI.SessionLine(s, char == nil, dateText) }
+      lines[#lines + 1] = UI.HistoryLine(s, char == nil, dateText)
     end
-    if #lines == 0 then lines = { { text = "No sessions yet." } } end
+    if #lines == 0 then lines = { { text = "No sessions yet." } } else table.insert(lines, 1, UI.HistoryHeader()) end
   else
     lines = UI.Bars(UI.Lines(v, cur.expanded))
     if #lines == 0 then lines = { { text = "Nothing earned yet." } } end
@@ -1211,7 +1381,7 @@ end
 
 -- /coffer reset ui: the saved table is already cleared; put the window back.
 function UI.Reset()
-  cur.sessionID = nil
+  cur.sessionID, cur.at = nil, nil
   cur.range, cur.who, cur.tab, cur.expanded = "session", "me", "earned", {}
   if UI.frame then
     UI.frame:SetSize(UI.FitSize(nil, nil, screenSize()))
@@ -1298,7 +1468,7 @@ end
 -- and leave a session that no longer exists.
 function UI.ForgetCharacter(key)
   local d = db()
-  if cur.who == key then cur.who = "me" end
+  if cur.who == key then cur.who, cur.at = "me", nil end
   if d and d.ui and d.ui.who == key then d.ui.who = "me" end
   if cur.sessionID and not (d and d.sessions[cur.sessionID]) then cur.sessionID = nil end
   UI.Refresh()

@@ -10,6 +10,13 @@ local MIN_ACTIVE = 60
 local INCOME = "income" -- Sessions.INCOME: positive cash with no origin
 local GEAR = "gear"     -- bought gear you wore, sold: money back on a purchase, not farming
 
+-- Whether an activity key (a trailing "*" marks an estimate) counts as earned: other income and gear
+-- resold are left out.
+local function countsAsEarned(key)
+  if key:sub(-1) == "*" then key = key:sub(1, -2) end
+  return key ~= INCOME and key ~= GEAR
+end
+
 local separator = ""
 
 -- Set what groups the gold digits in threes. nil or "" means none. Handed in; never read from saved data.
@@ -220,7 +227,7 @@ local function priceUnsold(rows, unsold, price)
       if type(p) == "number" and p > 0 then value = value + p * n else unpriced = unpriced + n end
     end
     row.unsoldValue, row.unpriced = value, unpriced
-    if row.origin ~= INCOME and row.origin ~= GEAR then total = total + value end
+    if countsAsEarned(row.origin .. (row.estimated and "*" or "")) then total = total + value end
   end
   return total > 0 and total or nil
 end
@@ -272,7 +279,7 @@ local function earnedRows(sel, unsold)
   -- Total is what the activities earned (gold per hour); other income and gear resold are left out.
   local total = 0
   for _, row in ipairs(rows) do
-    if row.origin ~= INCOME and row.origin ~= GEAR then total = total + row.copper end
+    if countsAsEarned(row.origin .. (row.estimated and "*" or "")) then total = total + row.copper end
     row.channels = {}
     for ch, c in pairs(row.chs) do row.channels[#row.channels + 1] = { ch = ch, copper = c } end
     table.sort(row.channels, function(a, b)
@@ -298,6 +305,44 @@ end
 local function perHour(earned, active)
   if not active or active < MIN_ACTIVE then return nil end
   return math.floor(earned * 3600 / active)
+end
+
+-- What a bucket (a session, an extraDays bucket or a daily total) earned. First its activity cells less
+-- other income and gear resold, the figure Per hour divides; then every activity cell, the Earned
+-- card's figure. Cash net is every cash cell but transfers, as View's net does. The Records tab and
+-- the Earned and Spent tabs share these.
+function Query.Earned(bucket)
+  local total, all = 0, 0
+  for key, chans in pairs(bucket.activity or {}) do
+    local counts = countsAsEarned(key)
+    for _, items in pairs(chans) do
+      for _, e in pairs(items) do
+        all = all + e[1]
+        if counts then total = total + e[1] end
+      end
+    end
+  end
+  return total, all
+end
+
+-- In cells are positive and out cells negative, so the sum is cash in minus spent. Gold moved
+-- between your own characters (transfer) is left out. The second value is whether any money
+-- moved at all, transfers aside.
+function Query.CashNet(bucket)
+  local net, moved = 0, false
+  for _, cats in pairs(bucket.cash or {}) do
+    for cat, chans in pairs(cats) do
+      if cat ~= "transfer" then
+        for _, items in pairs(chans) do
+          for _, e in pairs(items) do
+            net = net + e[1]
+            moved = true
+          end
+        end
+      end
+    end
+  end
+  return net, moved
 end
 
 function Query.View(db, opts)
@@ -358,9 +403,12 @@ function Query.Sessions(db, char, limit, range, now)
       active = active + b.active
     end
     local cashIn, spent = cashTotals(buckets)
-    local _, earned = earnedRows({ list = buckets }, {})
-    out[#out + 1] = { id = s.id, char = s.char, start = s.start, active = active,
-                      net = cashIn - spent, earned = earned, perHour = perHour(earned, active) }
+    local rows, activity = earnedRows({ list = buckets }, {})
+    local earned = 0
+    for _, row in ipairs(rows) do earned = earned + row.copper end
+    -- earned: the Earned card's figure; activity: less other income and gear resold, for Per hour
+    out[#out + 1] = { id = s.id, char = s.char, start = s.start, active = active, net = cashIn - spent,
+                      earned = earned, activity = activity, perHour = perHour(activity, active) }
   end
   return out
 end
