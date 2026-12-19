@@ -1013,12 +1013,9 @@ end
 -- A character's records were deleted: if the window shows it, go back to "This character",
 -- and leave a session that no longer exists.
 function UI.ForgetCharacter(key)
-  if cur.who == key then
-    cur.who = "me"
-    local d = db()
-    if d and d.ui and d.ui.who ~= nil then d.ui.who = "me" end
-  end
   local d = db()
+  if cur.who == key then cur.who = "me" end
+  if d and d.ui and d.ui.who == key then d.ui.who = "me" end
   if cur.sessionID and not (d and d.sessions[cur.sessionID]) then cur.sessionID = nil end
   UI.Refresh()
 end
