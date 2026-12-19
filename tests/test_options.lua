@@ -115,16 +115,43 @@ test("options: never opens in combat", function()
   end)
 end)
 
+test("options: a partial Settings API is not used; no error, and it says unavailable", function()
+  optionsWorld({ Settings = { RegisterCanvasLayoutCategory = function() error("must not register") end,
+                              RegisterAddOnCategory = function() end } }, function(w, said)
+    eq(w.ns.Options.mode, nil)
+    eq(w.ns.Options.Open(), false)
+    eq(said[#said], "Coffer: settings aren't available on this client.")
+  end)
+end)
+
+test("options: a legacy client missing its open function is unavailable", function()
+  optionsWorld({ InterfaceOptions_AddCategory = function() error("must not register") end }, function(w, said)
+    eq(w.ns.Options.mode, nil)
+    eq(w.ns.Options.Open(), false)
+    eq(said[#said], "Coffer: settings aren't available on this client.")
+  end)
+end)
+
+test("options: a partial Settings API falls back to a complete legacy one", function()
+  optionsWorld({ Settings = { RegisterCanvasLayoutCategory = function() error("no") end },
+                 InterfaceOptions_AddCategory = function() end,
+                 InterfaceOptionsFrame_OpenToCategory = function() end }, function(w)
+    eq(w.ns.Options.mode, "legacy")
+  end)
+end)
+
 test("options: registers only once", function()
   local n = 0
-  optionsWorld({ InterfaceOptions_AddCategory = function() n = n + 1 end }, function(w)
+  optionsWorld({ InterfaceOptions_AddCategory = function() n = n + 1 end,
+                 InterfaceOptionsFrame_OpenToCategory = function() end }, function(w)
     eq(w.ns.Options.Register(), "legacy")
     eq(n, 1)
   end)
 end)
 
 test("options: the panel builds its widgets once, on first show", function()
-  optionsWorld({ InterfaceOptions_AddCategory = function() end }, function(w)
+  optionsWorld({ InterfaceOptions_AddCategory = function() end,
+                 InterfaceOptionsFrame_OpenToCategory = function() end }, function(w)
     local O = w.ns.Options
     local built, refreshed = 0, 0
     O.Build = function() built = built + 1 end
