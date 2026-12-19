@@ -6,6 +6,7 @@ local _, ns = ...
 local UI, Labels, Log = ns.UI, ns.Labels, ns.Log
 
 local PAGE = 200
+local WHITE = "|cffffffff"
 local GREY, GOLD, BLUE, GREEN, RED = "|cff999999", "|cffffd100", "|cff66ccff", "|cff66ff80", "|cffff7366"
 
 local function dateOf(fmt, t)
@@ -50,10 +51,13 @@ local function pickup(db, ev)
   local where
   if run then
     where = run.name or run.startLabel
-  elseif ev.day then
-    local t = (_G.time or os.time)({ year = tonumber(ev.day:sub(1, 4)), month = tonumber(ev.day:sub(5, 6)),
-                                     day = tonumber(ev.day:sub(7, 8)), hour = 12 })
-    where = dateOf("%b %d %Y", t)
+  else
+    local day = ev.day or (db.sessionDay and db.sessionDay[ev.s] or ""):match("^(%d+):")
+    if day and #day == 8 then
+      local t = (_G.time or os.time)({ year = tonumber(day:sub(1, 4)), month = tonumber(day:sub(5, 6)),
+                                       day = tonumber(day:sub(7, 8)), hour = 12 })
+      where = dateOf("%b %d %Y", t)
+    end
   end
   return "Picked up in " .. (where or "an earlier session") .. (ev.c and (" on " .. ev.c) or "")
 end
@@ -123,7 +127,9 @@ local function build()
   end)
   m:SetScript("OnHide", function() m.catcher:Hide() end)
   m:Hide()
-  if _G.UISpecialFrames then table.insert(_G.UISpecialFrames, "CofferFixMenu") end
+  -- Escape closes menus before windows, so it closes only the chooser where the client has UIMenus.
+  local list = _G.UIMenus or _G.UISpecialFrames
+  if list then table.insert(list, "CofferFixMenu") end
   if UI.frame and UI.frame.HookScript then
     UI.frame:HookScript("OnHide", function() m:Hide() end)
   end
@@ -157,7 +163,7 @@ function UI.OpenFixMenu(ev, row)
     local b = button(i)
     local text = keyLabel(key)
     if key == original then text = text .. " (Coffer's)" end
-    if key == current then text = GOLD .. text .. "|r" end
+    text = (key == current and GOLD or WHITE) .. text .. "|r"
     b.key = key
     b:SetText(text)
     b:Show()

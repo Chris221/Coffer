@@ -440,7 +440,7 @@ local function shownButtons(UI)
 end
 
 -- A world with a guessed vendor sale (Silverleaf was in the bags at login) and the Log tab open.
-local function guessedSale(fn)
+local function guessedSale(fn, extra)
   withFrameApi(function()
     local w = new_world({ money = 1000 })
     w.bag[1] = { id = 765, n = 5 }
@@ -454,7 +454,7 @@ local function guessedSale(fn)
     UI.state.tab = "log"
     UI.Refresh()
     fn(w, UI, sale)
-  end)
+  end, extra)
 end
 
 test("frame: the Log tab lists gold changes newest first", function()
@@ -499,6 +499,15 @@ test("frame: clicking a sale opens the chooser and a pick files it elsewhere", f
     row.scripts.OnMouseUp(row)
     truthy(UI.FixMenu:IsShown(), "chooser open")
     eq(shownButtons(UI), 12)
+    local own = pickButton(UI, "(Coffer's)")
+    for _, b in ipairs(UI.FixMenu.buttons) do
+      if b ~= own then truthy(b:GetText() ~= own:GetText():gsub(" %(Coffer's%)", ""), "differs") end
+    end
+    local gold = 0
+    for _, b in ipairs(UI.FixMenu.buttons) do
+      if b:IsShown() and b:GetText():find("|cffffd100", 1, true) then gold = gold + 1 end
+    end
+    eq(gold, 1, "only the current choice is gold")
     truthy(UI.FixMenu.buttons[12]:GetText():find("(Coffer's)", 1, true), UI.FixMenu.buttons[12]:GetText())
     pickButton(UI, "Quests").scripts.OnClick()
     eq(sale.o, "quest")
@@ -612,5 +621,40 @@ test("frame: a warband transfer row has no click", function()
     eq(rows[1].line.click, nil)
     eq(rows[1].line.kind, "row")
     rows[1].scripts.OnEnter(rows[1])
+  end)
+end)
+
+test("frame: the chooser registers with UIMenus where the client has it, once", function()
+  local menus = {}
+  guessedSale(function(w, UI)
+    local special = #_G.UISpecialFrames
+    for _ = 1, 2 do
+      local row = logRows(UI)[1]
+      row.scripts.OnMouseUp(row)
+    end
+    eq(menus, { "CofferFixMenu" })
+    eq(#_G.UISpecialFrames, special, "not also in UISpecialFrames")
+  end, { UIMenus = menus })
+end)
+
+test("frame: a sale's tooltip dates a pickup whose session was folded", function()
+  withFrameApi(function()
+    local w = new_world({ money = 1000 })
+    w:login()
+    local UI = loadLog(w)
+    local db = w:db()
+    db.sessionDay = { [77] = "20261201:Mainy-Realm" }
+    db.events[#db.events + 1] = { sid = w:session().id, t = w.api.time(), d = 40, cat = "vendor", ch = "vendor",
+      item = 765, n = 2, o = "herbing", s = 77, c = "Mainy-Realm" }
+    UI.Toggle()
+    UI.state.tab = "log"
+    UI.Refresh()
+    local lines = {}
+    local tip = setmetatable({}, { __index = function(_, k)
+      return function(_, text) if k == "AddLine" or k == "SetText" then lines[#lines + 1] = text end end
+    end })
+    logRows(UI)[1].line.tip(tip)
+    local all = table.concat(lines, "\n")
+    truthy(all:find("Picked up in Dec 01 2026 on Mainy-Realm", 1, true), all)
   end)
 end)
