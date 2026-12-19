@@ -1336,10 +1336,12 @@ test("events: a vendor charge no click adds up to is the oldest click's", functi
 end)
 
 -- Simple Wood at Honored: 38c less 10% is 34.2c. A single buy is charged (and listed) rounded up,
--- 35c; a bulk buy is rounded once, so 30 cost 10s 26c, not 30 x 35c. (Swiss Miss, 2026-12-19.)
+-- 35c; a bulk buy (at most a stack, 20) is rounded once, so 10 cost 3s 42c, not 3s 50c
+-- (Swiss Miss, 2026-12-19). Row 3 is a 5c reagent that costs 4.5c at Honored.
 local function woodshop(w)
   w.merchant[1] = { id = 4470, price = 35, stack = 1 }
   w.merchant[2] = { id = 2321, price = 90, stack = 1 }
+  w.merchant[3] = { id = 2320, price = 5, stack = 1 }
   w:fire("MERCHANT_SHOW")
 end
 
@@ -1347,10 +1349,10 @@ test("events: a discounted bulk vendor buy counts every unit", function()
   local w = new_world({ money = 10000 })
   w:login()
   woodshop(w)
-  w.hooks.BuyMerchantItem(1, 30)
-  w:pay(-1026)
-  w:add(4470, 30)
-  eq(vendorTotals(w), { [4470] = { d = -1026, n = 30 } })
+  w.hooks.BuyMerchantItem(3, 20)          -- a stack of 20 at 4.5c: 90c, not 20 x 5c
+  w:pay(-90)
+  w:add(2320, 20)
+  eq(vendorTotals(w), { [2320] = { d = -90, n = 20 } })
 end)
 
 test("events: a discounted bulk vendor buy is not the pickup put back before it", function()
@@ -1358,10 +1360,10 @@ test("events: a discounted bulk vendor buy is not the pickup put back before it"
   w:login()
   woodshop(w)
   w.hooks.PickupMerchantItem(2)           -- thread picked up and put back
-  w.hooks.BuyMerchantItem(1, 30)
-  w:pay(-1026)
-  w:add(4470, 30)
-  eq(vendorTotals(w), { [4470] = { d = -1026, n = 30 } })
+  w.hooks.BuyMerchantItem(1, 20)          -- a stack of wood: 6s 84c, not 7s
+  w:pay(-684)
+  w:add(4470, 20)
+  eq(vendorTotals(w), { [4470] = { d = -684, n = 20 } })
 end)
 
 test("events: a discounted bulk buy sharing a money change keeps its discount", function()
