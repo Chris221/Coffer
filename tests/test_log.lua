@@ -106,6 +106,7 @@ test("log: entries with missing fields read without errors", function()
   eq(Log.Text({ cat = "vendorbuy", item = 159, d = -5 }, name), "Vendor purchases · Item159")
   eq(Log.Text({ cat = "ah", ch = "ah", o = "unknown", d = 900 }, name), "AH sale · Already owned")
   eq(Log.Text({ cat = "ah", ch = "ah", d = 900 }, name), "AH sale")
+  eq(Log.Text({ t = 1, d = 95, cat = "ah", ch = "ah", n = 2, o = "unknown", nm = "Mystery" }, name), "AH sale · Mystery ×2 · " .. ns.Labels.Origin("unknown"))
   eq(Log.Text({ cat = "quest", d = 900 }, name), "Quest reward")
 end)
 
