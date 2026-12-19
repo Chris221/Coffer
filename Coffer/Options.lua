@@ -87,11 +87,12 @@ function Options.DeleteCharacter(key)
   return true
 end
 
--- Chris's choice: credit for what it gathered that others already sold goes with it; what others
--- still hold counts for whoever sells it (Sessions.lua activityTarget); Chars.Delete drops the alt.
-local DELETE_TEXT = "Delete all of Coffer's data for %s?\nIts sessions and totals leave All characters too, "
-  .. "with the credit for anything it gathered that your other characters sold. Anything they still hold "
-  .. "counts for whoever sells it. It also leaves your alt list. This can't be undone."
+-- A sale counts in the session it is sold in (Sessions.Target), so what your other characters sold
+-- stays with them; older sales, counted where the items were picked up, go with the character.
+-- Chars.Delete drops the alt too.
+local DELETE_TEXT = "Delete all of Coffer's data for %s?\nIts sessions and totals leave All characters too. "
+  .. "What your other characters sold stays with them, except older sales Coffer counted where the items "
+  .. "were picked up, which go with it. It also leaves your alt list. This can't be undone."
 
 -- Ask before deleting. Without StaticPopup_Show nothing is deleted.
 function Options.ConfirmDelete(key)

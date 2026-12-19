@@ -66,6 +66,7 @@ test("chars: deleting a character keeps the warband bank's readings", function()
   eq(db.warbandGold, { [DAYKEY] = 50000, [ns.DayKey(NOW + DAY)] = 60000 })
 end)
 
+-- Sales logged before 2026-12-19 (no h) count where the items were picked up, so they go with the gatherer.
 test("chars: credit for its pickups another character sold goes with it; the seller keeps its cash", function()
   local db = ns.InitDB({})
   local main = S.Begin(db, "Main", NOW, true, false)
@@ -83,6 +84,18 @@ test("chars: credit for its pickups another character sold goes with it; the sel
                         o = "herbing", s = main.id, c = "Main", day = DAYKEY } })
   local a = Q.View(db, { char = "Alt" })
   eq({ a.earned[1].origin, a.earned[1].copper }, { "herbing", 5 })
+end)
+
+test("chars: a sale counted where it was sold stays with the seller when the gatherer goes", function()
+  local db = ns.InitDB({})
+  local main = S.Begin(db, "Main", NOW, true, false)
+  local alt = S.Begin(db, "Alt", NOW + 10, true, false)
+  db.chars.Main, db.chars.Alt = {}, {}
+  S.Record(db, alt, { { t = NOW + 20, cat = "vendor", ch = "vendor", d = 5, item = 765, n = 1,
+                        o = "herbing", s = main.id, c = "Main", day = DAYKEY, h = true } })
+  eq(C.Delete(db, "Main", "Alt"), true)
+  local a = Q.View(db, { char = "Alt" })
+  eq({ a.net, a.earned[1].origin, a.earned[1].copper }, { 5, "herbing", 5 })
 end)
 
 test("chars: deleting a character drops its sales", function()

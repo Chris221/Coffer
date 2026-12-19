@@ -33,14 +33,14 @@ Type `/coffer`, click the chest on the minimap, or (on Retail and Forever) click
   - A reset week runs from one weekly reset day to the day before the next. Coffer asks the game when the reset is; where it can't, it uses the usual day for your region: Tuesday in the Americas, Wednesday in Europe, Thursday in Korea, Taiwan and China, as read in your local time.
   - A profitable day or week is one where the cash you made was more than you spent. Days or weeks when no money changed hands, other than gold moved between your own characters, are skipped and don't break a streak. A day where you spent at least as much as you made breaks it. Today doesn't count against your current streak until it ends, unless it is already profitable.
 
-**Today** follows your computer's local calendar. **Week** includes today and the six previous dates. A run that crosses midnight stays together in Session and History. Daily totals split active time and cash at midnight, and sales credit the day you picked up each item. New records keep their original local dates when you travel.
+**Today** follows your computer's local calendar. **Week** includes today and the six previous dates. A run that crosses midnight stays together in Session and History. Daily totals split active time and cash at midnight, and a sale counts on the day you sold it. New records keep their original local dates when you travel.
 
 Coffer archives closed sessions after 90 days as daily totals for each character. Older saves lack the original timezone and overnight breakdown, so Coffer uses the session start date in the timezone of the first load after updating. Days already archived with several characters combined appear only under All characters.
 
 Two numbers answer different questions:
 
 - **Cash in** is the gold that arrived, excluding transfers. **Cash net** is cash in minus spending.
-- **Earned** credits sales to the session where the items were picked up, whenever and on whichever character they sell. It keeps growing after the session ends: herbs you gather today and sell on the auction house tomorrow count toward today's herbing. Gold per hour uses this number (without Other income), because it answers "what was worth doing?".
+- **Earned** is what each activity made, counted when you sell: a sale counts in the session you sell it in, under the activity the items came from, so herbs you gathered yesterday and sell on the auction house today count toward today's herbing. For items you bought or crafted it counts the profit over what they cost. Sales from before this version stay where the items were picked up. Gold per hour uses this number (without Other income).
 
 **(est.)** after an activity means Coffer had to guess where those items came from by the item's type (for example items already in your bags before Coffer was installed); **(some est.)** means part of it was guessed. **Already owned** is money from items Coffer could not place at all. **Gear resold** is gear you bought or crafted, wore and then sold: the full sale price, since what it cost is already under Spent. It does not count toward gold per hour, and neither does Other income.
 

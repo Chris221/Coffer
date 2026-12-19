@@ -134,7 +134,7 @@ local function peekBucket(s, day)
 end
 
 local function peekTarget(db, current, ev)
-  if not ev.s or not ev.item then return current end
+  if not ev.s or not ev.item or ev.h then return current end
   local source = db.sessions[ev.s]
   if source then return peekBucket(source, ev.day or source.startDay) end
   local key = db.sessionDay and db.sessionDay[ev.s]
@@ -166,7 +166,7 @@ function Log.Targets(db, ev)
     spent(); add("transfer")
   elseif isSale then
     if ev.cost or orig.o == "bought" or orig.o == "gear" then return nil end
-    if ev.s and ev.item and not peekTarget(db, nil, ev) then return nil end
+    if ev.s and ev.item and not ev.h and not peekTarget(db, nil, ev) then return nil end
     activities()
   elseif orig.o then
     activities(); add("income")

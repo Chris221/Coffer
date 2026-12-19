@@ -38,6 +38,8 @@ local function fromEntries(out, t, copper, itemID, entries, cat)
   local shares = split(copper, weights)
   for i, e in ipairs(entries) do
     local r = { t = t, d = shares[i], cat = cat, ch = cat, item = itemID, n = e.n, o = e.o, s = e.s }
+    -- h: counts in the session it is sold in (Sessions.Target). s still says where it was picked up.
+    if e.s then r.h = true end
     r.day, r.c = e.day, e.c
     if e.est then r.est = true end
     if e.worn and (e.cost or e.mc) then

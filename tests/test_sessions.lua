@@ -90,6 +90,18 @@ test("sessions: cash roll-up and events", function()
   eq(db.events[1].d, 100)
 end)
 
+test("sessions: a sale marked h counts in the session it is sold in, with its cost", function()
+  local db = newdb()
+  local old = S.Begin(db, "Me-R", 1000, true, false)
+  local cur = S.Begin(db, "Me-R", 9000, true, false)
+  S.Record(db, cur, { { t = 9001, d = 5, cat = "vendor", ch = "vendor", item = 159, n = 5, o = "bought", s = old.id,
+                        h = true, cost = 23, profit = -18 } })
+  eq(cur.activity.bought.vendor[159][1], -18)
+  eq(cur.activity.bought.vendor[159][2], 5)
+  eq(old.activity.bought, nil)
+end)
+
+-- Sales logged before 2026-12-19 have no h: they still count where the items were picked up.
 test("sessions: late sale credits old session activity", function()
   local db = newdb()
   local old = S.Begin(db, "Me-R", 1000, true, false)

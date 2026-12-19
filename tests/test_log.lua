@@ -79,6 +79,20 @@ test("log: a sale whose picking character was deleted can't be fixed", function(
   assert(Log.Targets(db, ev), "a sale with its pickup session is fixable")
 end)
 
+-- A sale counted where it was sold (h) lives in its own session: moving it needs no pickup home.
+test("log: a sale counted where it was sold moves within its own session, pickup session or not", function()
+  local db = ns.InitDB({})
+  local cur = ns.Sessions.Begin(db, "Me-R", NOW - 600, true, false)
+  ns.Sessions.Record(db, cur, { { t = NOW - 300, d = 40, cat = "vendor", ch = "vendor", o = "herbing", est = true,
+                                  item = 2589, n = 3, s = 7, c = "Gone-R", h = true } })
+  eq(cur.activity["herbing*"].vendor[2589], { 40, 3 })
+  local ev = db.events[1]
+  assert(Log.Targets(db, ev), "fixable with its pickup session gone")
+  Log.Fix(db, ev, "mob")
+  eq(cur.activity["herbing*"], nil)
+  eq(cur.activity.mob.vendor[2589], { 40, 3 })
+end)
+
 test("log: each kind of entry reads as it should", function()
   eq(Log.Text({ cat = "loot", ch = "coin", o = "mob", d = 120, coins = 37 }, name), "Looted coin ×37 · Mob drops")
   eq(Log.Text({ cat = "loot", ch = "coin", o = "mob", d = 120 }, name), "Looted coin · Mob drops")
