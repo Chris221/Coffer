@@ -729,6 +729,44 @@ test("events: a craft that never shows its materials keeps no cost", function()
   eq({ e.o, e.mc, e.mp }, { "crafted", nil, nil })
 end)
 
+test("events: one craft making two kinds of item splits its cost between them", function()
+  local w = crafter({ { 765, 500, 5 } })                   -- 5 herbs for 500c
+  w.ns.Prices = { Value = function(id) return ({ [2589] = 10, [4470] = 60 })[id] end }
+  w:fire("TRADE_SKILL_SHOW")
+  cast(w)
+  w:remove(765, 5, false); w:add(2589, 3, false); w:add(4470, 2)   -- one bag update
+  local a, b = w:char().tally.bags[2589][1], w:char().tally.bags[4470][1]
+  eq({ a.o, a.mc, a.mest, a.mp }, { "crafted", 33, true, nil })     -- 100c of 500 for 3
+  eq({ b.o, b.mc, b.mest, b.mp }, { "crafted", 200, true, nil })    -- 400c for 2
+  eq({ w:db().crafts[2589].cost, w:db().crafts[2589].others }, { 100, 1 })
+  eq(w:db().crafts[4470].mats[1].n, 5)
+end)
+
+test("events: two kinds of item shown before their materials both get a share of the cost", function()
+  local w = crafter({ { 765, 500, 5 } })
+  w:fire("TRADE_SKILL_SHOW")
+  cast(w)
+  w:add(2589, 3, false); w:add(4470, 2)                    -- the products first, no prices
+  eq({ w:char().tally.bags[2589][1].mp, w:char().tally.bags[4470][1].mp }, { true, true })
+  w:wait(0.3)
+  w:remove(765, 5)                                         -- by count: 300c for 3, 200c for 2
+  local a, b = w:char().tally.bags[2589][1], w:char().tally.bags[4470][1]
+  eq({ a.mc, a.mp, b.mc, b.mp }, { 100, nil, 100, nil })
+end)
+
+test("events: a craft that made two kinds of item and never showed its materials leaves neither pending", function()
+  local w = crafter()
+  w:fire("TRADE_SKILL_SHOW")
+  cast(w)
+  w:add(2589, 3, false); w:add(4470, 2)
+  w:wait(2)
+  cast(w)                                                  -- the next craft settles both
+  for _, id in ipairs({ 2589, 4470 }) do
+    local e = w:char().tally.bags[id][1]
+    eq({ e.o, e.mc, e.mp }, { "crafted", nil, nil }, "item " .. id)
+  end
+end)
+
 test("events: items from a loot window are marked as drops", function()
   local w = new_world({ money = 0, client = "forever" })
   w:login()

@@ -51,18 +51,65 @@ function Craft.Use(pool, itemID, entries, price)
   end
 end
 
--- The product arrived, n units: the fields its tally entry carries (mc: material cost per unit,
--- mest: some of it estimated, mun: some material had no price) and the craft's breakdown
--- { n, cost, est, unpriced, mats = { { id, n, copper, how } } } (biggest first). Empties the pool.
-function Craft.Fill(pool, n)
+-- The materials taken, biggest first.
+local function matList(pool)
   local list = {}
   for _, m in pairs(pool.mats) do list[#list + 1] = m end
   table.sort(list, function(a, b)
     if a.copper ~= b.copper then return a.copper > b.copper end
     return a.id < b.id
   end)
+  return list
+end
+
+local function empty(pool)
+  pool.cost, pool.est, pool.unpriced, pool.mats = 0, false, false, {}
+end
+
+-- The product arrived, n units: the fields its tally entry carries (mc: material cost per unit,
+-- mest: some of it estimated, mun: some material had no price) and the craft's breakdown
+-- { n, cost, est, unpriced, mats = { { id, n, copper, how } } } (biggest first). Empties the pool.
+function Craft.Fill(pool, n)
+  local list = matList(pool)
   local extra = { mc = math.floor(pool.cost / math.max(n, 1)), mest = pool.est or nil, mun = pool.unpriced or nil }
   local breakdown = { n = n, cost = pool.cost, est = pool.est, unpriced = pool.unpriced, mats = list }
-  pool.cost, pool.est, pool.unpriced, pool.mats = 0, false, false, {}
+  empty(pool)
   return extra, breakdown
+end
+
+-- One craft made several kinds of item, products = { { id, n }, ... }: each gets a share of the
+-- cost, by auction value when every one has a price (price(itemID) -> copper|nil), else by count.
+-- The last share takes what rounding left, so the shares add up to the cost. How the cost divides
+-- is a guess, so every share is estimated. Returns { { extra, breakdown } } in products' order,
+-- each breakdown with the whole craft's materials and `others`, how many other kinds it made.
+-- Empties the pool.
+function Craft.Split(pool, products, price)
+  local list = matList(pool)
+  local weights, total, priced = {}, 0, type(price) == "function"
+  if priced then
+    for i, p in ipairs(products) do
+      local v = price(p.id)
+      if type(v) ~= "number" or v <= 0 then priced = false break end
+      weights[i] = v * p.n
+    end
+  end
+  if not priced then
+    for i, p in ipairs(products) do weights[i] = p.n end
+  end
+  for i = 1, #products do total = total + weights[i] end
+  local out, given = {}, 0
+  for i, p in ipairs(products) do
+    local cost = i == #products and (pool.cost - given)
+      or math.floor(pool.cost * weights[i] / math.max(total, 1))
+    given = given + cost
+    local mats = {}
+    for k, m in ipairs(list) do mats[k] = { id = m.id, n = m.n, copper = m.copper, how = m.how } end
+    out[i] = {
+      extra = { mc = math.floor(cost / math.max(p.n, 1)), mest = true, mun = pool.unpriced or nil },
+      breakdown = { n = p.n, cost = cost, est = true, unpriced = pool.unpriced, mats = mats,
+                    others = #products - 1 },
+    }
+  end
+  empty(pool)
+  return out
 end
