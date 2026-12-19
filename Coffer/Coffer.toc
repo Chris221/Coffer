@@ -26,6 +26,7 @@ Tally.lua
 Money.lua
 Sessions.lua
 Alts.lua
+Chars.lua
 Query.lua
 UI.lua
 Bags.lua
