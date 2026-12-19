@@ -12,10 +12,11 @@ Craft.FREE = { mob = true, herbing = true, mining = true, skinning = true, fishi
 
 -- The copper an entry's n units are worth to a craft, and how that was decided: "bought",
 -- "crafted", "free", "market" or "unpriced". price(itemID) -> copper|nil, or nil for no prices.
+-- A unit cost can be a fraction (23c for 5): the total is rounded to the copper.
 function Craft.Value(entry, itemID, price)
   local n = entry.n or 0
-  if entry.cost then return entry.cost * n, "bought" end
-  if entry.o == "crafted" and entry.mc and not entry.mp then return entry.mc * n, "crafted" end
+  if entry.cost then return math.floor(entry.cost * n + 0.5), "bought" end
+  if entry.o == "crafted" and entry.mc and not entry.mp then return math.floor(entry.mc * n + 0.5), "crafted" end
   -- From a loot window: a drop, even when its activity was guessed from the item's type.
   if entry.loot or (not entry.est and Craft.FREE[entry.o]) then return 0, "free" end
   local p = type(price) == "function" and price(itemID) or nil
@@ -66,12 +67,12 @@ local function empty(pool)
   pool.cost, pool.est, pool.unpriced, pool.mats = 0, false, false, {}
 end
 
--- The product arrived, n units: the fields its tally entry carries (mc: material cost per unit,
+-- The product arrived, n units: the fields its tally entry carries (mc: material cost per unit, exact,
 -- mest: some of it estimated, mun: some material had no price) and the craft's breakdown
 -- { n, cost, est, unpriced, mats = { { id, n, copper, how } } } (biggest first). Empties the pool.
 function Craft.Fill(pool, n)
   local list = matList(pool)
-  local extra = { mc = math.floor(pool.cost / math.max(n, 1)), mest = pool.est or nil, mun = pool.unpriced or nil }
+  local extra = { mc = pool.cost / math.max(n, 1), mest = pool.est or nil, mun = pool.unpriced or nil }
   local breakdown = { n = n, cost = pool.cost, est = pool.est, unpriced = pool.unpriced, mats = list }
   empty(pool)
   return extra, breakdown
@@ -110,7 +111,7 @@ function Craft.Split(pool, products, price)
     local mats = {}
     for k, m in ipairs(list) do mats[k] = { id = m.id, n = m.n, copper = m.copper, how = m.how } end
     out[i] = {
-      extra = { mc = math.floor(cost / math.max(p.n, 1)), mest = guessed or nil, mun = pool.unpriced or nil },
+      extra = { mc = cost / math.max(p.n, 1), mest = guessed or nil, mun = pool.unpriced or nil },
       breakdown = { n = p.n, cost = cost, est = guessed, unpriced = pool.unpriced, mats = mats,
                     others = kinds - 1 },
     }

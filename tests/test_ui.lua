@@ -622,6 +622,8 @@ end)
 
 test("ui: a loss reads as a minus profit and the row has no bar", function()
   eq(UI.CostText({ itemID = 1, n = 1, costed = 1, cost = 300, costGross = 200 }), "each: sold 2s · cost 3s · profit -1s")
+  -- 5 sold for 5c that cost 23c: each the total's share, rounded.
+  eq(UI.CostText({ itemID = 159, n = 5, costed = 5, cost = 23, costGross = 5 }), "each: sold 1c · cost 5c · profit -4c")
   local lines = UI.Bars({ { kind = "origin", copper = -500 }, { kind = "origin", copper = 200 } })
   eq({ lines[1].frac, lines[1].pctText, lines[2].frac }, { 0, "", 1 })
 end)

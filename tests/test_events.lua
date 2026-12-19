@@ -237,7 +237,8 @@ test("events: looted coins credit the loot origin", function()
   eq(r[1].s, w:session().id)
 end)
 
-test("events: bought item carries integer cost and resale records profit", function()
+-- The unit cost is exact (10c for 3 is 3.33c each); the sale's cost and profit are whole copper.
+test("events: bought item carries its exact unit cost and resale records profit", function()
   local w = new_world({ money = 1000 })
   w:login()
   w.merchant[1] = { id = 4470, price = 10, stack = 3 }
@@ -245,14 +246,29 @@ test("events: bought item carries integer cost and resale records profit", funct
   w:buy(1)
   local e = w:char().tally.bags[4470][1]
   eq(e.o, "bought")
-  eq(e.cost, 3)
-  truthy(math.type == nil or math.type(e.cost) == "integer", "cost must be an integer")
+  eq(e.cost, 10 / 3)
   w:sell(4470)
   w:fire("MERCHANT_CLOSED")
   local sale = w:events("vendor")[1]
   eq(sale.d, 15)
   eq(sale.o, "bought")
-  eq(sale.profit, 15 - 9)
+  eq({ sale.cost, sale.profit }, { 10, 15 - 10 })
+  truthy(math.type == nil or (math.type(sale.cost) == "integer" and math.type(sale.profit) == "integer"),
+    "a sale's cost and profit are whole copper")
+end)
+
+-- 5 water for 23c sold back for 5c lost 18c, not 15c (23 / 5 rounded down to 4c each lost 3c).
+test("events: a stack bought and sold back loses exactly what was paid less what came back", function()
+  local w = new_world({ money = 1000 })
+  w:login()
+  w.merchant[1] = { id = 159, price = 23, stack = 5 }
+  w:fire("MERCHANT_SHOW")
+  w:buy(1)
+  eq(w:events("vendorbuy")[1].d, -23)
+  w:sell(159)
+  w:fire("MERCHANT_CLOSED")
+  local sale = w:events("vendor")[1]
+  eq({ sale.d, sale.n, sale.cost, sale.profit }, { 5, 5, 23, -18 })
 end)
 
 test("events: AH buy carries cost from the money spent", function()
@@ -264,7 +280,7 @@ test("events: AH buy carries cost from the money spent", function()
   w:fire("AUCTION_HOUSE_CLOSED")
   eq(w:events("ahbuy")[1].d, -301)
   eq(w:char().tally.bags[2318][1].o, "bought")
-  eq(w:char().tally.bags[2318][1].cost, 150)
+  eq(w:char().tally.bags[2318][1].cost, 301 / 2)
 end)
 
 test("events: AH buy collected from a buyer mail is bought", function()
@@ -277,7 +293,7 @@ test("events: AH buy collected from a buyer mail is bought", function()
   w:add(2318, 4)
   w:fire("MAIL_CLOSED")
   eq(w:char().tally.bags[2318][1].o, "bought")
-  eq(w:char().tally.bags[2318][1].cost, 100)
+  eq(w:char().tally.bags[2318][1].cost, 403 / 4)
 end)
 
 test("events: expired auction mail puts items back from listed", function()
@@ -763,7 +779,7 @@ test("events: one craft making two kinds of item splits its cost between them", 
   cast(w)
   w:remove(765, 5, false); w:add(2589, 3, false); w:add(4470, 2)   -- one bag update
   local a, b = w:char().tally.bags[2589][1], w:char().tally.bags[4470][1]
-  eq({ a.o, a.mc, a.mest, a.mp }, { "crafted", 33, true, nil })     -- 100c of 500 for 3
+  eq({ a.o, a.mc, a.mest, a.mp }, { "crafted", 100 / 3, true, nil }) -- 100c of 500 for 3
   eq({ b.o, b.mc, b.mest, b.mp }, { "crafted", 200, true, nil })    -- 400c for 2
   eq({ w:db().crafts[2589].cost, w:db().crafts[2589].others }, { 100, 1 })
   eq(w:db().crafts[4470].mats[1].n, 5)
@@ -1066,7 +1082,7 @@ test("events: refused AH post leaves tally and counter unchanged", function()
   w:fire("BAG_UPDATE_DELAYED")
   eq(w:events("ahbuy")[1].d, -301)
   eq(#w:events("ahdeposit"), 0)
-  eq(w:char().tally.bags[2318][1].cost, 150)
+  eq(w:char().tally.bags[2318][1].cost, 301 / 2)
   eq(w:char().tally.bags[765], before, "reconcile adds no guess")
 end)
 

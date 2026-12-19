@@ -46,11 +46,11 @@ local function fromEntries(out, t, copper, itemID, entries, cat)
       r.o = "gear"
     elseif e.cost then
       r.o = "bought"
-      r.cost = e.cost * e.n
+      r.cost = math.floor(e.cost * e.n + 0.5)  -- a unit cost can be a fraction: round the total once
       r.profit = shares[i] - r.cost
     elseif e.o == "crafted" and e.mc and not e.mp then
       -- Crafted: the profit over what its materials cost (Craft.lua). A cost still pending is unknown.
-      r.cost = e.mc * e.n
+      r.cost = math.floor(e.mc * e.n + 0.5)
       r.profit = shares[i] - r.cost
       if e.mest or e.mun then r.costEst = true end
     end

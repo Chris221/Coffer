@@ -220,13 +220,15 @@ function UI.SpentLines(view, expanded)
 end
 
 -- The line under an item sold with a known cost (crafted or bought): what one sold for, what one
--- cost ("~" when part of it was estimated) and the profit on one; nil when no sale had a cost.
+-- cost ("~" when part of it was estimated) and the profit on one; nil when no sale had a cost. Each
+-- figure is the total's share, rounded, so 5 sold for 5c that cost 23c read 1c, 5c and -4c.
+local function each(copper, k) return math.floor(copper / k + 0.5) end
+
 function UI.CostText(it)
   local k = it.costed or 0
   if k <= 0 then return nil end
-  local sold, cost = math.floor(it.costGross / k), math.floor(it.cost / k)
-  local text = "each: sold " .. Money(sold) .. " · cost " .. (it.costEst and "~" or "") .. Money(cost)
-    .. " · profit " .. UI.Signed(sold - cost)
+  local text = "each: sold " .. Money(each(it.costGross, k)) .. " · cost " .. (it.costEst and "~" or "")
+    .. Money(each(it.cost, k)) .. " · profit " .. UI.Signed(each(it.costGross - it.cost, k))
   local unknown = (it.n or 0) - k
   if unknown > 0 then text = text .. " · cost unknown for " .. unknown end
   return text
@@ -268,8 +270,8 @@ function UI.ItemTip(line, db, char, nameOf)
   end
   local k = line.costed or 0
   if k > 0 then
-    local sold, cost = math.floor(line.costGross / k), math.floor(line.cost / k)
-    add("Cost each " .. (line.costEst and "~" or "") .. Money(cost) .. " · profit " .. UI.Signed(sold - cost)
+    add("Cost each " .. (line.costEst and "~" or "") .. Money(each(line.cost, k)) .. " · profit "
+      .. UI.Signed(each(line.costGross - line.cost, k))
       .. " each, " .. UI.Signed(line.costGross - line.cost) .. " total", 1, 1, 1)
   end
   if char and (line.listed or 0) > 0 and ns.Tally then

@@ -762,7 +762,7 @@ function Bags.Pickup(char, itemID, n)
     if b and b.id == itemID and b.total and b.n and t - b.at <= E.BUY_WINDOW then
       local take = math.min(n, b.n - (b.arrived or 0))
       if take > 0 then
-        add("bought", take, { cost = math.floor(b.total / b.n) })
+        add("bought", take, { cost = b.total / b.n })
         b.arrived = (b.arrived or 0) + take
         n = n - take
         if n <= 0 then return end
@@ -771,7 +771,7 @@ function Bags.Pickup(char, itemID, n)
     local s = st.lastSpend
     if s and t - s.at <= Bags.SPEND_WINDOW then
       st.lastSpend = nil
-      return add("bought", n, { cost = math.floor(-s.delta / n) })
+      return add("bought", n, { cost = -s.delta / n })
     end
   elseif kind == "quest" then
     return add("quest", n)
