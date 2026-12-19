@@ -1641,17 +1641,19 @@ end)
 --     tab is its label + 20 + padding; a maxWidth caps the whole tab, and then no floor applies;
 --     otherwise the tab is at least minWidth, else the two end caps. The selected tab's right cap
 --     reaches 8 px past its edge. Each show sizes it again from the parent's tabPadding, minTabWidth
---     and maxTabWidth.
+--     and maxTabWidth. The tab joins its parent's Tabs list, and PanelTemplates_SetNumTabs anchors
+--     tabs 2..n TOPLEFT to the previous tab's TOPRIGHT, 3 px on.
 --   Classic (Era, TBC, Mists: CharacterFrameTabButtonTemplate): an end cap of 20 px each side. The
 --     label part is the label + padding (24 with none); over a maxWidth it is maxWidth + padding;
 --     then it is at least minWidth. The tab is that and both caps, and its art ends at its edge.
 --     Each show sizes it with padding 0, a floor of 36 and the parent's maxTabWidth, else 88.
+--     PanelTemplates_SetNumTabs only counts the tabs.
 local tabChar = 6
 local function labelOf(b) return tabChar * #(rawget(b, "text") or "") end
 
 local TAB_MODELS = {
   PanelTabButtonTemplate = {
-    caps = { 35, 37 }, gap = -5, overhang = 8,
+    caps = { 35, 37 }, overhang = 8, list = true,
     resize = function(tab, padding, absoluteSize, minWidth, maxWidth)
       local sides = tab.Left:GetWidth() + tab.Right:GetWidth()
       local width = labelOf(tab) + 20 + (padding or 0)
@@ -1672,7 +1674,7 @@ local TAB_MODELS = {
     natural = function(tab) return math.max(labelOf(tab) + 20, 35 + 37) end,
   },
   CharacterFrameTabButtonTemplate = {
-    caps = { 20, 20 }, gap = -16, overhang = 0,
+    caps = { 20, 20 }, overhang = 0,
     resize = function(tab, padding, absoluteSize, minWidth, maxWidth)
       local sides = 2 * tab.Left:GetWidth()
       if absoluteSize then return tab:SetWidth(math.max(absoluteSize, sides)) end
@@ -1687,7 +1689,8 @@ local TAB_MODELS = {
 }
 
 -- Tabs the way each template builds them: end caps and a label to measure. The Mainline template
--- names its label Text; both give it as the button's font string.
+-- names its label Text and adds the tab to its parent's Tabs; both give the label as the button's
+-- font string.
 local function templatedFrames(gf)
   return function(kind, name, parent, template)
     local b = gf(kind, name, parent, template)
@@ -1699,26 +1702,57 @@ local function templatedFrames(gf)
       local label = { GetStringWidth = function() return labelOf(b) end, SetWidth = function() end }
       b.GetFontString = function() return label end
       if template == "PanelTabButtonTemplate" then b.Text = label end
+      if m.list then
+        local tabs = rawget(parent, "Tabs") or {}
+        rawset(parent, "Tabs", tabs)
+        tabs[#tabs + 1] = b
+      end
     end
     return b
   end
 end
 
+-- PanelTemplates_SetNumTabs: on Mainline it also anchors tabs 2..n to the one before, 3 px on (its
+-- tabs are in the parent's Tabs list); on classic it only counts them.
+local function setNumTabs(frame, n)
+  frame.numTabs = n
+  local tabs = rawget(frame, "Tabs")
+  if not tabs then return end
+  for i = 2, n do tabs[i]:SetPoint("TOPLEFT", tabs[i - 1], "TOPRIGHT", 3, 0) end
+end
+
 local function templatedClient(interface)
   return { extra = {
     GetBuildInfo = function() return "x", "1", "d", interface end,
-    PanelTemplates_SetNumTabs = function() end,
+    PanelTemplates_SetNumTabs = setNumTabs,
     PanelTemplates_TabResize = function(tab, ...) return tab.model.resize(tab, ...) end,
     CreateFrame = templatedFrames(S.GLOBALS.CreateFrame),
   } }
 end
 
--- Where the last tab's art ends: the first tab's inset, the tabs and their overlaps, the overhang.
+-- The anchor that sets a frame's left edge, as the game picks it: the first of TOPLEFT, LEFT and
+-- BOTTOMLEFT that is set. Also how many of them are set.
+local function leftAnchor(b)
+  local first, n = nil, 0
+  for _, p in ipairs({ "TOPLEFT", "LEFT", "BOTTOMLEFT" }) do
+    if b.points[p] then
+      first, n = first or b.points[p], n + 1
+    end
+  end
+  return first, n
+end
+
+-- Where the last tab's art ends, from the tabs' anchors: the first tab's inset, then each tab's
+-- offset from the previous one's right side and its width, then the art past the last tab.
 local function tabEdge(f)
-  local m = f.tabBar[1].model
-  local x = f.tabBar[1].anchor.x + m.gap * (#f.tabBar - 1) + m.overhang
-  for _, b in ipairs(f.tabBar) do x = x + b:GetWidth() end
-  return x
+  local x = 0
+  for i, b in ipairs(f.tabBar) do
+    local a = leftAnchor(b)
+    truthy(a, "tab " .. i .. " has a left anchor")
+    if i > 1 then truthy(a.relPoint:find("RIGHT$"), "tab " .. i .. " follows the previous tab's right side") end
+    x = x + a.x + b:GetWidth()
+  end
+  return x + f.tabBar[1].model.overhang
 end
 
 -- The template sizes every tab again each time the window shows.
@@ -1727,11 +1761,11 @@ local function reopen(f)
 end
 
 -- Each client, its template and the narrowest window the eight tabs need with these models: the
--- first tab's inset 8, the tabs and their overlaps, 8 for the art past the last tab, a 24 margin.
--- Mainline: every label is under its end caps, so 8 tabs of 72 overlapping 5: 8 + 541 + 8 + 24.
+-- first tab's inset 8, the tabs and the gaps between them, 8 for the art past the last tab, a 24
+-- margin. Mainline: every label is under its end caps, so 8 tabs of 72, 3 apart: 8 + 597 + 8 + 24.
 -- Classic: label parts 36 36 42 36 48 36 42 36 and 40 of caps each, overlapping 16: 8 + 520 + 8 + 24.
 local TEMPLATED = {
-  { "Retail", 120107, "PanelTabButtonTemplate", 581 }, { "Forever", 16001, "PanelTabButtonTemplate", 581 },
+  { "Retail", 120107, "PanelTabButtonTemplate", 637 }, { "Forever", 16001, "PanelTabButtonTemplate", 637 },
   { "Era", 11509, "CharacterFrameTabButtonTemplate", 560 },
   { "TBC", 20506, "CharacterFrameTabButtonTemplate", 560 },
   { "Mists", 50504, "CharacterFrameTabButtonTemplate", 560 },
@@ -1743,6 +1777,9 @@ local function tabsWhole(f, width, when)
     eq(b:GetWidth(), b.model.natural(b), "tab " .. i .. " (" .. tostring(rawget(b, "text")) .. ") " .. when)
   end
   truthy(tabEdge(f) <= width, "the tabs end at " .. tabEdge(f) .. " in a window " .. width .. " wide, " .. when)
+  for i, b in ipairs(f.tabBar) do
+    eq(select(2, leftAnchor(b)), 1, "one anchor sets the left edge of tab " .. i .. ", " .. when)
+  end
 end
 
 for _, case in ipairs(TEMPLATED) do
@@ -1767,13 +1804,13 @@ test("frame: a saved narrower window opens as wide as its tabs need, and a reset
   client.before = function(w) w:db().ui = { w = 530, h = 400 } end
   boardWorld(function(w, UI)
     local f = UI.frame
-    eq(f.calls.SetResizeBounds[1], 581)
-    eq(f:GetWidth(), 581, "the saved 530 opens at the tabs' width")
-    eq(f.cards.earned:GetWidth(), UI.CardWidth(581), "the cards laid out at that width")
-    tabsWhole(f, 581, "when opened")
+    eq(f.calls.SetResizeBounds[1], 637)
+    eq(f:GetWidth(), 637, "the saved 530 opens at the tabs' width")
+    eq(f.cards.earned:GetWidth(), UI.CardWidth(637), "the cards laid out at that width")
+    tabsWhole(f, 637, "when opened")
     f:SetSize(900, 400)
     UI.Reset()
-    eq(f:GetWidth(), 581, "a reset goes back to the default 560, held at the tabs' width")
+    eq(f:GetWidth(), 637, "a reset goes back to the default 560, held at the tabs' width")
   end, client)
 end)
 

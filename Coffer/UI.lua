@@ -980,7 +980,9 @@ local function buildTabBar(f)
   local template = tabTemplate()
   local plain = template == "UIPanelButtonTemplate"
   local inset = plain and 12 or 8
-  local gap = plain and 4 or (template == MAINLINE_TAB and -5 or -16)
+  -- On Retail and Forever, PanelTemplates_SetNumTabs anchors each tab after the first TOPLEFT to the
+  -- one before's TOPRIGHT, 3 px on; Coffer sets that same anchor, so a tab has one and no conflict.
+  local gap = plain and 4 or (template == MAINLINE_TAB and 3 or -16)
   local out = {}
   for i, t in ipairs(TABS) do
     local b = _G.CreateFrame("Button", "CofferFrameTab" .. i, f, template)
@@ -992,6 +994,8 @@ local function buildTabBar(f)
     end
     if i == 1 then
       b:SetPoint("TOPLEFT", f, "BOTTOMLEFT", inset, plain and -2 or 2)
+    elseif template == MAINLINE_TAB then
+      b:SetPoint("TOPLEFT", out[i - 1], "TOPRIGHT", gap, 0)
     else
       b:SetPoint("LEFT", out[i - 1], "RIGHT", gap, 0)
     end
@@ -1028,8 +1032,8 @@ end
 -- arguments the template's own OnShow uses, so the next open (or a display change) sizes it the same.
 -- On Retail and Forever that is padding 0 and no limits. A classic tab always gets the 36 floor and
 -- a cap of maxTabWidth or 88, so the cap is raised over a label wider than 88. Then f.tabMinW is the
--- width the window needs to hold them: the first tab's inset, the tabs and their overlaps, the art
--- past the last one and the margin.
+-- width the window needs to hold them: the first tab's inset, the tabs and the gaps (or overlaps)
+-- between them, the art past the last one and the margin.
 local function sizeTabs(f)
   local tabs, resize = f.tabBar, _G.PanelTemplates_TabResize
   local classic = f.tabTemplate == CLASSIC_TAB
