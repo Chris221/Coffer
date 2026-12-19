@@ -269,6 +269,41 @@ test("wealth: Session has the session's hours", function()
   eq(totals(ns.Wealth.Series(db, { sessionID = 1, now = NOW })), { 9850, 10050, 10050 })
 end)
 
+-- Dates opened from Records end at their last second and pass the clock: in the past, or running on
+-- past it (today, this week).
+local function endOf(day) return at(day, 23, 59) + 59 end
+
+test("wealth: an opened date the log no longer holds is one bar, its change from the date's start", function()
+  for _, back in ipairs({ 40, 30 }) do  -- 30: the oldest date, its log cut part-way
+    local db = longDb(back)
+    local old = os.date("%Y%m%d", NOW - back * 86400)
+    local series = ns.Wealth.Series(db, { range = "today", char = Ann, now = endOf(old), clock = NOW })
+    eq(#series.points, 1, back)
+    eq(series.points[1].label, os.date("%b %d", endOf(old)))
+    eq(series.total, 4900)  -- 5000 now, less the 100 of Dec 18
+    eq(series.change, 100)
+    truthy(series.ended)
+    truthy(ns.Wealth.SubText(series):find("^End "), ns.Wealth.SubText(series))
+  end
+end)
+
+test("wealth: opened dates that run past the clock stop at it", function()
+  local db = todayDb()
+  local series = ns.Wealth.Series(db, { range = "today", now = endOf("20261218"), clock = NOW })
+  eq(#series.points, 16)
+  eq(series.points[16].label, "15:00")
+  eq(series.ended, false)
+  truthy(ns.Wealth.SubText(series):find("^Now "))
+  series = ns.Wealth.Series(weekDb(), { range = "week", char = Ann, now = endOf("20261221"), clock = NOW })
+  eq(labels(series), { "Dec 16", "Dec 17", "Dec 18" })
+  eq(series.total, 10000)
+  -- An opened week in the past: all seven dates, ending at its last.
+  series = ns.Wealth.Series(weekDb("20261201"), { range = "week", char = Ann, now = endOf("20261214"), clock = NOW })
+  eq(#series.points, 7)
+  eq(series.points[7].label, "Dec 14")
+  truthy(series.ended)
+end)
+
 test("wealth: Today reads today's entries only, from a long log", function()
   local db = newdb()
   local MONEY = 10000000

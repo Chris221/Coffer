@@ -749,6 +749,7 @@ local function makeList(parent, name, x, y, right, bottom)
         local cols = columns(r, #line.cols)
         local grey = kind == "header"
         for c, t in ipairs(line.cols) do
+          cols[c]:SetWidth(0)  -- measured unsized: a set width can cap what some clients report
           cols[c]:SetText(t)
           if grey then cols[c]:SetTextColor(0.6, 0.6, 0.6) else cols[c]:SetTextColor(1, 1, 1) end
           cols[c]:Show()
@@ -769,7 +770,8 @@ local function makeList(parent, name, x, y, right, bottom)
           local fs = cols[c]
           if fs then
             fs:ClearAllPoints()
-            fs:SetWidth(math.ceil(widths[c] or 0) + 2)
+            local width = math.ceil(widths[c] or 0)
+            fs:SetWidth(width > 0 and width + 2 or 0)  -- 0: a font not ready yet; unsized, never hidden
             if c == ncols then fs:SetPoint("RIGHT", self.rows[i], "RIGHT", -8, 0)
             else fs:SetPoint("RIGHT", cols[c + 1], "LEFT", -COL_GAP, 0) end
           end
@@ -807,7 +809,7 @@ local function makeList(parent, name, x, y, right, bottom)
 end
 
 local function chooseWho(who)
-  cur.sessionID = nil
+  cur.sessionID, cur.at = nil, nil
   cur.logLimit = nil
   cur.who = who
   local u = uiSaved()
@@ -896,6 +898,10 @@ end
 -- A range, a tab or a who choice. History and Records ignore an open session or dates (Records, like
 -- History, spans every session), so choosing either closes it, and so does a new range.
 local function saveChoice(field, value)
+  if field == "range" then
+    local def = TABS[tabIndex(cur.tab)]
+    if def and def.allTime and not cur.sessionID and not cur.at then return end
+  end
   cur.logLimit = nil
   if field == "range" or value == "history" or value == "records" then
     cur.sessionID, cur.at = nil, nil
@@ -914,6 +920,7 @@ function UI.ShowTab(tab, range)
     local u = uiSaved()
     if u then u.range = range end
   end
+  UI.frame.list.scroll:SetVerticalScroll(0)
   saveChoice("tab", tab)
 end
 
@@ -1461,7 +1468,7 @@ end
 -- and leave a session that no longer exists.
 function UI.ForgetCharacter(key)
   local d = db()
-  if cur.who == key then cur.who = "me" end
+  if cur.who == key then cur.who, cur.at = "me", nil end
   if d and d.ui and d.ui.who == key then d.ui.who = "me" end
   if cur.sessionID and not (d and d.sessions[cur.sessionID]) then cur.sessionID = nil end
   UI.Refresh()

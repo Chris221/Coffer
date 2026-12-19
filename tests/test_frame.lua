@@ -1364,6 +1364,10 @@ test("frame: Records greys the other ranges and its cards show All time; leaving
       truthy(b:IsShown(), "the range buttons stay in place")
     end
     eq(UI.state.range, "session", "the picked range is kept")
+    local saved = d.ui.range
+    for _, b in ipairs(f.tabs) do if b.value == "all" then b.scripts.OnClick() end end
+    eq(UI.state.range, "session", "All time on Records changes nothing")
+    eq(d.ui.range, saved)
     f.tabBar[1].scripts.OnClick()
     for _, b in ipairs(f.tabs) do eq(b.disabled, false, b.value) end
     eq(f.cards.earned.value:GetText(), UI.Coin(cardEarned(w.ns.Query.View(d, { range = "session" }))))
@@ -1403,6 +1407,15 @@ test("frame: Best day and Best week open their dates, on every tab but History a
     UI.state.tab = "history"
     f.tabBar[3].scripts.OnClick()
     eq(UI.state.at, nil, "History closes the dates")
+    -- Forgetting the picked character closes dates opened for it.
+    f.tabBar[7].scripts.OnClick()
+    local again = recordLine(UI, "Best day")
+    again.click(again)
+    truthy(UI.state.at)
+    UI.state.who = "Gone-Realm"
+    UI.ForgetCharacter("Gone-Realm")
+    eq(UI.state.who, "me")
+    eq(UI.state.at, nil)
   end)
 end)
 
