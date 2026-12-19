@@ -64,7 +64,9 @@ end
 -- that opens it while Coffer still keeps it.
 local function sessionRow(label, x, extra, all)
   if not x then return row(label, nil, "-") end
-  local parts = { extra and extra(x) or nil, dayText(x.day) }
+  local parts = {}
+  if extra then parts[#parts + 1] = extra(x) end
+  parts[#parts + 1] = dayText(x.day)
   if all then parts[#parts + 1] = name(x.char) end
   if x.name then parts[#parts + 1] = '"' .. x.name .. '"' end
   local detail = join(parts)

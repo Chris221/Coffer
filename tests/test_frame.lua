@@ -1070,8 +1070,9 @@ local function loadRecords(w)
   return UI
 end
 
--- A world with this character (today's session) and Bob (an older one), the Records tab open on
--- All characters, the range on Session.
+-- A world with this character (today's session: 40 minutes, named, one AH sale), Bob (an older
+-- one) and Carl, whose faster session folded into daily totals long ago and left a saved best
+-- gold per hour. The Records tab is open on All characters, the range on Session.
 local function recordsWorld(fn)
   local w
   withFrameApi(function()
@@ -1085,6 +1086,15 @@ local function recordsWorld(fn)
     local b = ns.Sessions.Begin(d, "Bob-Realm", s.start - 2 * 86400, true)
     ns.Sessions.Record(d, b, { { t = b.start + 60, d = 200, cat = "loot", ch = "coin", o = "mining" } })
     ns.Sessions.Touch(b, b.start + 3600)
+    for m = 5, 40, 5 do ns.Sessions.Touch(s, s.start + m * 60, false) end
+    s.name = "Silk run"
+    ns.Sales.Add(d, s, { { t = s.start + 120, i = 765, n = 10, d = 950 } })
+    d.chars["Carl-Realm"] = { lastMoney = 0 }
+    local c = ns.Sessions.Begin(d, "Carl-Realm", s.start - 100 * 86400, true)
+    ns.Sessions.Record(d, c, { { t = c.start + 60, d = 700, cat = "loot", ch = "coin", o = "mining" } })
+    for m = 5, 30, 5 do ns.Sessions.Touch(c, c.start + m * 60, false) end
+    ns.Sessions.Begin(d, "Carl-Realm", s.start - 99 * 86400, true)  -- a new login closes the old one
+    ns.Sessions.Compact(d, s.start)
     UI.Toggle()
     UI.state.tab, UI.state.range, UI.state.who = "records", "session", "all"
     UI.Refresh()
@@ -1121,8 +1131,6 @@ test("frame: the Records tab lists the records and streaks", function()
     end
     local best = w.ns.Records.View(d, {}).day
     eq(recordLine(UI, "Best day").right, UI.Coin(best.earned))
-    eq(recordLine(UI, "Biggest AH sale").right, "-")
-    eq(recordLine(UI, "Best gold/hour").right, "-")
     eq(recordLine(UI, "Profitable days").right:sub(1, 8), "current ")
   end)
 end)
@@ -1189,4 +1197,57 @@ test("frame: the reset weekday comes from the game's countdown, else the region"
     want = names[os.date("*t", 1797346800).wday]
     truthy(tipText(recordLine(UI, "Best week")):find("Weeks start on " .. want, 1, true), want)
   end)
+end)
+
+local function plainText(line)
+  return (line.text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+end
+
+local function dateText(day)
+  return os.date("%b %d", os.time({ year = tonumber(day:sub(1, 4)), month = tonumber(day:sub(5, 6)),
+                                    day = tonumber(day:sub(7, 8)), hour = 12 }))
+end
+
+test("frame: the records show a session's name, its time and per hour, a saved best and the sale", function()
+  recordsWorld(function(w, UI, d, s)
+    local R = w.ns.Records.View(d, {})
+    local who = s.char:match("^[^-]+")
+    local best = recordLine(UI, "Best session")
+    eq(best.right, UI.Coin(800))
+    eq(plainText(best), "Best session  " .. dateText(R.session.day) .. " · " .. who .. " · \"Silk run\"")
+    truthy(best.click, "a kept session opens")
+    -- Carl's 30 minutes at 1400 an hour beat this session's 1200; its session is gone, so no click.
+    local rate = recordLine(UI, "Best gold/hour")
+    eq(rate.right, UI.Coin(1400) .. "/h")
+    eq(plainText(rate), "Best gold/hour  30m · " .. dateText(R.rate.day) .. " · Carl")
+    eq(rate.click, nil)
+    truthy(tipText(rate):find("Its session is in the daily totals now.", 1, true), tipText(rate))
+    truthy(tipText(best):find("Click to open the session.", 1, true), tipText(best))
+    local sale = recordLine(UI, "Biggest AH sale")
+    eq(sale.right, UI.Coin(950))
+    eq(plainText(sale), "Biggest AH sale  " .. (w.ns.UI.ItemText(765)) .. " ×10 · " .. os.date("%b %d", s.start + 120))
+    -- An unmatched sale shows the name from its mail; one with neither shows Unknown item.
+    w.ns.Sales.Add(d, s, { { t = s.start + 130, n = 3, d = 5000, nm = "Mystery goods" } })
+    UI.Refresh()
+    truthy(plainText(recordLine(UI, "Biggest AH sale")):find("Mystery goods ×3", 1, true))
+    w.ns.Sales.Add(d, s, { { t = s.start + 140, i = 0, n = 1, d = 9000 } })
+    UI.Refresh()
+    truthy(plainText(recordLine(UI, "Biggest AH sale")):find("Unknown item ×1", 1, true))
+    eq(recordLine(UI, "Biggest AH sale").right, UI.Coin(9000))
+  end)
+end)
+
+test("frame: a record with no data shows a dash", function()
+  local w
+  withFrameApi(function()
+    w = new_world({ money = 5000 })
+    w:login()
+    local UI = loadRecords(w)
+    UI.Toggle()
+    UI.state.tab, UI.state.who = "records", "all"
+    UI.Refresh()
+    for _, label in ipairs({ "Best session", "Best day", "Best gold/hour", "Biggest AH sale" }) do
+      eq(recordLine(UI, label).right, "-")
+    end
+  end, { time = worldTime(function() return w end) })
 end)
