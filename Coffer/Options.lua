@@ -65,8 +65,11 @@ function Options.Register()
   if registered then return Options.mode end
   registered = true
   local settings = _G.Settings
+  -- A mode needs every call it makes: a client with only part of an API gets the other mode or none.
   local canvas = type(settings) == "table" and settings.RegisterCanvasLayoutCategory
-  local legacy = _G.InterfaceOptions_AddCategory
+    and settings.RegisterAddOnCategory and settings.OpenToCategory and settings.RegisterCanvasLayoutCategory
+  local legacy = _G.InterfaceOptions_AddCategory and _G.InterfaceOptionsFrame_OpenToCategory
+    and _G.InterfaceOptions_AddCategory
   if not _G.CreateFrame or not (canvas or legacy) then return nil end
   local panel = _G.CreateFrame("Frame", "CofferOptionsPanel")
   panel.name = "Coffer"
