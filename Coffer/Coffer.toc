@@ -33,6 +33,7 @@ Log.lua
 Sales.lua
 UI.lua
 LogTab.lua
+SalesTab.lua
 Options.lua
 Bags.lua
 Report.lua

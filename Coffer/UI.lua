@@ -617,8 +617,8 @@ local function makeList(parent, name, x, y, right, bottom)
   end
 
   -- lines: from UI.Lines / SpentLines (after UI.Bars), history lines { kind = "history", text },
-  -- generic rows { kind = "row", text, icon, right, click, tip } from a registered tab, or { text }
-  -- only for an empty list.
+  -- generic rows { kind = "row", text, icon, right, click, tip, sub (indented, small font) } from a
+  -- registered tab, or { text } only for an empty list.
   function list:Show(lines)
     self.lines = lines
     local stripe = 0
@@ -626,7 +626,7 @@ local function makeList(parent, name, x, y, right, bottom)
       local r = self:Row(i)
       r.line = line
       local kind = line.kind
-      local sub = kind == "item" or kind == "spentitem" or kind == "detail"
+      local sub = kind == "item" or kind == "spentitem" or kind == "detail" or (kind == "row" and line.sub)
       local left = 4 + (kind == "detail" and 44 or sub and 22 or 0)
       local text, icon = line.text, nil
       local bar = kind == "origin" or kind == "spent"

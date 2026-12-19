@@ -660,3 +660,99 @@ test("frame: a sale's tooltip dates a pickup whose session was folded", function
     truthy(all:find("Picked up in Dec 01 2026 on Mainy-Realm", 1, true), all)
   end)
 end)
+
+-- The AH Sales tab.
+local function loadSales(w)
+  local UI = loadLog(w)
+  load_addon(w.ns, "Coffer/SalesTab.lua")
+  return UI
+end
+
+-- A world with 10 Silverleaf sold for 950 net (a dated sale) and the AH Sales tab open.
+local function salesWorld(fn)
+  withFrameApi(function()
+    local w = new_world({ money = 1000 })
+    w:login()
+    local UI = loadSales(w)
+    -- The window reads names through GetItemInfo; give it one for Silverleaf, as the game has.
+    local had = _G.GetItemInfo
+    _G.GetItemInfo = function(id) if id == 765 then return "Silverleaf", "[Silverleaf]" end end
+    local d, s = w.ns.Events.db(), w.ns.state.session
+    local rec = { t = s.start + 60, d = 950, cat = "ah", ch = "ah", item = 765, n = 10, o = "herbing" }
+    w.ns.Sessions.Record(d, s, { rec })
+    w.ns.Sales.Add(d, s, { { t = s.start + 60, i = 765, n = 10, d = 950 } })
+    UI.Toggle()
+    UI.state.tab = "sales"
+    UI.Refresh()
+    fn(w, UI, d, s)
+    _G.GetItemInfo = had
+  end)
+end
+
+test("frame: the AH Sales tab lists one line per item", function()
+  salesWorld(function(w, UI)
+    local rows = logRows(UI)
+    eq(#rows, 1)
+    local text = rows[1].label:GetText()
+    truthy(text:find("Silverleaf", 1, true), text)
+    truthy(text:find("sold 10", 1, true), text)
+    truthy(text:find("avg " .. UI.Coin(95), 1, true), text)
+    truthy(text:find("(" .. UI.Coin(95) .. ")", 1, true), text)
+    eq(rows[1].money:GetText(), UI.Coin(950))
+    rows[1].scripts.OnMouseUp(rows[1])
+    rows = logRows(UI)
+    eq(#rows, 2)
+    eq(rows[2].line.sub, true)
+    local sub = rows[2].label:GetText()
+    truthy(sub:find("×10", 1, true), sub)
+    truthy(sub:find(UI.Coin(95) .. " each", 1, true), sub)
+    rows[1].scripts.OnMouseUp(rows[1])
+    eq(#logRows(UI), 1)
+  end)
+end)
+
+test("frame: AH Sales shows Unknown item and undated units", function()
+  salesWorld(function(w, UI, d, s)
+    w.ns.Sessions.Record(d, s, { { t = s.start + 90, d = 95, cat = "ah", ch = "ah", n = 2, o = "unknown" } })
+    UI.Refresh()
+    local unknown
+    for _, r in ipairs(logRows(UI)) do
+      if r.label:GetText():find("Unknown item", 1, true) then unknown = r end
+    end
+    truthy(unknown, "an Unknown item row")
+    truthy(unknown.label:GetText():find("sold 2", 1, true), unknown.label:GetText())
+    unknown.scripts.OnMouseUp(unknown)
+    local rows, at = logRows(UI), nil
+    for i, r in ipairs(rows) do
+      if r == unknown or r.label:GetText():find("Unknown item", 1, true) then at = i end
+    end
+    eq(#rows, 3)
+    truthy(rows[at + 1].label:GetText():find("+ 2 earlier units sold, no dates", 1, true), rows[at + 1].label:GetText())
+    eq(rows[at + 1].line.sub, true)
+  end)
+end)
+
+test("frame: AH Sales with no sales says so", function()
+  withFrameApi(function()
+    local w = new_world({ money = 1000 })
+    w:login()
+    local UI = loadSales(w)
+    UI.Toggle()
+    UI.state.tab = "sales"
+    UI.Refresh()
+    local rows = logRows(UI)
+    eq(#rows, 1)
+    truthy(rows[1].label:GetText():find("No auction sales yet.", 1, true), rows[1].label:GetText())
+  end)
+end)
+
+test("frame: the tab bar has AH Sales after Log", function()
+  withFrameApi(function()
+    local w = new_world({ money = 1000 })
+    w:login()
+    local UI = loadSales(w)
+    UI.Toggle()
+    eq(UI.frame.tabBar[4]:GetText(), "Log")
+    eq(UI.frame.tabBar[5]:GetText(), "AH Sales")
+  end)
+end)
