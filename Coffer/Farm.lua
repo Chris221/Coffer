@@ -63,28 +63,31 @@ local function cell(db, char, day, o, z)
   return zc
 end
 
--- A loot-window pickup of activity o at epoch t, in zone z. Returns the seconds added.
+-- A loot-window pickup of activity o at epoch t, in zone z. Returns the seconds added and why:
+-- "same" (this activity's own last pickup was within GAP), "lead" (a lead-in from the previous
+-- pickup or the start, capped at GAP) or "first" (nothing before it, so 0). An activity off the
+-- board adds 0 whatever the why.
 function Farm.Clock(db, char, o, z, t)
   local st = state[char]
   if not st then
     st = { last = {} }
     state[char] = st
   end
-  local added = 0
+  local added, why = 0, "first"
   local own = st.last[o]
   if own and t - own <= Farm.GAP then
-    added = t - own
+    added, why = t - own, "same"
   else
     local before = st.prev or st.start
-    if before then added = math.min(t - before, Farm.GAP) end
+    if before then added, why = math.min(t - before, Farm.GAP), "lead" end
   end
   if added < 0 then added = 0 end
   st.last[o] = t
   st.prev = t
-  if not Farm.BOARD[o] then return 0 end
+  if not Farm.BOARD[o] then return 0, why end
   local c = cell(db, char, ns.DayKey(t), o, z or 0)
   c[1] = c[1] + added
-  return added
+  return added, why
 end
 
 -- The oldest date of the window that ends on today's date.

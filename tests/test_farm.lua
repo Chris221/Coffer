@@ -105,6 +105,15 @@ test("farm: without Start the first pickup gets no lead-in", function()
   eq(F.Clock(db, "Ann-R", "mining", 1448, T), 0)
 end)
 
+test("farm: the clock says why it added what it did", function()
+  local db = newdb()
+  eq({ F.Clock(db, "Cat-R", "mining", 1448, T) }, { 0, "first" })
+  eq({ F.Clock(db, "Cat-R", "mining", 1448, T + 60) }, { 60, "same" })
+  eq({ F.Clock(db, "Cat-R", "herbing", 1448, T + 100) }, { 40, "lead" })
+  eq({ F.Clock(db, "Cat-R", "mining", 1448, T + 1000) }, { 300, "lead" })
+  eq({ F.Clock(db, "Cat-R", "container", nil, T + 1010) }, { 0, "lead" }, "off the board: still 0")
+end)
+
 test("farm: a sale credits the picker on the pickup date, in the pickup zone", function()
   local db = newdb()
   local s = S.Begin(db, "Ann-R", T, true, false)
@@ -524,4 +533,64 @@ test("farm: a herb listed at the AH and cancelled keeps its zone", function()
   local e = w:char().tally.bags[765][1]
   truthy(e, "the herbs are back in the bags")
   eq(e.z, 1448)
+end)
+
+-- The probe's saved clock lines, oldest first (each saved line may start with the time).
+local function clockLines(w)
+  local out = {}
+  for _, line in ipairs(w:db().probe or {}) do
+    local clock = line:match("(clock: .*)$")
+    if clock then out[#out + 1] = clock end
+  end
+  return out
+end
+
+test("farm: with the probe on, each pickup's clock step is saved with its seconds and why, not printed", function()
+  local w = new_world({ money = 10 })
+  local printed = {}
+  w.api.DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) printed[#printed + 1] = m end }
+  w:login()
+  local t0 = w.api.time()
+  w.ns.state.probe = true
+  w:wait(40)
+  herb(w, 1)
+  local t1 = w.api.time()
+  w:wait(60)
+  w.map = 9001 -- a cave in Felwood: credited to Felwood, on the cave's map
+  herb(w, 1)
+  local t2 = w.api.time()
+  w:wait(400)
+  w.map = 1448
+  loot(w, { { n = 0, guid = "Creature-0-1-2-3-4-5" } })
+  w:pay(37)
+  w:fire("LOOT_CLOSED")
+  eq(clockLines(w), {
+    "clock: herbing +" .. (t1 - t0) .. "s (lead) zone 1448 Felwood map 1448 type 3",
+    "clock: herbing +" .. (t2 - t1) .. "s (same) zone 1448 Felwood map 9001 type 5",
+    "clock: mob +300s (lead) zone 1448 Felwood map 1448 type 3",
+  })
+  eq(w:db().farm["Mainy-Realm"][today(w)].herbing[1448][1], t2 - t0)
+  for _, m in ipairs(printed) do eq(m:find("clock:", 1, true), nil, "printed: " .. m) end
+end)
+
+test("farm: with the probe off, a pickup writes no probe line", function()
+  local w = new_world({ money = 10 })
+  w:login()
+  w:wait(40)
+  herb(w, 1)
+  loot(w, { { n = 0, guid = "Creature-0-1-2-3-4-5" } })
+  w:pay(37)
+  w:fire("LOOT_CLOSED")
+  eq(w:db().probe, nil)
+end)
+
+test("farm: a clock line on a client without C_Map reads 0 and ?", function()
+  local w = new_world()
+  w:login()
+  local t0 = w.api.time()
+  w.ns.state.probe = true
+  w.api.C_Map = nil
+  w:wait(30)
+  herb(w, 1)
+  eq(clockLines(w), { "clock: herbing +" .. (w.api.time() - t0) .. "s (lead) zone 0 ? map 0 type ?" })
 end)

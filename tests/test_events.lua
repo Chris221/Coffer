@@ -3381,3 +3381,41 @@ test("events: a missing balance is not saved", function()
   w:login()
   eq(w:db().warbandGold, nil)
 end)
+
+test("probe: a quiet line is saved without printing, and the save keeps the newest 5000", function()
+  local w = new_world()
+  local printed = {}
+  w.api.DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) printed[#printed + 1] = m end }
+  w:login()
+  w.ns.state.probe = true
+  local E = w.ns.Events
+  E.probe("said aloud")
+  E.probe("kept quiet", true)
+  eq(#printed, 1)
+  truthy(printed[1]:find("said aloud", 1, true), printed[1])
+  truthy(probeHas(w, "said aloud"), "the printed line is saved too")
+  truthy(probeHas(w, "kept quiet"), "the quiet line is saved")
+  for i = 1, 5000 do E.probe("line " .. i, true) end
+  local p = w:db().probe
+  eq(#p, 5000)
+  truthy(p[1]:find("line 1$"), p[1])
+  truthy(p[5000]:find("line 5000$"), p[5000])
+  eq(#printed, 1, "none of them printed")
+end)
+
+test("probe: entering the world says whether the farming clock was kept or restarted", function()
+  local w = new_world()
+  local printed = {}
+  w.api.DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) printed[#printed + 1] = m end }
+  w:login()
+  w.ns.state.probe = true
+  w:fire("PLAYER_ENTERING_WORLD", false, false)
+  truthy(probeHas(w, "world: login false reload false, clock kept"), "a loading screen")
+  w:fire("PLAYER_ENTERING_WORLD", false, true)
+  truthy(probeHas(w, "world: login false reload true, clock restarted"), "a reload")
+  w:fire("PLAYER_ENTERING_WORLD", true, false)
+  truthy(probeHas(w, "world: login true reload false, clock restarted"), "a login")
+  local seen = 0
+  for _, m in ipairs(printed) do if m:find("world: login", 1, true) then seen = seen + 1 end end
+  eq(seen, 3, "each one printed")
+end)

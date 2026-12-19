@@ -12,7 +12,9 @@ local handlers, hooks = E.handlers, E.hooks
 local unpack = unpack or table.unpack
 
 local PREFIX = "|cffffd100Coffer probe:|r"
-local PROBE_CAP = 300
+-- Raised from 300 for in-game testing of the leaderboard (a saved line for every pickup's farming
+-- clock step); back to 300 before release.
+local PROBE_CAP = 5000
 local QUEST_WINDOW = 3     -- s: QUEST_TURNED_IN -> money / items
 local TAXI_WINDOW = 3      -- s: TakeTaxiNode -> the flight's money (the map closes before it lands)
 local TOKEN_ARMED = 60     -- s: a WoW Token buy dialog at a known price -> the player's Accept and the gold taken
@@ -116,9 +118,10 @@ end
 E.Say = say
 
 -- Print a probe line and keep it in CofferDB.probe (newest last, capped) for reading after logout.
-local function probe(text)
+-- quiet: keep it without printing (a line for every pickup would flood the chat).
+local function probe(text, quiet)
   if not state.probe then return end
-  say(PREFIX .. " " .. text)
+  if not quiet then say(PREFIX .. " " .. text) end
   local d = db()
   if d then
     d.probe = d.probe or {}
@@ -430,8 +433,9 @@ local function isCoinShare(kind)
     and ask(manager.IsInteractingWithNpcOfType, kinds.GuildBanker) == true)
 end
 
--- The zone the player is in, as the board counts zones (Farm.ZoneOf); 0 with no map. C_Map is read
--- through ask, and ZoneOf sees only the functions this client has.
+-- The zone the player is in, as the board counts zones (Farm.ZoneOf); 0 with no map. Then, for the
+-- probe, the map the game gave and its map type (nil where it gave none). C_Map is read through ask,
+-- and ZoneOf sees only the functions this client has.
 function E.Zone()
   local api = E.api
   local cmap = api.C_Map
@@ -443,7 +447,36 @@ function E.Zone()
   end
   local types = api.Enum and api.Enum.UIMapType
   local micro = type(types) == "table" and tonumber(types.Micro) or nil -- nil: ZoneOf's own, 5
-  return ns.Farm.ZoneOf(tonumber((ask(cmap.GetBestMapForUnit, "player"))), proxy, micro)
+  local raw = tonumber((ask(cmap.GetBestMapForUnit, "player")))
+  local zone = ns.Farm.ZoneOf(raw, proxy, micro)
+  local info = raw and proxy.GetMapInfo and proxy.GetMapInfo(raw)
+  return zone, raw, type(info) == "table" and tonumber(info.mapType) or nil
+end
+
+-- A zone's name for the probe: the window's own (UI.ZoneName) where it is loaded, else the map's.
+local function zoneName(z)
+  local UI = ns.UI
+  if type(UI) == "table" and type(UI.ZoneName) == "function" then return UI.ZoneName(z) end
+  local cmap = E.api.C_Map
+  local info = type(cmap) == "table" and z and z ~= 0 and ask(cmap.GetMapInfo, z)
+  local name = type(info) == "table" and info.name
+  return type(name) == "string" and name ~= "" and name or "?"
+end
+
+local function whole(v)
+  v = tonumber(v)
+  return v and tostring(math.floor(v + 0.5)) or nil
+end
+
+-- With the probe on, a saved (not printed) line for one tick of the farming clock (Farm.Clock): the
+-- activity, the seconds added and why, the zone credited (z; the current one when none) and the
+-- map the game gave with its type. 0 or ? stand in for what the client doesn't give.
+function E.ProbeClock(o, added, why, z)
+  if not state.probe then return end
+  local zone, raw, mapType = E.Zone()
+  z = tonumber(z) or zone
+  probe(string.format("clock: %s +%ss (%s) zone %s %s map %s type %s", tostring(o or "?"), whole(added) or "0",
+    tostring(why or "?"), whole(z) or "0", zoneName(z), whole(raw) or "0", whole(mapType) or "?"), true)
 end
 
 -- Looted coin of a farming activity carries the zone it was looted in; coin from a chest gets none,
@@ -569,7 +602,10 @@ local function onMoney()
     -- Looted coin with a zone is a pickup of its activity: a tick of the farming clock (Farm). Its
     -- gold was credited in Sessions.Record.
     for _, r in ipairs(records) do
-      if r.cat == "loot" and r.ch == "coin" and r.z then ns.Farm.Clock(d, state.charKey, r.o, r.z, r.t) end
+      if r.cat == "loot" and r.ch == "coin" and r.z then
+        local added, why = ns.Farm.Clock(d, state.charKey, r.o, r.z, r.t)
+        if state.probe then E.ProbeClock(r.o, added, why, r.z) end
+      end
     end
     ns.Sales.Add(d, state.session, sales)
     if delta < 0 and ctx.kind == "auction" then
@@ -724,6 +760,8 @@ function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
   state.session = ns.Sessions.Begin(d, key, t, isInitialLogin == true, isReloadingUi == true)
   -- The farming clock starts at a login or reload; it runs on across a loading screen.
   if isInitialLogin or isReloadingUi then ns.Farm.Start(key, t) end
+  probe(string.format("world: login %s reload %s, clock %s", tostring(isInitialLogin == true),
+    tostring(isReloadingUi == true), (isInitialLogin or isReloadingUi) and "restarted" or "kept"))
   if isInitialLogin then
     ns.Sessions.Compact(d, t)
     ns.Farm.Prune(d, t)

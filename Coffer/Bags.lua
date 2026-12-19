@@ -713,7 +713,10 @@ function Bags.Pickup(char, itemID, n)
     if ns.Farm.BOARD[p.o] then extra.z = E.Zone() end
     add(p.o, n, extra)
     local epoch = tonumber(E.ask(E.api.time))
-    if db and epoch then ns.Farm.Clock(db, base.c, p.o, extra.z, epoch) end
+    if db and epoch then
+      local added, why = ns.Farm.Clock(db, base.c, p.o, extra.z, epoch)
+      if st.probe then E.ProbeClock(p.o, added, why, extra.z) end
+    end
     return
   end
   -- 2. Own tradeskill cast or a container opened from the bags, just now. A craft's product carries
