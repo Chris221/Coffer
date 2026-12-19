@@ -431,7 +431,8 @@ local TABS = {
 -- load, before the window is built. ctx = { db, char, range, sessionID, view, state }.
 -- A tab may instead carry draw(ctx, panel): the window then hides the list and shows a panel of
 -- the tab's own (built the first time the tab shows, on the window's body, where the list sits),
--- and draw returns the text for the line under the cards, or nil to keep the usual one.
+-- and draw returns the text for the line under the cards, or nil to keep the usual one. The
+-- panel's FallbackSize() gives its width and height for a layout before the client has sized it.
 function UI.AddTab(def)
   TABS[#TABS + 1] = def
 end
@@ -1159,6 +1160,9 @@ function UI.Refresh()
       panel:SetPoint("TOPLEFT", 12, -128)
       panel:SetPoint("BOTTOMRIGHT", -12, 32)
       panel.emptyText = def.empty
+      -- Its width and height before the first layout, when a client can report 0: the window's
+      -- (which the body fills, and which has a size of its own) less the insets above.
+      panel.FallbackSize = function() return f:GetWidth() - 24, f:GetHeight() - 160 end
       f.panels[def.key] = panel
     end
     f.list.scroll:Hide()

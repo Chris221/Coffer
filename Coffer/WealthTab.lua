@@ -22,6 +22,12 @@ local function name(key)
   return key:match("^[^-]+") or key
 end
 
+-- An axis label: whole gold from 1 gold up, as silver and copper would not fit beside the bars.
+local function axisCoin(v)
+  if v >= 10000 then return UI.Coin(math.floor(v / 10000) * 10000) end
+  return UI.Coin(v)
+end
+
 -- The hover text of one bar: its date, the total, the warband bank, and on All characters each
 -- character's gold, richest first.
 local function showTip(bar)
@@ -86,8 +92,14 @@ local function parts(panel)
       return
     end
     self.empty:Hide()
-    width = (width and width > 0) and width or self:GetWidth()
-    height = (height and height > 0) and height or self:GetHeight()
+    width = (width and width >= 1) and width or self:GetWidth() or 0
+    height = (height and height >= 1) and height or self:GetHeight() or 0
+    -- Before its first layout a client can report the panel's size as 0: then the window gives it.
+    if (width < 1 or height < 1) and self.FallbackSize then
+      local w, h = self.FallbackSize()
+      if width < 1 then width = w end
+      if height < 1 then height = h end
+    end
     local plotH = math.max(1, height - BELOW - ABOVE)
     -- The bars share the width right of the labels, however many there are: a step can be a
     -- fraction of a pixel, and a bar is at least 1 px wide.
@@ -119,12 +131,18 @@ local function parts(panel)
     end
     self.high:ClearAllPoints()
     self.high:SetPoint("TOPLEFT", self, "TOPLEFT", 0, 0)
-    self.high:SetText(UI.Coin(high))
+    self.high:SetText(axisCoin(high))
     self.high:Show()
-    self.low:ClearAllPoints()
-    self.low:SetPoint("BOTTOMLEFT", self, "BOTTOMLEFT", 0, BELOW)
-    self.low:SetText(UI.Coin(low))
-    self.low:Show()
+    if low == high then
+      self.low:Hide()  -- it would sit on the high label, saying the same
+    else
+      -- level with the lowest bar's top, kept inside the plot
+      local lowH = math.max(0, math.min(plotH, math.floor((low - bottom) / span * plotH)))
+      self.low:ClearAllPoints()
+      self.low:SetPoint("LEFT", self, "BOTTOMLEFT", 0, BELOW + lowH)
+      self.low:SetText(axisCoin(low))
+      self.low:Show()
+    end
     self.first:ClearAllPoints()
     self.first:SetPoint("BOTTOMLEFT", self, "BOTTOMLEFT", LEFT, 0)
     self.first:SetText(points[1].label or "")

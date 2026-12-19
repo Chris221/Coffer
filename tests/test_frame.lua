@@ -956,6 +956,49 @@ test("frame: Session with an alt picked shows that alt's last session only, insi
   end)
 end)
 
+test("frame: the high and low labels show whole gold, the low one at its height", function()
+  wealthWorld(function(w, UI, d)
+    local panel = UI.frame.panels.wealth
+    -- this character 5000 today, the warband bank 20000: the highest bar is Bob's gold + 25000
+    d.chars["Bob-Realm"] = { lastMoney = 98201530 - 25000 }
+    UI.Refresh()
+    local series = w.ns.Wealth.Series(d, { range = "week" })
+    local bottom, top, low, high = w.ns.Wealth.Scale(series.points)
+    eq(high, 98201530)
+    eq(panel.high:GetText(), UI.Coin(98200000))
+    eq(low, 98196530)
+    eq(panel.low:GetText(), UI.Coin(98190000))
+    local bar = shownBars(panel)[1]
+    eq(panel.low.anchor.y, bar.anchor.y + math.floor((low - bottom) / (top - bottom) * bar:GetHeight()))
+    -- a flat range: low is high, and only the high label shows
+    panel.low.Show = function(self) self.hidden = false end
+    panel.low.Hide = function(self) self.hidden = true end
+    UI.state.who = "Bob-Realm"
+    UI.Refresh()
+    eq(panel.low.hidden, true)
+    UI.state.who = "all"
+    UI.Refresh()
+    eq(panel.low.hidden, false)
+  end)
+end)
+
+test("frame: before the panel has a size, the bars take the window's", function()
+  wealthWorld(function(w, UI)
+    local panel = UI.frame.panels.wealth
+    panel:SetWidth(0)
+    panel:SetHeight(0)
+    UI.Refresh()
+    local bars = shownBars(panel)
+    truthy(#bars >= 3, "a few bars, got " .. #bars)
+    for _, b in ipairs(bars) do
+      truthy(b:GetWidth() > 1, "bar width " .. b:GetWidth())
+      truthy(b:GetHeight() > 1, "bar height " .. b:GetHeight())
+    end
+    local right = bars[#bars].anchor.x + bars[#bars]:GetWidth()
+    truthy(right <= UI.frame:GetWidth() - 24, "inside the window less the panel's insets: " .. right)
+  end)
+end)
+
 test("frame: Wealth with no gold history says so", function()
   wealthWorld(function(w, UI, d)
     for _, c in pairs(d.chars) do c.lastMoney = nil end
