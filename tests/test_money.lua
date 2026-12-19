@@ -243,3 +243,18 @@ test("money: worn crafted gear sold later is Gear resold at the full price", fun
   local r = attr(300, { kind = "merchant", sold = { { 4313, 1, 300 } } }, char)
   eq({ r[1].o, r[1].d, r[1].profit, r[1].cost }, { "gear", 300, nil, nil })
 end)
+
+test("money: a sale of a fixed held entry carries the fix", function()
+  local char = {}
+  T.Add(char, 2589, { o = "mob", n = 5, s = 1, c = "Me-R", fx = { o = "herbing", est = true } })
+  local recs = M.Attribute(65, { kind = "merchant", sold = { { 2589, 5, 13 } }, now = 10 }, char)
+  eq(#recs, 1)
+  eq(recs[1].o, "mob")
+  eq(recs[1].est, nil)
+  eq(recs[1].fx, { o = "herbing", est = true, cat = "vendor", ch = "vendor" })
+  -- sold as bought or gear: not fixable, so no fix
+  T.Add(char, 2589, { o = "mob", n = 1, s = 1, c = "Me-R", cost = 5, fx = { o = "herbing", est = true } })
+  recs = M.Attribute(10, { kind = "merchant", sold = { { 2589, 1, 10 } }, now = 10 }, char)
+  eq(recs[1].o, "bought")
+  eq(recs[1].fx, nil)
+end)
