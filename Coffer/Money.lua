@@ -103,7 +103,7 @@ local function ahSale(out, sales, t, ctx, char)
     sale.nm = inv.name
   end
   for i = first, #out do Money.SaleAdd(sale, out[i]) end
-  sales[#sales + 1] = sale
+  if sale.d then sales[#sales + 1] = sale end
   if (inv.deposit or 0) > 0 then
     out[#out + 1] = { t = t, d = inv.deposit, cat = "ahdeposit", ch = "ah" }
   end

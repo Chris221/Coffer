@@ -306,6 +306,16 @@ test("money: two sale mails taken at once are two sales", function()
   eq(sales[1].n, 2); eq(sales[1].d, 190); eq(sales[2].n, 2); eq(sales[2].d, 190)
 end)
 
+test("money: a matched invoice that takes nothing is no sale", function()
+  local c = {}
+  T.Add(c, 7, { o = "mining", n = 2, s = 2, c = "A" })
+  T.List(c, 7, "Copper Ore", 2)
+  local inv = { name = "Copper Ore", count = 0, gross = 0, cut = 0, deposit = 15 }
+  local r, sales = attr(15, { kind = "mail", invoice = inv }, c)
+  eq(#r, 1); eq(r[1].cat, "ahdeposit")
+  eq(sales, {})
+end)
+
 test("money: money that is not an ah sale has no sales", function()
   local _, sales = attr(500, { kind = "loot" }, {})
   eq(sales, {})
