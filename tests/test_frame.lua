@@ -756,3 +756,71 @@ test("frame: the tab bar has AH Sales after Log", function()
     eq(UI.frame.tabBar[5]:GetText(), "AH Sales")
   end)
 end)
+
+-- An opened item's dated sales come 50 at a time.
+local function manySales(w, d, s, count)
+  local sales = {}
+  for i = 1, count do sales[i] = { t = s.start + 100 + i, i = 765, n = 1, d = 95 } end
+  w.ns.Sales.Add(d, s, sales)
+end
+
+-- The sub-lines of the open item: how many are sales, whether a "Show" row, and the last line.
+local function openLines(UI)
+  local rows = logRows(UI)
+  local sales, more, undated = 0, nil, nil
+  for i = 2, #rows do
+    local text = rows[i].label:GetText()
+    if text:find("Show 50 more", 1, true) then more = rows[i]
+    elseif text:find("earlier units sold", 1, true) then undated = rows[i]
+    elseif rows[i].line.sub then sales = sales + 1 end
+  end
+  return sales, more, rows[#rows], undated
+end
+
+test("frame: AH Sales pages an opened item's dated sales 50 at a time", function()
+  salesWorld(function(w, UI, d, s)
+    manySales(w, d, s, 119)
+    UI.Refresh()
+    local rows = logRows(UI)
+    rows[1].scripts.OnMouseUp(rows[1])
+    local sales, more = openLines(UI)
+    eq(sales, 50)
+    truthy(more, "a Show 50 more row")
+    eq(more.line.sub, true)
+    more.scripts.OnMouseUp(more)
+    sales, more = openLines(UI)
+    eq(sales, 100)
+    truthy(more, "a Show 50 more row")
+    more.scripts.OnMouseUp(more)
+    sales, more = openLines(UI)
+    eq(sales, 120)
+    eq(more, nil)
+    -- close and reopen: back to 50
+    rows = logRows(UI)
+    rows[1].scripts.OnMouseUp(rows[1])
+    eq(#logRows(UI), 1)
+    rows[1] = logRows(UI)[1]
+    rows[1].scripts.OnMouseUp(rows[1])
+    sales, more = openLines(UI)
+    eq(sales, 50)
+    truthy(more, "a Show 50 more row after reopening")
+  end)
+end)
+
+test("frame: AH Sales keeps the undated-units line last through every page", function()
+  salesWorld(function(w, UI, d, s)
+    manySales(w, d, s, 119)
+    w.ns.Sessions.Record(d, s, { { t = s.start + 90, d = 1, cat = "ah", ch = "ah", item = 765, n = 130, o = "herbing" } })
+    UI.Refresh()
+    local rows = logRows(UI)
+    rows[1].scripts.OnMouseUp(rows[1])
+    for _, want in ipairs({ 50, 100, 120 }) do
+      local sales, more, last, undated = openLines(UI)
+      eq(sales, want)
+      truthy(undated, "an undated line")
+      truthy(last == undated, "the undated line is last")
+      truthy(last.label:GetText():find("earlier units sold, no dates", 1, true), last.label:GetText())
+      if more then more.scripts.OnMouseUp(more) end
+    end
+  end)
+end)

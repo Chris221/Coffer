@@ -8,6 +8,7 @@ local UI, Sales = ns.UI, ns.Sales
 
 local GREY = "|cff999999"
 local UNKNOWN_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
+local PAGE = 50  -- dated sales shown under an opened item, and how many more each click adds
 
 local function dateOf(fmt, t)
   return (_G.date or os.date)(fmt, t)
@@ -75,12 +76,21 @@ local function lines(ctx)
       kind = "row", icon = icon, text = rowText(row, name, open), right = UI.Coin(row.copper),
       click = function()
         state.expanded[key] = not open or nil
+        if open and state.saleLimits then state.saleLimits[key] = nil end
         UI.Refresh()
       end,
       tip = tip(row, name),
     }
     if open then
-      for _, sale in ipairs(row.sales) do out[#out + 1] = saleLine(row, sale) end
+      state.saleLimits = state.saleLimits or {}
+      local limit = state.saleLimits[key] or PAGE
+      for i = 1, math.min(#row.sales, limit) do out[#out + 1] = saleLine(row, row.sales[i]) end
+      if #row.sales > limit then
+        out[#out + 1] = { kind = "row", sub = true, text = "Show " .. PAGE .. " more", click = function()
+          state.saleLimits[key] = limit + PAGE
+          UI.Refresh()
+        end }
+      end
       if (row.undated or 0) > 0 then
         out[#out + 1] = { kind = "row", sub = true,
                           text = GREY .. "+ " .. row.undated .. " earlier units sold, no dates|r" }
