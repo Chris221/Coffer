@@ -30,5 +30,6 @@ Alts.lua
 Query.lua
 UI.lua
 Bags.lua
+Report.lua
 Events.lua
 Hooks.lua

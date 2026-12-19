@@ -2,6 +2,7 @@
 
 ## Changes
 ### Unreleased
+- Report a problem from the window or with `/coffer bug`: Snag makes a report with Coffer's recent activity to paste at bugs.chrissiena.com. Retail, Mists, Classic Era and TBC Anniversary are new, so please report anything odd there
 - Works on Retail, Mists of Pandaria Classic, Classic Era (with Hardcore and Season of Discovery) and Burning Crusade Anniversary, as well as WoW Forever
 - Gold moved to or from the warband bank or guild bank is a transfer, not spending or income
 - Classic Era and TBC Anniversary: auction listings, deposits and sales are tracked like on the other clients

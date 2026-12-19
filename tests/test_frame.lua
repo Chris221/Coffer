@@ -165,3 +165,23 @@ test("frame: a crafted item shows its cost line and its tooltip lists the craft"
     truthy(table.concat(added, "\n"):find("One craft used:", 1, true), "the tooltip lists the craft")
   end)
 end)
+
+test("frame: the Report a problem link opens Snag's box", function()
+  withFrameApi(function()
+    local w = new_world({ money = 1000 })
+    local asked
+    w.api.SnagAPI = { API = 1, ReportProblem = function(folder) asked = folder end, SetContext = function() end }
+    w:login()
+    load_addon(w.ns, "Coffer/Query.lua")
+    load_addon(w.ns, "Coffer/UI.lua")
+    w.ns.UI.Toggle()
+    truthy(texts():find("Report a problem", 1, true), "link text")
+    local link
+    for _, o in ipairs(made) do
+      if rawget(o, "text") == "Report a problem" and o.scripts.OnClick then link = o end
+    end
+    truthy(link, "link button")
+    link.scripts.OnClick()
+    eq(asked, "Coffer")
+  end)
+end)

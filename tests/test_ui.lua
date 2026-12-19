@@ -211,7 +211,7 @@ test("slash: help and unknown print the command list", function()
   w.ns.Events.Slash("help")
   local help = joined(said)
   for _, c in ipairs({ "/coffer alt add", "/coffer alt remove", "/coffer alt list", "/coffer reset ui",
-                       "/coffer probe" }) do
+                       "/coffer probe", "/coffer bug" }) do
     truthy(help:find(c, 1, true), "help lists " .. c)
   end
   for i = #said, 1, -1 do said[i] = nil end
