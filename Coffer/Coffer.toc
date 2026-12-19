@@ -34,6 +34,7 @@ Sales.lua
 Wealth.lua
 Records.lua
 Farm.lua
+Board.lua
 UI.lua
 LogTab.lua
 SalesTab.lua
