@@ -10,7 +10,7 @@
 - History lists its sessions in columns: start, length, earned, cash net and gold per hour
 - A sale counts in the session you sell it in, under the activity the items came from and with its profit over what they cost. It used to count in the session where you picked the items up, so selling yesterday's crafts showed only in Cash net. Sales from before this version stay where they were
 - A bought or crafted item costs exactly what it cost: 5 water bought for 23c and sold back for 5c now show 18c lost, not 15c (the cost of one was rounded down)
-- A settings page under Options → AddOns → Coffer (also `/coffer settings`, the gear on the window, or right-click the minimap button): show or hide the minimap button, the thousands separator for gold (the game's own by default, or none, comma, period, space or apostrophe), delete a renamed or deleted character's data, reset the window
+- A settings page under Options → AddOns → Coffer (also `/coffer settings`, the gear on the window, or right-click the minimap button): show or hide the minimap button, the thousands separator for gold (the game's own by default, or none, comma, period, space or apostrophe), a 12-hour clock, realm time instead of your computer's, delete a renamed or deleted character's data, reset the window
 - The window can be resized from its bottom-right corner
 - Report a problem from the window or with `/coffer bug`: Snag makes a report with Coffer's recent activity to paste at bugs.chrissiena.com. Retail, Mists, Classic Era and TBC Anniversary are new, so please report anything odd there
 - Works on Retail, Mists of Pandaria Classic, Classic Era (with Hardcore and Season of Discovery) and Burning Crusade Anniversary, as well as WoW Forever

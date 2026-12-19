@@ -12,7 +12,7 @@ local UNKNOWN_ICON = "Interface\\Icons\\INV_Misc_QuestionMark"
 local PAGE = 50  -- dated sales shown under an opened item, and how many more each click adds
 
 local function dateOf(fmt, t)
-  return (_G.date or os.date)(fmt, t)
+  return ns.Date(fmt, t)  -- the clock chosen in settings
 end
 
 local function nameAndIcon(item)

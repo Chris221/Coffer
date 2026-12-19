@@ -234,8 +234,7 @@ local function hourPoint(m, log, h, stop)
   for key, g in pairs(by) do byChar[key] = math.max(0, g - (after[key] or 0)) end
   total = math.max(0, total)
   local wb = m.warband(day, wbAfter)
-  local fmt = dateFn()
-  return { label = fmt("%H:00", h), title = fmt(DAY_FORMAT .. " %H:00", h), chars = total, warband = wb,
+  return { label = ns.Date("%H:00", h), title = ns.Date(DAY_FORMAT .. " %H:00", h), chars = total, warband = wb,
            total = total + (wb or 0), byChar = byChar }
 end
 

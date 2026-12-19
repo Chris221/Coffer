@@ -56,6 +56,8 @@ Open Options → AddOns → Coffer, type `/coffer settings`, click the gear on t
 
 - **Show minimap button** to show or hide the minimap button.
 - **Thousands separator** to pick how gold is written: the game's own, none, comma, period, space or apostrophe. Each choice shows an example.
+- **Use a 12-hour clock** to show times as 9:05 PM. Until you tick or untick it, it follows the game's own clock setting.
+- **Show realm time instead of this computer's** for every time Coffer shows: session starts, History, the Log, AH Sales and Wealth's hours. Days still begin at your local midnight, so a sale late in the evening can show an after-midnight realm time and still count for your local date.
 - **Reset window size and position**, which puts the window back in the middle of the screen at its default size. `/coffer reset ui` does the same, and neither touches your totals or your other settings.
 - **Characters**, a list of every character Coffer knows. **Delete** removes one character's data, for characters you renamed or deleted, and takes it off your alt list. The credit for anything it gathered that your other characters already sold goes with it; anything they still hold counts for whoever sells it. It asks first, and it can't be undone.
 

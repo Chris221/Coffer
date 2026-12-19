@@ -177,6 +177,38 @@ end)
 
 -- The page's controls. pageWorld wraps CreateFrame to record each widget's template, gives check
 -- buttons a Text and SetChecked/GetChecked, and registers on the legacy API so the panel exists.
+test("options: the clock is 12-hour when the game's clock is, until a choice is saved; realm time is off", function()
+  optionsWorld({}, function(w)
+    local O = w.ns.Options
+    local had = _G.GetCVar
+    local mode
+    _G.GetCVar = function(name) if name == "timeMgrUseMilitaryTime" then return mode end end
+    mode = "0"
+    eq(O.Clock12({ settings = {} }), true)
+    mode = "1"
+    eq(O.Clock12({ settings = {} }), false)
+    mode = nil
+    eq(O.Clock12({ settings = {} }), false, "a client that doesn't say keeps 24-hour")
+    mode = "0"
+    eq(O.Clock12({ settings = { clock12 = false } }), false, "a saved choice wins")
+    eq(O.RealmTime({ settings = {} }), false)
+    eq(O.RealmTime({ settings = { realmTime = true } }), true)
+    _G.GetCVar = had
+  end)
+end)
+
+test("options: setup applies the saved clock; a change applies it and refreshes the window", function()
+  optionsWorld({}, function(w)
+    eq(w.ns.clock, { twelve = true, realm = true })
+    local n = 0
+    w.ns.UI.Refresh = function() n = n + 1 end
+    w.ns.Options.SetClock(w:db(), "clock12", false)
+    eq({ w.ns.clock.twelve, w:db().settings.clock12, n }, { false, false, 1 })
+    w.ns.Options.SetClock(w:db(), "realmTime", false)
+    eq(w.ns.clock.realm, false)
+  end, { db = { settings = { clock12 = true, realmTime = true } } })
+end)
+
 local function pageWorld(extra, fn, worldOpts)
   extra = extra or {}
   local base = S.GLOBALS.CreateFrame
@@ -245,6 +277,24 @@ test("panel: the minimap box shows and hides the button, and reads /coffer minim
     w.ns.Events.Slash("minimap")  -- hides it
     O.panel:Show()
     eq(O.check.checks[#O.check.checks], false)
+  end)
+end)
+
+test("panel: the clock boxes show the clock in force and save a choice", function()
+  pageWorld({}, function(w)
+    local O = w.ns.Options
+    O.panel:Show()
+    eq(O.clock12.Text.text, "Use a 12-hour clock (9:05 PM)")
+    eq(O.realmTime.Text.text, "Show realm time instead of this computer's")
+    eq({ O.clock12.checked, O.realmTime.checked }, { false, false })
+    O.clock12.GetChecked = function() return true end
+    O.clock12.scripts.OnClick(O.clock12)
+    eq({ w:db().settings.clock12, w.ns.clock.twelve, O.clock12.checked }, { true, true, true })
+    O.realmTime.GetChecked = function() return true end
+    O.realmTime.scripts.OnClick(O.realmTime)
+    eq({ w:db().settings.realmTime, w.ns.clock.realm, O.realmTime.checked }, { true, true, true })
+    w.ns.Options.SetClock(w:db(), "clock12", nil)
+    w.ns.Options.SetClock(w:db(), "realmTime", nil)
   end)
 end)
 

@@ -20,6 +20,7 @@ local FILES = {
   "test_report",
   "test_ui",
   "test_options",
+  "test_clock",
   "test_clients",
 }
 

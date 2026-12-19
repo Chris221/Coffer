@@ -46,6 +46,36 @@ end
 
 local function db() return ns.Events and ns.Events.db() end
 
+-- The clock. 12-hour, until set, follows the game's own clock (its 24-hour mode off); a client that
+-- doesn't say keeps 24-hour, as Coffer always showed. Realm time is off until set.
+function Options.GameClock12()
+  local get = (_G.C_CVar and _G.C_CVar.GetCVar) or _G.GetCVar
+  local v = get and get("timeMgrUseMilitaryTime")
+  return v == "0" or v == 0
+end
+
+function Options.Clock12(d)
+  local saved = d and d.settings and d.settings.clock12
+  if saved ~= nil then return saved end
+  return Options.GameClock12()
+end
+
+function Options.RealmTime(d)
+  return (d and d.settings and d.settings.realmTime) == true
+end
+
+function Options.ApplyClock(d)
+  ns.clock.twelve, ns.clock.realm = Options.Clock12(d) and true or false, Options.RealmTime(d)
+end
+
+-- Save one clock choice (field "clock12" or "realmTime"), apply it, and redraw the window.
+function Options.SetClock(d, field, value)
+  d.settings = d.settings or {}
+  d.settings[field] = value
+  Options.ApplyClock(d)
+  if ns.UI and ns.UI.Refresh then ns.UI.Refresh() end
+end
+
 -- The dropdown entry the saved choice names (Game's own when none, or one no longer in the list).
 local function currentEntry(d)
   local saved = d and d.settings and d.settings.separator
@@ -143,6 +173,25 @@ local function buildCheck(panel)
   return check
 end
 
+-- A box for one clock choice, saved as settings[field].
+local function clockCheck(panel, text, field)
+  local check = _G.CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+  local label = check.Text or check.text
+  if not label then
+    label = check:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    label:SetPoint("LEFT", check, "RIGHT", 4, 0)
+  end
+  label:SetText(text)
+  check.label = label
+  check:SetScript("OnClick", function(self)
+    local d = db()
+    if not d then return end
+    Options.SetClock(d, field, self:GetChecked() and true or false)
+    Options.RefreshPanel()
+  end)
+  return check
+end
+
 -- The dropdown, of the best kind the client has: template, MenuUtil menu, or stepping button.
 local function buildDropdown(panel)
   local CreateFrame = _G.CreateFrame
@@ -195,9 +244,14 @@ function Options.Build()
   Options.dropdown = buildDropdown(panel)
   Options.dropdown:SetPoint("LEFT", sepLabel, "RIGHT", 12, 0)
 
+  Options.clock12 = clockCheck(panel, "Use a 12-hour clock (9:05 PM)", "clock12")
+  Options.clock12:SetPoint("TOPLEFT", sepLabel, "BOTTOMLEFT", -4, -12)
+  Options.realmTime = clockCheck(panel, "Show realm time instead of this computer's", "realmTime")
+  Options.realmTime:SetPoint("TOPLEFT", Options.clock12, "BOTTOMLEFT", 0, -2)
+
   Options.resetButton = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
   Options.resetButton:SetSize(220, 24)
-  Options.resetButton:SetPoint("TOPLEFT", sepLabel, "BOTTOMLEFT", 0, -16)
+  Options.resetButton:SetPoint("TOPLEFT", Options.realmTime, "BOTTOMLEFT", 4, -12)
   Options.resetButton:SetText("Reset window size and position")
   Options.resetButton:SetScript("OnClick", function() ns.Events.ResetWindow() end)
 
@@ -286,6 +340,8 @@ function Options.RefreshPanel()
   end
   local d = db()
   if not d then return end
+  Options.clock12:SetChecked(Options.Clock12(d) and true or false)
+  Options.realmTime:SetChecked(Options.RealmTime(d))
   local dd = Options.dropdown
   if dd.kind == "template" then
     if dd.GenerateMenu then dd:GenerateMenu() end
@@ -362,8 +418,9 @@ function Options.Open()
   return true
 end
 
--- At ADDON_LOADED: apply the saved separator, then register the page.
+-- At ADDON_LOADED: apply the saved separator and clock, then register the page.
 function Options.Setup(db)
   ns.Format.SetSeparator(Options.Separator(db))
+  Options.ApplyClock(db)
   Options.Register()
 end

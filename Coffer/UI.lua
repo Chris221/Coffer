@@ -357,7 +357,7 @@ function UI.HistoryLine(s, showChar, fmt)
   local extra = {}
   if s.name then extra[#extra + 1] = s.name end
   if showChar then extra[#extra + 1] = s.char end
-  local text = s.startLabel or fmt(s.start)
+  local text = s.start and fmt(s.start) or s.startLabel
   if #extra > 0 then text = text .. "  |cff999999" .. table.concat(extra, " · ") .. "|r" end
   return { kind = "history", id = s.id, text = text, tip = UI.SessionLine(s, showChar, fmt),
            cols = { UI.Duration(s.active), UI.Coin(s.earned or 0), netText(s.net or 0),
@@ -366,7 +366,7 @@ end
 
 -- One past session (from Query.Sessions) in words. fmt(start) gives the date text.
 function UI.SessionLine(s, showChar, fmt)
-  local parts = { s.startLabel or fmt(s.start) }
+  local parts = { s.start and fmt(s.start) or s.startLabel }
   if s.name then parts[#parts + 1] = s.name end
   if showChar then parts[#parts + 1] = s.char end
   parts[#parts + 1] = UI.Duration(s.active)
@@ -1236,8 +1236,7 @@ local function build()
 end
 
 local function dateText(t)
-  local fn = _G.date or os.date
-  return fn("%b %d %H:%M", t)
+  return ns.Date("%b %d %H:%M", t)
 end
 
 local function setCard(card, text, r, g, b)
@@ -1270,7 +1269,7 @@ function UI.Refresh()
     f.back:Show()
     f.who:Hide()
   elseif run then
-    setTitle(f, "Coffer · " .. run.startLabel .. " · " .. run.char)
+    setTitle(f, "Coffer · " .. ns.StartText(run) .. " · " .. run.char)
     f.runLabel:Show()
     if not f.runName:HasFocus() then f.runName:SetText(run.name or "") end
     f.runName:Show()
