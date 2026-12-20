@@ -867,7 +867,7 @@ test("comm: your update goes out a minute after login, then at most every 5 minu
   local t0 = A.clock
   local farming = { [30] = true, [210] = true, [420] = true, [1000] = true }
   -- Whispers fail with failCode while it is set. tries[k]: the sends of the answer to B's k-th hello.
-  local at, tries, k, failCode, kept = {}, { 0, 0, 0 }, 1, nil, nil
+  local at, tries, k, failCode, kept, owedEver = {}, { 0, 0, 0 }, 1, nil, nil, false
   A.social.result = function(chatType)
     if failCode and chatType == "WHISPER" then return failCode end
     return 0
@@ -876,6 +876,8 @@ test("comm: your update goes out a minute after login, then at most every 5 minu
     local n = #A.sent
     bus:wait(1)
     if farming[s] then kill(A, 50 + s) end
+    -- The second answer's drop must owe no one a resend (a tick would empty owedTo again, so look every second).
+    if s >= 100 and s < 200 and next(A.ns.Comm.state.owedTo) then owedEver = true end
     -- B says hello after the first kill: A's answer to B must not hold back the update to the guild.
     if s == 40 then B.ns.Comm.Hello() end
     -- A second hello, whose answer is throttled until it is dropped: no resend to everyone follows.
@@ -886,6 +888,7 @@ test("comm: your update goes out a minute after login, then at most every 5 minu
     if s == 200 then
       failCode = nil
       eq(A.ns.Comm.state.owed, false, "a dropped answer owes nothing")
+      eq(owedEver, false, "not even to the friend it missed")
       eq(at, { 90 }, "and nothing more went to everyone")
     end
     -- A third, whose answer gets a code that drops it at once: lastPayload stays, so the unchanged
