@@ -65,14 +65,23 @@ local function home()
   return nil
 end
 
--- The character being played, by name, or nil when the client gives none.
+-- The character being played, by the name chat writes it with, or nil when the client gives none.
+-- WoW: Forever characters have surnames: chat, the guild roster and Battle.net write "Name Surname", a
+-- whisper needs all of it, and UnitName("player") gives the two parts. So where the realm is unknown,
+-- a second part is the surname. UnitNameUnmodified (the name as it is, not as a setting shows it) is read
+-- first where the client has it.
 local function myName()
-  local n = ask(E.api.UnitName, "player")
-  if type(n) == "string" and n ~= "" then return n end
-  return nil
+  local n, second = ask(E.api.UnitNameUnmodified, "player")
+  if type(n) ~= "string" or n == "" then n, second = ask(E.api.UnitName, "player") end
+  if type(n) ~= "string" or n == "" then return nil end
+  if not n:find(" ", 1, true) and type(second) == "string" and second ~= "" and not home() then
+    n = n .. " " .. second
+  end
+  return n
 end
 
--- A whisper to yourself: Name-Realm, or Name where the realm is unknown (Forever). Nil with no name.
+-- A whisper to yourself: Name-Realm, or your name as myName gives it where the realm is unknown (Forever).
+-- Nil with no name.
 local function myself()
   local n, r = myName(), home()
   if not n then return nil end
@@ -87,17 +96,26 @@ end
 
 local function realmKey(r) return (r:lower():gsub("%s", "")) end
 
--- The same character? Names split at the first "-"; a missing realm matches `home`, or anything while
--- `home` is unknown.
+-- A name's parts: the character name, the surname (Forever writes "Name Surname") or nil, and the realm
+-- (after the first "-") or nil.
+local function nameParts(s)
+  local head, realm = s:match("^([^%-]*)%-(.*)$")
+  if not head then head = s end
+  if realm == "" then realm = nil end
+  local base, surname = head:match("^(%S*)%s+(.-)%s*$")
+  if not base then base = head end
+  if surname == "" then surname = nil end
+  return base, surname, realm
+end
+
+-- The same character? The character names must match; surnames only when both names carry one (the
+-- client can leave it out); a missing realm matches `home`, or anything while `home` is unknown.
 function Comm.SameName(a, b, home)
   if type(a) ~= "string" or type(b) ~= "string" then return false end
-  local an, ar = a:match("^([^%-]*)%-(.*)$")
-  if not an then an, ar = a, nil end
-  local bn, br = b:match("^([^%-]*)%-(.*)$")
-  if not bn then bn, br = b, nil end
+  local an, as, ar = nameParts(a)
+  local bn, bs, br = nameParts(b)
   if an ~= bn then return false end
-  if ar == "" then ar = nil end
-  if br == "" then br = nil end
+  if as and bs and as:lower() ~= bs:lower() then return false end
   if ar and br then return realmKey(ar) == realmKey(br) end
   if not ar and not br then return true end
   local known = ar or br
@@ -350,12 +368,12 @@ end
 
 -- Who gets a message ------------------------------------------------------------------------------------------
 
--- Names are looked up by their base name, lowercased, so finding one doesn't walk a whole roster:
--- index[base:lower()] = the full names with that base. Comm.SameName decides among those, so its realm
--- rule (and its case) still applies.
+-- Names are looked up by their character name (before any surname or realm), lowercased, so finding one
+-- doesn't walk a whole roster: index[base:lower()] = the full names with that base. Comm.SameName decides
+-- among those, so its surname and realm rules (and its case) still apply.
 local NONE = {}
 
-local function nameKey(name) return (name:match("^[^%-]*")):lower() end
+local function nameKey(name) return (name:match("^[^%- ]*")):lower() end
 
 local function addName(index, name)
   local k = nameKey(name)

@@ -2097,6 +2097,60 @@ test("comm: only your own guild message or whisper counts for check and echo", f
   truthy(A.ns.Comm.state.echoPlayer, "and your own guild message")
 end)
 
+test("comm: Forever surnames: you are whispered and recognized by your whole name", function()
+  -- Seen in game on Forever (2026-12-20): UnitName("player") gives "Safycha", "Forever"; chat, the guild
+  -- roster and Battle.net write "Safycha Forever"; a whisper to "Safycha" alone finds no one.
+  local HEAD = "Coffer board check (WoW Forever): "
+  local bus = social_bus()
+  bus.guildEcho = true
+  local A = player(bus, "Safycha", { guild = "G", surname = "Forever", home = "", interface = 16000 })
+  local B = player(bus, "Dirtydjango", { guild = "G", surname = "Fett", home = "", interface = 16000 })
+  A.ns.Events.state.probe = true
+  local said = chat(A)
+  A.ns.Events.Slash("board check")
+  A:wait(10)
+  eq(routeOf(A.sent[2]), "WHISPER Safycha Forever")
+  eq(said[#said], HEAD .. "guild message came back: yes. Whisper to yourself came back: yes.")
+  truthy(probed(A, "board got guild C from Safycha Forever"))
+  truthy(probed(A, "board got whisper C from Safycha Forever"))
+
+  -- Echo comes back, under your whole name, and a guildmate gets your lines.
+  farmed(A, A.ns.Events.state.charKey, "herbing", 1448, 3600, 200000)
+  A.ns.Comm.SetSharing(true)
+  A.ns.Events.Slash("board echo")
+  A:wait(5)
+  truthy(A.ns.Comm.state.echoPlayer, "the echo came back")
+  eq(A.ns.Comm.state.echoPlayer.name, "Safycha Forever")
+  A.ns.Comm.Broadcast()
+  A:wait(5)
+  eq(B:db().peers[A:db().shareID].name, "Safycha Forever")
+
+  -- Matching: the character name decides; surnames only when both carry one.
+  local same = A.ns.Comm.SameName
+  truthy(same("Safycha Forever", "Safycha", nil))
+  truthy(same("Safycha", "Safycha Forever", nil))
+  truthy(same("Safycha Forever", "safycha forever", nil) == false, "the character name's case still counts")
+  truthy(same("Bob Fett", "Bob fett", nil))
+  truthy(not same("Bob Fett", "Bob Smith", nil))
+  truthy(not same("Safycha Forever", "Saf", nil))
+  truthy(same("Bob Fett-Realm", "Bob", "Realm"))
+  truthy(not same("Bob Fett-Other", "Bob Fett", "Realm"))
+  truthy(same("Bob-Realm", "Bob-Realm", "Realm"))
+
+  -- With no surname from the client yet, the whisper goes to the name alone, as before.
+  local bus2 = social_bus()
+  local C = player(bus2, "Mainy", { home = "", interface = 16000 })
+  C.api.UnitName = function(unit) if unit == "player" then return "Mainy", "" end end
+  C.ns.Events.Slash("board check")
+  C:wait(1)
+  eq(routeOf(C.sent[1]), "WHISPER Mainy")
+  -- UnitNameUnmodified, where the client has it, comes first: a setting can hide the surname from UnitName.
+  C.api.UnitNameUnmodified = function(unit) if unit == "player" then return "Mainy", "Smith" end end
+  C.ns.Events.Slash("board check")
+  C:wait(1)
+  eq(routeOf(C.sent[#C.sent]), "WHISPER Mainy Smith")
+end)
+
 test("comm: board echo off takes only the whispers to yourself", function()
   local bus = social_bus()
   local A = sharer(bus, "Mainy", { guild = "G", lockdown = false })

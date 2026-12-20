@@ -118,6 +118,11 @@ Chris's clients (as API references only):
 - **Forever's realm names** read like `CAMWOWUS1Realm2PvP` in the friend and guild APIs, and
   `GetRealmName()` returns `""`. Coffer shows names without realms, and marks a friend from another
   realm with the game's own `FOREIGN_SERVER_LABEL` (else " (*)").
+- **Forever's surnames** (seen in game 2026-12-20): chat senders, the guild roster and Battle.net's
+  `characterName` write a character as "Name Surname"; `UnitName("player")` gives the two parts. A
+  whisper (an addon message's too) reaches only the whole "Name Surname": to "Name" alone the game
+  answers "No player named …". So Coffer whispers you by your whole name, and compares names by the
+  character name, with the surnames only when both carry one.
 - **Your own messages:** the Wiki's own example whispers an addon message to yourself, so a whisper to
   yourself comes back. Whether your own GUILD message comes back is not documented. Installed addons
   drop their own guild messages on Forever (a comment says so) and on Retail and Mists (they filter

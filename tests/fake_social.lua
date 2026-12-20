@@ -5,9 +5,15 @@
 function social_bus()
   local bus = { worlds = {}, online = {}, guildEcho = false }
 
-  local function fullName(w) return w.name .. "-" .. w.realm end
+  -- The name chat writes a world's character with: Name-Realm, or with opts.surname (WoW: Forever)
+  -- "Name Surname", which is also the only name a whisper reaches.
+  local function fullName(w)
+    if w.social and w.social.surname then return w.name .. " " .. w.social.surname end
+    return w.name .. "-" .. w.realm
+  end
 
   local function matches(w, name)
+    if w.social and w.social.surname then return name == fullName(w) end
     return name == fullName(w) or name == w.name
   end
 
@@ -137,6 +143,15 @@ function social_bus()
 
     if opts.trial ~= nil then api.IsTrialAccount = function() return opts.trial end end
     if opts.veteran ~= nil then api.IsVeteranTrialAccount = function() return opts.veteran end end
+    if opts.surname then
+      -- Forever: the name and the surname as two values, and no realm anywhere.
+      local unitName = api.UnitName
+      api.UnitName = function(unit)
+        if unit == "player" then return w.name, opts.surname end
+        return unitName(unit)
+      end
+      api.GetRealmName = function() return "" end
+    end
     api.GetBuildInfo = function() return "1.0.0", "1", "Jan 1 2000", opts.interface or 11509 end
     api.GetNormalizedRealmName = function()
       if opts.home ~= nil then return opts.home end
