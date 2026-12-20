@@ -71,7 +71,11 @@ function social_bus()
       for _, n in ipairs(opts.roster or {}) do list[#list + 1] = n end
       return list
     end
-    api.GetNumGuildMembers = function() return #roster() end
+    api.GetNumGuildMembers = function()
+      local n = #roster()
+      local online = opts.online or math.min(n, 1)
+      return n, online, online
+    end
     api.GetGuildRosterInfo = function(i) return roster()[i] end
     api.C_GuildInfo = {
       GuildRoster = function()

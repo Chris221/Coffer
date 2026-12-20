@@ -21,7 +21,7 @@ Comm.MAX_TRIES = 5
 -- friends known to use Coffer this login, { ["w:" .. name] or ["b:" .. id] = recipient }.
 local state = {
   queue = {}, known = {}, nextAt = 0, backoff = Comm.BACKOFF, gen = 0, inPump = false,
-  groups = 0, resend = {}, lastPayload = nil, mid = nil,
+  groups = 0, owed = false, lastPayload = nil, mid = nil,
 }
 Comm.state = state
 
@@ -122,14 +122,14 @@ local function allowed(e) return Comm.Sharing() or e.opts.test or e.opts.stop en
 
 -- The rest of an update whose parts a lockdown held too long: its receivers would keep half of it, so
 -- all of it goes and the next tick sends it again.
-local function dropGroup(e)
+local function dropGroup(e, why, resend)
   local i = 1
   while i <= #state.queue do
     if state.queue[i].group == e.group then table.remove(state.queue, i) else i = i + 1 end
   end
   state.lastPayload = nil
-  state.resend[keyOf(e.to)] = e.to
-  E.probe("board drop " .. ROUTE[e.to.kind] .. " held")
+  if resend then state.owed = true end
+  E.probe("board drop " .. ROUTE[e.to.kind] .. " " .. why)
 end
 
 -- One send attempt: the game's answer, or false when the route is missing altogether.
@@ -156,8 +156,10 @@ function pump()
     local e = q[1]
     local route = ROUTE[e.to.kind]
     if not allowed(e) then
-      table.remove(q, 1)
-      E.probe("board drop " .. route .. " off")
+      if e.group then dropGroup(e, "off", false) else
+        table.remove(q, 1)
+        E.probe("board drop " .. route .. " off")
+      end
     else
       local t = E.now()
       if t < state.nextAt - 1e-6 then
@@ -169,8 +171,10 @@ function pump()
       if not held then
         sent, r = transmit(e)
         if not sent then
-          table.remove(q, 1)
-          E.probe("board drop " .. route .. " route")
+          if e.group then dropGroup(e, "route", false) else
+            table.remove(q, 1)
+            E.probe("board drop " .. route .. " route")
+          end
         else
           E.probe(string.format("board send %s %s result %s", route, letter(e.text),
             type(r) == "number" and tostring(r) or "-"))
@@ -180,7 +184,7 @@ function pump()
       if held then
         e.held = e.held or t
         if e.group and t - e.held > ns.Share.JOIN_TIMEOUT then
-          dropGroup(e)
+          dropGroup(e, "held", true)
         else
           state.nextAt = t + Comm.SEND_GAP
           schedule(Comm.SEND_GAP)
@@ -195,10 +199,12 @@ function pump()
         elseif r == 3 or r == 8 or r == 9 then
           e.tries = (e.tries or 0) + 1
           if e.tries >= Comm.MAX_TRIES then
-            table.remove(q, 1)
+            if e.group then dropGroup(e, "tries", true) else
+              table.remove(q, 1)
+              E.probe("board drop " .. route .. " tries")
+            end
             state.backoff = Comm.BACKOFF
             state.nextAt = t + Comm.SEND_GAP
-            E.probe("board drop " .. route .. " tries")
             if q[1] then schedule(Comm.SEND_GAP) end
           else
             state.nextAt = t + state.backoff
@@ -206,9 +212,11 @@ function pump()
             schedule(state.nextAt - t)
           end
         else
-          table.remove(q, 1)
+          if e.group then dropGroup(e, "result", false) else
+            table.remove(q, 1)
+            E.probe("board drop " .. route .. " result")
+          end
           state.nextAt = t + Comm.SEND_GAP
-          E.probe("board drop " .. route .. " result")
           if q[1] then schedule(Comm.SEND_GAP) end
         end
         break
@@ -220,7 +228,7 @@ end
 
 -- Queues one message to one recipient: only while sharing, or for the player's own check (opts.test) and a
 -- stop (opts.stop). opts.group ties the parts of one update together.
-function Comm.Send(to, text, opts)
+local function enqueue(to, text, opts)
   opts = opts or {}
   if type(to) ~= "table" or not ROUTE[to.kind] then return false end
   if not (Comm.Sharing() or opts.test or opts.stop) then
@@ -228,8 +236,13 @@ function Comm.Send(to, text, opts)
     return false
   end
   state.queue[#state.queue + 1] = { to = to, text = text, opts = opts, group = opts.group }
-  pump()
   return true
+end
+
+function Comm.Send(to, text, opts)
+  local ok = enqueue(to, text, opts)
+  if ok then pump() end
+  return ok
 end
 
 -- Who gets a message ------------------------------------------------------------------------------------------
@@ -237,7 +250,7 @@ end
 local function guildNames()
   local list = {}
   if ask(E.api.IsInGuild) ~= true then return list end
-  local n = tonumber(ask(E.api.GetNumGuildMembers)) or 0
+  local n = tonumber((ask(E.api.GetNumGuildMembers))) or 0
   for i = 1, n do
     local name = ask(E.api.GetGuildRosterInfo, i)
     if type(name) == "string" and name ~= "" then list[#list + 1] = name end
@@ -260,7 +273,7 @@ function Comm.Recipients()
   local friends = {}
   local fl = api.C_FriendList
   if fl then
-    local n = tonumber(ask(fl.GetNumFriends)) or 0
+    local n = tonumber((ask(fl.GetNumFriends))) or 0
     for i = 1, n do
       local info = ask(fl.GetFriendInfoByIndex, i)
       if type(info) == "table" and type(info.name) == "string" and info.name ~= "" then
@@ -276,7 +289,7 @@ function Comm.Recipients()
     local total = tonumber((ask(api.BNGetNumFriends))) or 0
     local wow = type(api.BNET_CLIENT_WOW) == "string" and api.BNET_CLIENT_WOW or "WoW"
     for i = 1, total do
-      local accounts = tonumber(ask(bn.GetFriendNumGameAccounts, i)) or 0
+      local accounts = tonumber((ask(bn.GetFriendNumGameAccounts, i))) or 0
       for j = 1, accounts do
         local info = ask(bn.GetFriendGameAccountInfo, i, j)
         if type(info) == "table" and info.gameAccountID ~= nil and info.clientProgram == wow
@@ -321,14 +334,16 @@ end
 function Comm.SendUpdate(to)
   local d = db()
   if not (d and Comm.Sharing()) then return end
-  local epoch = tonumber(ask(E.api.time)) or 0
+  local epoch = tonumber((ask(E.api.time))) or 0
   local payload = ns.Share.Encode(ns.Share.Payload(d, epoch, E.state.charKey))
   state.groups = state.groups + 1
   local group = state.groups
-  for _, text in ipairs(ns.Share.Parts(payload, client(), shareID(d), nextMid())) do
-    Comm.Send(to, text, { group = group })
-  end
   state.lastPayload = payload
+  -- Every part is queued before the first goes out, so a failure can drop the whole update.
+  for _, text in ipairs(ns.Share.Parts(payload, client(), shareID(d), nextMid())) do
+    enqueue(to, text, { group = group })
+  end
+  pump()
 end
 
 -- The update to the guild and to each known friend.
@@ -363,7 +378,7 @@ function Comm.SetSharing(on)
       if e.opts.test then keep[#keep + 1] = e end
     end
     state.queue = keep
-    state.resend = {}
+    state.owed = false
     state.lastPayload = nil
     if was and type(d.shareID) == "string" then stops(d) end
   end
@@ -393,11 +408,11 @@ function Comm.Entered(isInitialLogin, isReloadingUi)
   end
 end
 
--- The ticker: for now it only sends again an update a long lockdown cut short; the timed updates come later.
+-- The ticker: for now it only sends again an update a failed send cut short (lastPayload cleared and a
+-- resend owed); the timed updates come later.
 function Comm.Tick()
-  if not next(state.resend) then return end
+  if not state.owed or state.lastPayload ~= nil then return end
   if not Comm.Sharing() or lockdown() then return end
-  local again = state.resend
-  state.resend = {}
-  for _, to in pairs(again) do Comm.SendUpdate(to) end
+  state.owed = false
+  Comm.Broadcast()
 end

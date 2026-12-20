@@ -424,3 +424,57 @@ test("comm: a check stays queued when sharing goes off", function()
   table.sort(texts)
   eq(texts, { "1C", "1S" })
 end)
+
+test("comm: the guild size is the first number the game gives, whatever follows", function()
+  for _, online in ipairs({ 1, 40 }) do
+    local bus = social_bus()
+    local roster = {}
+    for i = 1, 45 do roster[i] = "Mem" .. i .. "-Realm" end
+    local A = player(bus, "Aaa", { guild = "G", online = online, roster = roster, friends = { "Mem3-Realm", "Zed-Realm" } })
+    player(bus, "Zed", {})
+    local n, o = A.api.GetNumGuildMembers()
+    eq(n, 46)
+    eq(o, online)
+    local r = A.ns.Comm.Recipients()
+    eq(#r, 2, "Mem3 is a guildmate, Zed a friend")
+    eq(r[2], { kind = "whisper", name = "Zed-Realm" })
+  end
+end)
+
+test("comm: a part that keeps failing drops its whole update and sends it again on the next tick", function()
+  local bus = social_bus()
+  local A
+  A = player(bus, "Aaa", { guild = "G", result = function()
+    local m = A.sent[#A.sent].text
+    if m:find(",2,3:", 1, true) then return 3 end
+    return 0
+  end })
+  bigUpdate(A)
+  A.ns.Comm.SetSharing(true)
+  A:wait(5)
+  local n0 = #A.sent
+  A.ns.Comm.SendUpdate(GUILD)
+  A:wait(60)
+  local sent = after(A, n0)
+  local part3 = 0
+  for _, m in ipairs(sent) do if m.text:find(",3,3:", 1, true) then part3 = part3 + 1 end end
+  eq(part3, 0, "part 3 never goes out")
+  eq(#A.ns.Comm.state.queue, 0)
+  eq(A.ns.Comm.state.lastPayload, nil)
+  A.social.result = 0
+  local n1 = #A.sent
+  A.ns.Events.Tick()
+  A:wait(5)
+  eq(types(after(A, n1)), "UUU")
+  -- A permanent code drops the update and does not ask for another.
+  A.social.result = function() return 7 end
+  local n2 = #A.sent
+  A.ns.Comm.SendUpdate(GUILD)
+  A:wait(10)
+  eq(#after(A, n2), 1)
+  eq(#A.ns.Comm.state.queue, 0)
+  A.social.result = 0
+  A.ns.Events.Tick()
+  A:wait(10)
+  eq(#after(A, n2), 1, "no resend")
+end)
