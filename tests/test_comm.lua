@@ -800,6 +800,37 @@ test("comm: stop removes your lines on other clients", function()
   eq(boardNames(C), {})
 end)
 
+test("comm: a friend in your guild is known, and sent to once, through the guild", function()
+  local bus = social_bus()
+  local A = player(bus, "Aaa", { guild = "G", friends = { "Bbb-Realm", "Ccc-Realm" } })
+  local B = player(bus, "Bbb", { guild = "G", friends = { "Aaa-Realm" } })
+  local C = player(bus, "Ccc", { friends = { "Aaa-Realm" } })
+  B.ns.Comm.SetSharing(true)
+  C.ns.Comm.SetSharing(true)
+  A.ns.Comm.SetSharing(true)
+  bus:wait(10)
+  bus:wait(10)
+  local keys = {}
+  for k in pairs(A.ns.Comm.state.known) do keys[#keys + 1] = k end
+  table.sort(keys)
+  eq(keys, { "w:Bbb-Realm", "w:Ccc-Realm" }, "both friends answered by whisper and are known")
+  local n0 = #A.sent
+  A.ns.Comm.Broadcast()
+  bus:wait(10)
+  local routes = {}
+  for _, m in ipairs(after(A, n0)) do routes[#routes + 1] = routeOf(m) end
+  table.sort(routes)
+  eq(routes, { "GUILD nil", "WHISPER Ccc-Realm" }, "B gets it through the guild only")
+  local n1 = #A.sent
+  A.ns.Comm.SetSharing(false)
+  bus:wait(10)
+  routes = {}
+  for _, m in ipairs(after(A, n1)) do routes[#routes + 1] = routeOf(m) .. " " .. m.text:sub(2, 2) end
+  table.sort(routes)
+  eq(routes, { "GUILD nil S", "WHISPER Ccc-Realm S" })
+  eq(B:db().peers[A:db().shareID], nil)
+end)
+
 test("comm: who is listened to", function()
   local bus = social_bus()
   local A = player(bus, "Aaa", { guild = "G", friends = { "Fri-Realm" }, roster = { "Mem-Realm" }, id = 10,

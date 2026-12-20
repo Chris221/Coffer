@@ -394,10 +394,13 @@ function Comm.SendUpdate(to)
   sendPayload(d, to, currentPayload(d))
 end
 
--- The known friends as a list, so a send can't change the table being walked.
-local function knownList()
-  local list = {}
-  for _, to in pairs(state.known) do list[#list + 1] = to end
+-- The known friends a message to everyone goes to, as a list, so a send can't change the table being
+-- walked. In a guild, a known friend on its roster is left out: the guild message already reaches them.
+local function knownList(inGuild)
+  local list, guild, h = {}, inGuild and guildNames() or {}, home()
+  for _, to in pairs(state.known) do
+    if not (to.kind == "whisper" and anyName(guild, to.name, h)) then list[#list + 1] = to end
+  end
   return list
 end
 
@@ -405,8 +408,9 @@ end
 local function broadcast(d, payload)
   state.owed = false
   state.lastPayload = payload
-  if ask(E.api.IsInGuild) == true then sendPayload(d, { kind = "guild" }, payload) end
-  for _, to in ipairs(knownList()) do sendPayload(d, to, payload) end
+  local inGuild = ask(E.api.IsInGuild) == true
+  if inGuild then sendPayload(d, { kind = "guild" }, payload) end
+  for _, to in ipairs(knownList(inGuild)) do sendPayload(d, to, payload) end
 end
 
 -- The update to the guild and to each known friend.
@@ -418,8 +422,9 @@ end
 
 local function stops(d)
   local text = ns.Share.Message("stop", client(), d.shareID)
-  if ask(E.api.IsInGuild) == true then Comm.Send({ kind = "guild" }, text, { stop = true }) end
-  for _, to in ipairs(knownList()) do Comm.Send(to, text, { stop = true }) end
+  local inGuild = ask(E.api.IsInGuild) == true
+  if inGuild then Comm.Send({ kind = "guild" }, text, { stop = true }) end
+  for _, to in ipairs(knownList(inGuild)) do Comm.Send(to, text, { stop = true }) end
 end
 
 -- The friends a hello reaches now (Recipients without the guild), by recipient key.
@@ -552,12 +557,13 @@ local function readable(route, text)
   return m
 end
 
--- A whisper is from a guild member (on the roster) or a character friend: a guild member is reached
--- through the guild, so only a friend outside it becomes known.
+-- A whisper is from a guild member (on the roster) or a character friend. A friend becomes known, in the
+-- guild or not (a message to everyone leaves out the ones the guild reaches); a guild member who isn't a
+-- friend doesn't.
 local function whisperFrom(m, sender, guild, friends, h)
-  local inGuild = anyName(guild, sender, h)
-  if not (inGuild or anyName(friends, sender, h)) then return false end
-  handle("whisper", m, sender, { kind = "whisper", name = sender }, Comm.DisplayName(sender, h), not inGuild)
+  local friend = anyName(friends, sender, h)
+  if not (friend or anyName(guild, sender, h)) then return false end
+  handle("whisper", m, sender, { kind = "whisper", name = sender }, Comm.DisplayName(sender, h), friend)
   return true
 end
 
