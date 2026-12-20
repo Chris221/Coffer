@@ -240,9 +240,10 @@ local HOW = { bought = "bought", crafted = "crafted", free = "free", market = "~
               mixed = "mixed" }
 
 -- Lines for an item's tooltip after the game's own: each price it sold for, what its last craft
--- used (db.crafts), cost and profit, and what is still listed (char's tally; nil: not shown).
--- nameOf(itemID) gives a material's name. Returns { { text, r, g, b } }.
-function UI.ItemTip(line, db, char, nameOf)
+-- used (db.crafts), cost and profit, what is still listed (char's tally; nil: not shown), and the
+-- mobs it drops from (Drops.TipLines). nameOf(itemID) gives a material's name; zoneName(z) a
+-- zone's name (default UI.ZoneName). Returns { { text, r, g, b } }.
+function UI.ItemTip(line, db, char, nameOf, zoneName)
   local out = {}
   local function add(text, r, g, b) out[#out + 1] = { text = text, r = r or 0.8, g = g or 0.8, b = b or 0.8 } end
   local units = {}
@@ -280,6 +281,11 @@ function UI.ItemTip(line, db, char, nameOf)
     local lo, hi = ns.Tally.ListedPrice(char, line.itemID)
     if lo then
       add("Still listed: " .. line.listed .. " at " .. Money(lo) .. (hi ~= lo and (" to " .. Money(hi)) or ""))
+    end
+  end
+  if db and db.drops and ns.Drops then
+    for i, text in ipairs(ns.Drops.TipLines(db, line.itemID, zoneName or UI.ZoneName)) do
+      if i == 1 then add(text, 1, 0.82, 0) else add(text) end
     end
   end
   return out

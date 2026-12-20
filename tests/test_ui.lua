@@ -3,6 +3,7 @@ require("fake_wow")
 
 local ns = load_addon({}, "Coffer/Core.lua")
 load_addon(ns, "Coffer/Tally.lua")
+load_addon(ns, "Coffer/Drops.lua")
 load_addon(ns, "Coffer/Query.lua")
 load_addon(ns, "Coffer/UI.lua")
 _G.Coffer_OnCompartmentClick = nil  -- defined by UI.lua for the game; not needed here
@@ -628,6 +629,17 @@ test("ui: a loss reads as a minus profit and the row has no bar", function()
   eq(UI.CostText({ itemID = 159, n = 5, costed = 5, cost = 23, costGross = 5 }), "each: sold 1c · cost 5c · profit -4c")
   local lines = UI.Bars({ { kind = "origin", copper = -500 }, { kind = "origin", copper = 200 } })
   eq({ lines[1].frac, lines[1].pctText, lines[2].frac }, { 0, "", 1 })
+end)
+
+test("ui: the item tooltip lists the mobs an item drops from", function()
+  local db = { mobs = { [116] = { name = "Defias Pillager", n = 80 } },
+    drops = { [2589] = { [116] = { k = 12, n = 15, t = 1, w = { ["1436:The Molsen Farm"] = 12 } } } } }
+  local lines = UI.ItemTip({ kind = "item", itemID = 2589, n = 3 }, db, nil, function() end,
+    function() return "Westfall" end)
+  local texts = {}
+  for _, l in ipairs(lines) do texts[#texts + 1] = l.text end
+  eq(texts, { "Drops from:", "  Defias Pillager 15% (12 of 80) \194\183 Westfall, The Molsen Farm" })
+  eq({ lines[1].r, lines[1].g, lines[1].b }, { 1, 0.82, 0 })
 end)
 
 test("ui: the item tooltip lists prices, the last craft and what is still listed", function()
