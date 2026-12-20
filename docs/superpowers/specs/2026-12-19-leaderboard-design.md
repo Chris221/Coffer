@@ -533,7 +533,9 @@ no Lua errors.
 - **Check's result words:** the line reads "Coffer board check (client name): guild message came back: yes,
   no, not in a guild, not sent yet or not sent (result N). Whisper to yourself came back: yes, no, not sent
   yet or not sent (result N)." It is said 10 seconds after the test goes out. The test goes ahead of anything
-  else queued; "not sent yet" means it is still waiting, for example held by Retail's encounter lockdown.
+  else queued except the rest of an update already half sent (ahead of that, a test held by a lockdown
+  would keep the update from timing out and being sent again whole); "not sent yet" means it is still
+  waiting, for example held by Retail's encounter lockdown.
 - **Limits and timings:**
   - Wire: prefix `CofferBoard`, format version `1`, messages at most 255 bytes, a player id of 10
     characters, parts of 220 characters, at most 20 parts, level 1-200, seconds at most 2592000 (30 days),

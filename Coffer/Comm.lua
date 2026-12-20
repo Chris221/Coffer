@@ -32,7 +32,8 @@ Comm.MAX_WHISPERED = 50 -- the names last whispered, kept for that
 Comm.CHECK_WAIT = 10   -- a board check says what came back this long after it went
 Comm.NOT_FOUND = "No player named '%s' is currently playing." -- when the client has no ERR_CHAT_PLAYER_NOT_FOUND_S
 
--- In memory only. queue: { { to, text, opts, group, tries, held } } sent oldest first. owed: the update
+-- In memory only. queue: { { to, text, opts, group, tries, held } } sent oldest first. started: the group
+-- of the update part last sent, whose rest a check waits behind (enqueue). owed: the update
 -- to everyone is owed again (a route turned off); owedTo: the recipients owed a resend of one that failed
 -- them, by recipient key. known: the friends known to use Coffer this login, { ["w:" .. name] or
 -- ["b:" .. id] = recipient }. partials: updates still missing parts (Share.Join). unknown: whispers from
@@ -48,7 +49,7 @@ Comm.NOT_FOUND = "No player named '%s' is currently playing." -- when the client
 -- check is the board check waiting for its results.
 local state = {
   queue = {}, known = {}, nextAt = 0, backoff = Comm.BACKOFF, gen = 0, inPump = false,
-  groups = 0, owed = false, owedTo = {}, lastPayload = nil, mid = nil,
+  groups = 0, started = nil, owed = false, owedTo = {}, lastPayload = nil, mid = nil,
   partials = {}, unknown = {}, answers = {}, online = {}, hello = nil, helloGone = false,
   rosterSeen = false, nextUpdate = nil, whispered = {}, friendsWait = false, friendsAgain = false, hid = nil,
   guildNames = nil, friendNames = nil, showPending = false,
@@ -304,6 +305,7 @@ function pump()
       elseif sent then
         if type(r) ~= "number" or r == 0 then
           table.remove(q, 1)
+          if e.group then state.started = e.group end
           state.backoff = Comm.BACKOFF
           state.nextAt = t + Comm.SEND_GAP
           if q[1] then schedule(Comm.SEND_GAP) end
@@ -339,7 +341,9 @@ end
 
 -- Queues one message to one recipient: only while sharing, or for the player's own check (opts.test) and a
 -- stop (opts.stop). A check goes to the front, behind any check already there, so an update queued
--- before it can't hold it past its report. opts.group ties the parts of one update together; opts.echo
+-- before it can't hold it past its report. But it waits behind the rest of an update already started:
+-- in front of it, a check held by a lockdown would keep that rest from timing out (and being sent again),
+-- and its receivers would get half an update. opts.group ties the parts of one update together; opts.echo
 -- marks a whisper to yourself (board echo), which no route reaches or drops. opts.result is the game's
 -- answer to the last try.
 local function enqueue(to, text, opts)
@@ -352,7 +356,7 @@ local function enqueue(to, text, opts)
   local q, e = state.queue, { to = to, text = text, opts = opts, group = opts.group }
   if opts.test then
     local i = 1
-    while q[i] and q[i].opts.test do i = i + 1 end
+    while q[i] and (q[i].opts.test or (state.started and q[i].group == state.started)) do i = i + 1 end
     table.insert(q, i, e)
   else
     q[#q + 1] = e

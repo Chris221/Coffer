@@ -387,6 +387,40 @@ test("comm: a long lockdown drops the rest of an update and sends it again", fun
   eq(#after(A, n0), 4)
 end)
 
+test("comm: a check typed while an update is half sent waits behind the rest of it", function()
+  local bus = social_bus()
+  local A = player(bus, "Aaa", { guild = "G", lockdown = false })
+  bigUpdate(A)
+  A.ns.Comm.SetSharing(true)
+  A:wait(5)
+  local n0 = #A.sent
+  A.ns.Comm.Broadcast()
+  eq(#after(A, n0), 1, "part 1 went")
+  A.social.lockdown = true
+  A.ns.Events.Slash("board check")
+  local function queue()
+    local out = {}
+    for i, e in ipairs(A.ns.Comm.state.queue) do out[i] = e.text:sub(2, 2) .. " " .. e.to.kind end
+    return out
+  end
+  eq(queue(), { "U guild", "U guild", "C guild", "C whisper" }, "the check waits behind the update's rest")
+  -- The held rest still times out, so the guild is owed the update again.
+  A:wait(70)
+  eq(#after(A, n0), 1, "nothing more while the lockdown lasts")
+  eq(A.ns.Comm.state.owedTo, { guild = GUILD }, "a resend is owed to the guild")
+  eq(queue(), { "C guild", "C whisper" }, "only the check is left")
+  A.social.lockdown = false
+  A.ns.Events.Tick()
+  A:wait(10)
+  local sent = after(A, n0)
+  eq(types(sent), "UCCUUU")
+  local mid1 = sent[1].text:match("^1Ue%w+,(%d+),1,3:")
+  local mid2 = sent[4].text:match("^1Ue%w+,(%d+),1,3:")
+  truthy(mid2 and mid2 ~= mid1, "the whole update again, under a fresh number")
+  truthy(sent[5].text:match(",2,3:"))
+  truthy(sent[6].text:match(",3,3:"))
+end)
+
 test("comm: the update numbers count on and wrap", function()
   local bus = social_bus()
   local A = player(bus, "Aaa", { guild = "G" })
@@ -2166,7 +2200,7 @@ test("comm: board echo off takes only the whispers to yourself", function()
   eq(left, { "1Hkept" })
 end)
 
-test("comm: a check goes ahead of an update, and one still held says not sent yet", function()
+test("comm: a check goes ahead of the updates not started yet, and one still held says not sent yet", function()
   local HEAD = "Coffer board check (Classic Era): "
   local function result(g, w) return HEAD .. "guild message came back: " .. g .. ". Whisper to yourself came back: " .. w .. "." end
   local bus = social_bus()
@@ -2181,8 +2215,15 @@ test("comm: a check goes ahead of an update, and one still held says not sent ye
   eq(#A.ns.Comm.state.queue, 14, "an update of three parts to the guild and four friends, one part gone")
   local said = chat(A)
   A.ns.Events.Slash("board check")
+  local first = {}
+  for i = 1, 5 do
+    local e = A.ns.Comm.state.queue[i]
+    first[i] = e.text:sub(2, 2) .. " " .. (e.to.name == "Mainy-Realm" and "yourself" or e.to.kind)
+  end
+  eq(first, { "U guild", "U guild", "C guild", "C yourself", "U whisper" },
+    "behind the rest of the guild's half-sent update, ahead of the friends' updates")
   A:wait(10)
-  eq(said[2], result("yes", "yes"), "the check went first")
+  eq(said[2], result("yes", "yes"), "the check went before the friends' updates")
   A:wait(20)
   eq(#A.ns.Comm.state.queue, 0, "and the update after it")
   local parts = 0
