@@ -35,7 +35,7 @@ For the rate, out of what:
 
 ## What is recorded
 
-All of it at the loot window (`handleLoot` in Events.lua), for slots whose origin is `mob`:
+All of it at the loot window (`handleLoot` in Events.lua), for slots whose origin is `mob`, except pickpocketing. A loot window counts as pickpocketing when Pick Pocket (spell 921) was cast in the last 2 seconds, or when the mob it came from is still alive (`UnitIsDead` reads false for the target, mouseover or soft-interact unit with that GUID). A pickpocketed mob's corpse, looted later, still counts.
 
 - **The mob.** A loot slot's source is a GUID (`GetLootSourceInfo`). For a `Creature-…` GUID, the kind of mob is its sixth field, the npc id. On Retail one slot can come from several corpses (area loot): the function returns pairs of GUID and quantity, read all of them.
 - **A corpse looted.** Each corpse GUID counts once toward its mob's corpses (`db.mobs[npcID].n`), the first time a loot window shows it. Closing and reopening the window on the same corpse, or skinning it after, doesn't count it again: Coffer remembers this session's corpse GUIDs (the last 200), and which items it has already counted on each.
@@ -51,12 +51,13 @@ All of it at the loot window (`handleLoot` in Events.lua), for slots whose origi
 ## Saved shape
 
 - `db.mobs[npcID] = { name = "Defias Pillager", n = corpses looted }`. One small entry per kind of mob ever looted, no cap.
-- `db.drops[itemID][npcID] = { k = corpses that had it, n = items, t = last epoch, w = { ["<zone>:<area>"] = corpses } }`.
+- `db.drops[itemID][npcID] = { k = corpses that had it, n = items, t = last epoch, w = { ["<zone>:<area>"] = { k = corpses, t = last epoch } } }`.
 - Both created at load like the other lists.
 - Caps:
-  - At most 10 mobs per item. Past that, the one with the fewest corpses goes, the oldest on a tie.
-  - At most 5 places per mob per item, cut the same way.
-  - A mob cut from an item and seen again starts that item's count over, so its rate reads low; rare and acceptable.
+  - At most 10 mobs per item, and at most 5 places per mob per item.
+  - When a new one must go in, the one with the fewest corpses goes, but only among those last seen more than an hour before. If every one was seen within the hour, the oldest goes.
+  - Why the hour: a new mob or place always starts at one corpse. With a plain "fewest goes" rule, two new mobs farmed together on a full item (cloth, say) would push each other out forever and never count. Found in the final review, changed then.
+  - A mob cut from an item and seen again starts that item's count over, so its rate reads low until it builds up again.
 
 ## Showing it
 
@@ -82,7 +83,8 @@ All of it at the loot window (`handleLoot` in Events.lua), for slots whose origi
 - An item lost on a roll still counts as dropped.
 - A secret or unreadable GUID: the item still counts as a mob drop for gold, with no drop record and no corpse.
 - Two pickups of the same item from different mobs merge into one tally entry marked mixed. A sale of it names no mob.
-- The caps: an 11th mob and a 6th place push out the smallest.
+- The caps: an 11th mob and a 6th place push out the smallest of those not seen in the last hour. Two new mobs farmed together on a full item both keep counting.
+- Pickpocketing a mob records nothing, and its corpse still counts when looted later.
 - An old save with no `drops` or `mobs` loads and creates them.
 
 ## Left to the builder
