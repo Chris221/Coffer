@@ -1,11 +1,12 @@
 local _, ns = ...
 
--- Comm: the game glue of leaderboard sharing: the addon message prefix, the sharing switch, who gets a
--- message, the send queue, what is listened to, and the hello / answer / update / stop conversation.
+-- Comm: the game glue of leaderboard sharing: the addon message prefix, the sharing switch and the three
+-- routes, who gets a message, the send queue, what is listened to, the hello / answer / update / stop
+-- conversation, and hiding the game's "player not found" line after Coffer's own whisper.
 -- With sharing off nothing is sent, but the player's own check and the stop that goes out as sharing is
--- turned off; what arrives is still read. The routes are the guild, whispers and Battle.net game data,
--- never party, raid, instance or a channel. Every game call goes through ask, every event argument
--- through plain, and nothing that arrives can raise an error.
+-- turned off; what arrives is still read, whatever the routes say. The routes are the guild, whispers to
+-- character friends and Battle.net game data, never party, raid, instance or a channel. Every game call
+-- goes through ask, every event argument through plain, and nothing that arrives can raise an error.
 
 local Comm = {}
 ns.Comm = Comm
@@ -24,18 +25,24 @@ Comm.FIRST_UPDATE = 60 -- the first update to everyone, after the hello
 Comm.UPDATE_GAP = 300  -- then at most one this often, and only when it changed
 Comm.MAX_UNKNOWN = 50  -- whispers kept from senders not known yet
 Comm.UNKNOWN_WAIT = 60 -- each for this long at most
+Comm.FRIENDS_GAP = 1   -- the friend lists are looked at no more often than this
+Comm.HIDE_WAIT = 5     -- a "player not found" line this soon after Coffer whispered them is hidden
+Comm.MAX_WHISPERED = 50 -- the names last whispered, kept for that
+Comm.NOT_FOUND = "No player named '%s' is currently playing." -- when the client has no ERR_CHAT_PLAYER_NOT_FOUND_S
 
 -- In memory only. queue: { { to, text, opts, group, tries, held } } sent oldest first. known: the
 -- friends known to use Coffer this login, { ["w:" .. name] or ["b:" .. id] = recipient }. partials:
 -- updates still missing parts (Share.Join). unknown: whispers from senders not on the roster or the
 -- friends list yet, { { m, sender, at } } oldest first. answers: the hellos waiting for an answer, by
--- recipient key. online: the friends online at the last hello, by recipient key. hello: the login hello
--- waiting, { at, by }. lastPayload: the update last sent to everyone.
+-- recipient key. online: the friends a hello reached at the last look, by recipient key. hello: the
+-- login hello waiting, { at, by }. lastPayload: the update last sent to everyone. whispered: the names
+-- Coffer last whispered, { { name, at } } oldest first. friendsWait / friendsAgain: a look at the friend
+-- lists ran less than FRIENDS_GAP ago / another is due when that wait ends. hid: the last line hidden.
 local state = {
   queue = {}, known = {}, nextAt = 0, backoff = Comm.BACKOFF, gen = 0, inPump = false,
   groups = 0, owed = false, lastPayload = nil, mid = nil,
   partials = {}, unknown = {}, answers = {}, online = {}, hello = nil, helloGone = false,
-  rosterSeen = false, nextUpdate = nil,
+  rosterSeen = false, nextUpdate = nil, whispered = {}, friendsWait = false, friendsAgain = false, hid = nil,
 }
 Comm.state = state
 
@@ -100,6 +107,18 @@ function Comm.Sharing()
   return d ~= nil and type(d.settings) == "table" and d.settings.share == true and Comm.CanShare()
 end
 
+-- The three routes, each saved in its own setting and on unless it is false, so every save starts with
+-- all three on.
+local ROUTE_FIELD = { guild = "shareGuild", friends = "shareFriends", bnet = "shareBnet" }
+
+function Comm.Route(kind)
+  local field = ROUTE_FIELD[kind]
+  if not field then return false end
+  local d = db()
+  local s = d and type(d.settings) == "table" and d.settings
+  return not (s and s[field] == false)
+end
+
 local function refresh()
   if ns.UI and ns.UI.Refresh then ns.UI.Refresh() end
   if ns.Options and ns.Options.RefreshPanel then ns.Options.RefreshPanel() end
@@ -128,6 +147,14 @@ local function lockdown() return ask(E.api.C_ChatInfo and E.api.C_ChatInfo.InCha
 -- The send queue --------------------------------------------------------------------------------------------
 
 local pump
+
+-- Run fn in `delay` seconds. False when the client has no timer.
+local function after(delay, fn)
+  local api = E.api
+  if not (api.C_Timer and type(api.C_Timer.After) == "function") then return false end
+  ask(api.C_Timer.After, delay, fn)
+  return true
+end
 
 -- Run the pump again in `delay` seconds; a later call replaces an earlier one.
 local function schedule(delay)
@@ -164,6 +191,16 @@ local function dropGroup(e, why, resend)
   E.probe("board drop " .. ROUTE[e.to.kind] .. " " .. why)
 end
 
+-- A name Coffer whispers, with the time, for HideSystem: the last MAX_WHISPERED names, newest last.
+local function remember(name)
+  local list = state.whispered
+  for i = #list, 1, -1 do
+    if list[i].name == name then table.remove(list, i) end
+  end
+  list[#list + 1] = { name = name, at = E.now() }
+  while #list > Comm.MAX_WHISPERED do table.remove(list, 1) end
+end
+
 -- One send attempt: the game's answer, or false when the route is missing altogether.
 local function transmit(e)
   local api, to = E.api, e.to
@@ -176,6 +213,7 @@ local function transmit(e)
   local ci = api.C_ChatInfo
   if not (ci and type(ci.SendAddonMessage) == "function") then return false end
   if to.kind == "guild" then return true, ask(ci.SendAddonMessage, Comm.PREFIX, e.text, "GUILD") end
+  remember(to.name)
   return true, ask(ci.SendAddonMessage, Comm.PREFIX, e.text, "WHISPER", to.name)
 end
 
@@ -297,59 +335,93 @@ local function anyName(list, name, h)
   return false
 end
 
--- The character friends' names, online or not.
-local function friendNames()
+-- The character friends, online or not: { { name, connected } }.
+local function friendList()
   local list, fl = {}, E.api.C_FriendList
   if not fl then return list end
   local n = tonumber((ask(fl.GetNumFriends))) or 0
   for i = 1, n do
     local info = ask(fl.GetFriendInfoByIndex, i)
     local name = type(info) == "table" and plain(info.name)
-    if type(name) == "string" and name ~= "" then list[#list + 1] = name end
+    if type(name) == "string" and name ~= "" then
+      list[#list + 1] = { name = name, connected = plain(info.connected) == true }
+    end
   end
   return list
 end
 
+-- The character friends' names: all of them, or only those connected now.
+local function friendNames(connectedOnly)
+  local list = {}
+  for _, f in ipairs(friendList()) do
+    if f.connected or not connectedOnly then list[#list + 1] = f.name end
+  end
+  return list
+end
+
+-- A Battle.net game account on WoW, on this game version.
+local function sameGame(info)
+  local api = E.api
+  local wow = type(api.BNET_CLIENT_WOW) == "string" and api.BNET_CLIENT_WOW or "WoW"
+  local project = plain(info.wowProjectID)
+  return plain(info.clientProgram) == wow
+    and (project == nil or api.WOW_PROJECT_ID == nil or project == api.WOW_PROJECT_ID)
+end
+
+-- The character a game account plays, as Name-Realm (Name when there's no realm), or nil.
+local function bnChar(info)
+  local char, realm = plain(info.characterName), plain(info.realmName)
+  if type(char) ~= "string" or char == "" then return nil end
+  if type(realm) == "string" and realm ~= "" then char = char .. "-" .. realm end
+  return char
+end
+
+-- A game account's info when it is online now, on WoW and this game version; else nil.
+local function bnOnline(id)
+  local bn = E.api.C_BattleNet
+  local info = bn and ask(bn.GetGameAccountInfoByID, id)
+  if type(info) ~= "table" or plain(info.isOnline) == false or not sameGame(info) then return nil end
+  return info
+end
+
+-- The routes on now. guild: the guild route is on and the player is in a guild.
+local function routes()
+  return {
+    guild = Comm.Route("guild") and ask(E.api.IsInGuild) == true,
+    friends = Comm.Route("friends"),
+    bnet = Comm.Route("bnet"),
+  }
+end
+
+-- Everyone a hello goes to, by the routes on: the guild channel; each online character friend the guild
+-- doesn't reach; each online Battle.net account on this game version whose character neither the guild
+-- nor a character friend's whisper reaches.
 function Comm.Recipients()
-  local api, out, h = E.api, {}, home()
-  local inGuild = ask(api.IsInGuild) == true
-  if inGuild then out[#out + 1] = { kind = "guild" } end
-  local guild = guildNames()
-  local friends = {}
-  local fl = api.C_FriendList
-  if fl then
-    local n = tonumber((ask(fl.GetNumFriends))) or 0
-    for i = 1, n do
-      local info = ask(fl.GetFriendInfoByIndex, i)
-      if type(info) == "table" and type(info.name) == "string" and info.name ~= "" then
-        friends[#friends + 1] = info.name
-        if info.connected == true and not anyName(guild, info.name, h) then
-          out[#out + 1] = { kind = "whisper", name = info.name }
-        end
+  local api, out, h, r = E.api, {}, home(), routes()
+  if r.guild then out[#out + 1] = { kind = "guild" } end
+  local guild = r.guild and guildNames() or {}
+  local whispered = {}
+  if r.friends then
+    for _, f in ipairs(friendList()) do
+      if f.connected and not anyName(guild, f.name, h) then
+        whispered[#whispered + 1] = f.name
+        out[#out + 1] = { kind = "whisper", name = f.name }
       end
     end
   end
   local bn, seen = api.C_BattleNet, {}
-  if bn then
+  if r.bnet and bn then
     local total = tonumber((ask(api.BNGetNumFriends))) or 0
-    local wow = type(api.BNET_CLIENT_WOW) == "string" and api.BNET_CLIENT_WOW or "WoW"
     for i = 1, total do
       local accounts = tonumber((ask(bn.GetFriendNumGameAccounts, i))) or 0
       for j = 1, accounts do
         local info = ask(bn.GetFriendGameAccountInfo, i, j)
-        if type(info) == "table" and info.gameAccountID ~= nil and info.clientProgram == wow
-            and info.isOnline ~= false and not seen[info.gameAccountID]
-            and (info.wowProjectID == nil or api.WOW_PROJECT_ID == nil or info.wowProjectID == api.WOW_PROJECT_ID) then
-          local name = info.characterName
-          if type(name) == "string" and name ~= "" then
-            if type(info.realmName) == "string" and info.realmName ~= "" then name = name .. "-" .. info.realmName end
-            if anyName(guild, name, h) or anyName(friends, name, h) then name = nil end
-          else
-            name = ""
-          end
-          if name then
-            seen[info.gameAccountID] = true
-            out[#out + 1] = { kind = "bn", id = info.gameAccountID }
+        local id = type(info) == "table" and plain(info.gameAccountID)
+        if id ~= nil and id ~= false and not seen[id] and plain(info.isOnline) ~= false and sameGame(info) then
+          local char = bnChar(info)
+          if not (char and (anyName(guild, char, h) or anyName(whispered, char, h))) then
+            seen[id] = true
+            out[#out + 1] = { kind = "bn", id = id }
           end
         end
       end
@@ -360,12 +432,14 @@ end
 
 -- Messages --------------------------------------------------------------------------------------------------------
 
--- A hello to everyone who might use Coffer.
+-- A hello to everyone who might use Coffer. Returns the recipients it went to.
 function Comm.Hello()
   local d = db()
-  if not (d and Comm.Sharing()) then return end
+  if not (d and Comm.Sharing()) then return {} end
   local text = ns.Share.Message("hello", client(), shareID(d))
-  for _, to in ipairs(Comm.Recipients()) do Comm.Send(to, text) end
+  local list = Comm.Recipients()
+  for _, to in ipairs(list) do Comm.Send(to, text) end
+  return list
 end
 
 local function nextMid()
@@ -398,12 +472,33 @@ function Comm.SendUpdate(to)
   sendPayload(d, to, currentPayload(d))
 end
 
--- The known friends a message to everyone goes to, as a list, so a send can't change the table being
--- walked. In a guild, a known friend on its roster is left out: the guild message already reaches them.
-local function knownList(inGuild)
-  local list, guild, h = {}, inGuild and guildNames() or {}, home()
-  for _, to in pairs(state.known) do
-    if not (to.kind == "whisper" and anyName(guild, to.name, h)) then list[#list + 1] = to end
+-- The known friends a message to everyone goes to by the routes r (as routes() gives them), as a list, so
+-- a send can't change the table being walked:
+-- * with the friends route, each known character friend connected now whom the guild doesn't reach;
+-- * with the Battle.net route, each known account online now on this game version whose character neither
+--   the guild nor one of those whispers reaches.
+-- The guild reaches its roster only while the guild route is on.
+local function knownList(r)
+  local list, h = {}, home()
+  local guild = r.guild and guildNames() or {}
+  local whispered = {}
+  if r.friends then
+    local connected = friendNames(true)
+    for _, to in pairs(state.known) do
+      if to.kind == "whisper" and anyName(connected, to.name, h) and not anyName(guild, to.name, h) then
+        list[#list + 1] = to
+        whispered[#whispered + 1] = to.name
+      end
+    end
+  end
+  if r.bnet then
+    for _, to in pairs(state.known) do
+      local info = to.kind == "bn" and bnOnline(to.id)
+      if info then
+        local char = bnChar(info)
+        if not (char and (anyName(guild, char, h) or anyName(whispered, char, h))) then list[#list + 1] = to end
+      end
+    end
   end
   return list
 end
@@ -412,29 +507,30 @@ end
 local function broadcast(d, payload)
   state.owed = false
   state.lastPayload = payload
-  local inGuild = ask(E.api.IsInGuild) == true
-  if inGuild then sendPayload(d, { kind = "guild" }, payload, true) end
-  for _, to in ipairs(knownList(inGuild)) do sendPayload(d, to, payload, true) end
+  local r = routes()
+  if r.guild then sendPayload(d, { kind = "guild" }, payload, true) end
+  for _, to in ipairs(knownList(r)) do sendPayload(d, to, payload, true) end
 end
 
--- The update to the guild and to each known friend.
+-- The update to the guild and to each known friend, by the routes on.
 function Comm.Broadcast()
   local d = db()
   if not (d and Comm.Sharing()) then return end
   broadcast(d, currentPayload(d))
 end
 
+-- The stops as sharing goes off: to everyone an update to everyone would reach now.
 local function stops(d)
   local text = ns.Share.Message("stop", client(), d.shareID)
-  local inGuild = ask(E.api.IsInGuild) == true
-  if inGuild then Comm.Send({ kind = "guild" }, text, { stop = true }) end
-  for _, to in ipairs(knownList(inGuild)) do Comm.Send(to, text, { stop = true }) end
+  local r = routes()
+  if r.guild then Comm.Send({ kind = "guild" }, text, { stop = true }) end
+  for _, to in ipairs(knownList(r)) do Comm.Send(to, text, { stop = true }) end
 end
 
--- The friends a hello reaches now (Recipients without the guild), by recipient key.
-local function onlineFriends()
+-- The friends in a list of recipients (all but the guild), by recipient key.
+local function friendKeys(list)
   local set = {}
-  for _, to in ipairs(Comm.Recipients()) do
+  for _, to in ipairs(list) do
     if to.kind ~= "guild" then set[keyOf(to)] = true end
   end
   return set
@@ -443,8 +539,7 @@ end
 -- A hello to everyone, then the first update to everyone FIRST_UPDATE later.
 local function sayHello()
   state.hello = nil
-  Comm.Hello()
-  state.online = onlineFriends()
+  state.online = friendKeys(Comm.Hello())
   state.helloGone = true
   state.nextUpdate = E.now() + Comm.FIRST_UPDATE
 end
@@ -476,23 +571,84 @@ function Comm.SetSharing(on)
   return true
 end
 
+-- The kind of recipient each route reaches, but the guild channel.
+local ROUTE_KIND = { friends = "whisper", bnet = "bn" }
+
+-- A route turned off with sharing on: a stop to the players on it whom no route still on reaches (the
+-- guild channel; or each known character friend; or each known Battle.net account), then the update
+-- to everyone is owed again, so the next tick sends it to the routes still on.
+local function routeOff(d, kind)
+  local text = ns.Share.Message("stop", client(), shareID(d))
+  if kind == "guild" then
+    if ask(E.api.IsInGuild) == true then Comm.Send({ kind = "guild" }, text, { stop = true }) end
+  else
+    local r = routes()
+    r[kind] = true
+    for _, to in ipairs(knownList(r)) do
+      if to.kind == ROUTE_KIND[kind] then Comm.Send(to, text, { stop = true }) end
+    end
+  end
+  state.lastPayload = nil
+  state.owed = true
+end
+
+-- Turn one route ("guild", "friends" or "bnet") on or off. With sharing on, turning it off tells its
+-- players to drop your lines and resends to the rest; turning it on says hello on it. With sharing off,
+-- only the setting changes.
+function Comm.SetRoute(kind, on)
+  local field, d = ROUTE_FIELD[kind], db()
+  if not (field and d) then return end
+  d.settings = d.settings or {}
+  on = on and true or false
+  local was = Comm.Route(kind)
+  d.settings[field] = on
+  if was ~= on and Comm.Sharing() then
+    if on then
+      local list = Comm.Recipients()
+      local text = ns.Share.Message("hello", client(), shareID(d))
+      for _, to in ipairs(list) do
+        if to.kind == (ROUTE_KIND[kind] or "guild") then Comm.Send(to, text) end
+      end
+      state.online = friendKeys(list)
+    else
+      routeOff(d, kind)
+      state.online = friendKeys(Comm.Recipients())
+    end
+  end
+  refresh()
+end
+
 -- Friends coming online ---------------------------------------------------------------------------------------
 
--- With sharing on, once the login hello has gone: a hello to each friend who wasn't online at the last
--- look. Called on FRIENDLIST_UPDATE, BN_FRIEND_INFO_CHANGED and BN_FRIEND_ACCOUNT_ONLINE.
-function Comm.FriendsChanged()
+-- A hello to each friend a hello reaches now who wasn't reached at the last look.
+local function lookAtFriends()
   if not (state.helloGone and Comm.Sharing()) then return end
   local d = db()
   local text = ns.Share.Message("hello", client(), shareID(d))
-  local now = {}
-  for _, to in ipairs(Comm.Recipients()) do
-    if to.kind ~= "guild" then
-      local k = keyOf(to)
-      now[k] = true
-      if not state.online[k] then Comm.Send(to, text) end
-    end
+  local list = Comm.Recipients()
+  for _, to in ipairs(list) do
+    if to.kind ~= "guild" and not state.online[keyOf(to)] then Comm.Send(to, text) end
   end
-  state.online = now
+  state.online = friendKeys(list)
+end
+
+-- With sharing on, once the login hello has gone. Called on FRIENDLIST_UPDATE, BN_FRIEND_INFO_CHANGED
+-- and BN_FRIEND_ACCOUNT_ONLINE, which can come many times a second: the first is looked at at once,
+-- those in the FRIENDS_GAP after it once that wait ends.
+function Comm.FriendsChanged()
+  if not (state.helloGone and Comm.Sharing()) then return end
+  if state.friendsWait then
+    state.friendsAgain = true
+    return
+  end
+  state.friendsWait = after(Comm.FRIENDS_GAP, function()
+    state.friendsWait = false
+    if state.friendsAgain then
+      state.friendsAgain = false
+      Comm.FriendsChanged()
+    end
+  end)
+  lookAtFriends()
 end
 
 -- Receiving -----------------------------------------------------------------------------------------------------
@@ -502,22 +658,24 @@ local CHANNEL_ROUTE = { GUILD = "guild", WHISPER = "whisper" }
 
 local function drop(route, why) E.probe("board drop " .. route .. " " .. why) end
 
-local function after(delay, fn)
-  local api = E.api
-  if not (api.C_Timer and type(api.C_Timer.After) == "function") then return false end
-  ask(api.C_Timer.After, delay, fn)
-  return true
+-- Is one of the routes that reach a sender on? via: { guild = bool, friends = bool, bnet = bool }.
+local function reached(via)
+  for kind, yes in pairs(via) do
+    if yes and Comm.Route(kind) then return true end
+  end
+  return false
 end
 
 -- One answer per recipient, a random few seconds after its hello, so a guild doesn't answer at once.
-local function answer(to)
-  if not Comm.Sharing() then return end
+-- Only while a route that reaches the sender is on, looked at again as it goes.
+local function answer(to, via)
+  if not (Comm.Sharing() and reached(via)) then return end
   local k = keyOf(to)
   if state.answers[k] then return end
   state.answers[k] = true
   local scheduled = after(math.random(2, 8), function()
     state.answers[k] = nil
-    Comm.SendUpdate(to)
+    if reached(via) then Comm.SendUpdate(to) end
   end)
   if not scheduled then state.answers[k] = nil end
 end
@@ -527,13 +685,14 @@ local function showNew()
 end
 
 -- An accepted message. sender is what the event named (a name, or a Battle.net game account id); to is
--- where an answer goes; name is the one its lines show under; learn: the sender becomes a known friend.
-local function handle(route, m, sender, to, name, learn)
+-- where an answer goes; name is the one its lines show under; learn: the sender becomes a known friend
+-- (whatever the routes say); via: the routes that reach the sender (answer). A stop forgets the sender.
+local function handle(route, m, sender, to, name, learn, via)
   E.probe(string.format("board got %s %s from %s", route, KIND_LETTER[m.kind], tostring(sender)))
   local d = db()
   if m.kind == "hello" then
     if learn then state.known[keyOf(to)] = to end
-    answer(to)
+    answer(to, via)
   elseif m.kind == "part" then
     local payload = ns.Share.Join(state.partials, route:sub(1, 1) .. ":" .. tostring(sender), m, E.now())
     if payload == nil then return end
@@ -544,6 +703,7 @@ local function handle(route, m, sender, to, name, learn)
     showNew()
   elseif m.kind == "stop" then
     ns.Share.Stop(d, m.id)
+    state.known[keyOf(to)] = nil
     showNew()
   end
 end
@@ -563,11 +723,13 @@ end
 
 -- A whisper is from a guild member (on the roster) or a character friend. A friend becomes known, in the
 -- guild or not (a message to everyone leaves out the ones the guild reaches); a guild member who isn't a
--- friend doesn't.
+-- friend doesn't. A hello is answered by the guild route for a member, the friends route for a friend.
 local function whisperFrom(m, sender, guild, friends, h)
   local friend = anyName(friends, sender, h)
-  if not (friend or anyName(guild, sender, h)) then return false end
-  handle("whisper", m, sender, { kind = "whisper", name = sender }, Comm.DisplayName(sender, h), friend)
+  local member = anyName(guild, sender, h)
+  if not (friend or member) then return false end
+  handle("whisper", m, sender, { kind = "whisper", name = sender }, Comm.DisplayName(sender, h), friend,
+    { guild = member, friends = friend })
   return true
 end
 
@@ -599,7 +761,9 @@ local function keep(m, sender)
 end
 
 -- CHAT_MSG_ADDON: the guild channel, or a whisper from a guild member or a friend. Another addon's
--- prefix is no concern of Coffer's and writes nothing.
+-- prefix is no concern of Coffer's and writes nothing. A guild-channel sender who is a connected
+-- character friend becomes known, so the friends route reaches them with the guild route off; their
+-- hello is answered by either route.
 local function fromAddon(prefix, text, channel, sender)
   prefix, text, channel, sender = plain(prefix), plain(text), plain(channel), plain(sender)
   if prefix ~= Comm.PREFIX then return end
@@ -609,7 +773,10 @@ local function fromAddon(prefix, text, channel, sender)
   if not CHANNEL_ROUTE[channel] then return drop(route, "channel") end
   if type(sender) ~= "string" or sender == "" then return drop(route, "sender") end
   if route == "guild" then
-    return handle(route, m, sender, { kind = "whisper", name = sender }, Comm.DisplayName(sender, home()), false)
+    local h = home()
+    local friend = anyName(friendNames(true), sender, h)
+    return handle(route, m, sender, { kind = "whisper", name = sender }, Comm.DisplayName(sender, h), friend,
+      { guild = true, friends = friend })
   end
   if not whisperFrom(m, sender, guildNames(), friendNames(), home()) then keep(m, sender) end
 end
@@ -624,16 +791,49 @@ local function fromBattleNet(prefix, text, _, senderID)
   local api = E.api
   local info = api.C_BattleNet and ask(api.C_BattleNet.GetGameAccountInfoByID, senderID)
   if type(info) ~= "table" then return drop("bn", "stranger") end
-  local wow = type(api.BNET_CLIENT_WOW) == "string" and api.BNET_CLIENT_WOW or "WoW"
-  local project = plain(info.wowProjectID)
-  if plain(info.clientProgram) ~= wow
-      or (project ~= nil and api.WOW_PROJECT_ID ~= nil and project ~= api.WOW_PROJECT_ID) then
-    return drop("bn", "game")
+  if not sameGame(info) then return drop("bn", "game") end
+  local char = bnChar(info)
+  if not char then return drop("bn", "stranger") end
+  handle("bn", m, senderID, { kind = "bn", id = senderID }, Comm.DisplayName(char, home()), true, { bnet = true })
+end
+
+-- The offline line ---------------------------------------------------------------------------------------------
+
+-- The game's "player not found" line as a pattern capturing the name: ERR_CHAT_PLAYER_NOT_FOUND_S (a %s
+-- format), else NOT_FOUND, its magic characters escaped. Nil when the format has no %s.
+local function notFoundPattern()
+  local fmt = E.api.ERR_CHAT_PLAYER_NOT_FOUND_S
+  if type(fmt) ~= "string" then fmt = Comm.NOT_FOUND end
+  local head, tail = fmt:match("^(.-)%%%d*%$?s(.*)$")
+  if not head then return nil end
+  local function esc(s) return (s:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0")) end
+  return "^" .. esc(head) .. "(.+)" .. esc(tail) .. "$"
+end
+
+-- True when msg is the game's "player not found" line for a name Coffer whispered in the last HIDE_WAIT
+-- seconds: the line is Coffer's doing, so it is hidden. The name stays remembered (the chat filter asks
+-- once per chat frame) and leaves the known friends.
+function Comm.HideSystem(msg)
+  msg = plain(msg)
+  if type(msg) ~= "string" or #state.whispered == 0 then return false end
+  local pattern = notFoundPattern()
+  local name = pattern and msg:match(pattern)
+  if not name then return false end
+  local t, h = E.now(), home()
+  for i = #state.whispered, 1, -1 do
+    local w = state.whispered[i]
+    if t - w.at <= Comm.HIDE_WAIT + 1e-6 and Comm.SameName(w.name, name, h) then
+      for k, to in pairs(state.known) do
+        if to.kind == "whisper" and Comm.SameName(to.name, name, h) then state.known[k] = nil end
+      end
+      if not (state.hid and state.hid.msg == msg and state.hid.at == t) then
+        state.hid = { msg = msg, at = t }
+        E.probe("board hide " .. name)
+      end
+      return true
+    end
   end
-  local char, realm = plain(info.characterName), plain(info.realmName)
-  if type(char) ~= "string" or char == "" then return drop("bn", "stranger") end
-  if type(realm) == "string" and realm ~= "" then char = char .. "-" .. realm end
-  handle("bn", m, senderID, { kind = "bn", id = senderID }, Comm.DisplayName(char, home()), true)
+  return false
 end
 
 -- The login hello --------------------------------------------------------------------------------------------

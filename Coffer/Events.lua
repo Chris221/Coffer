@@ -1156,12 +1156,18 @@ function E.RunHook(name, ...)
   xpcall(function() fn(unpack(args, 1, n)) end, handler)
 end
 
--- Chat filter on system lines: adds the listed price to an auction-sold line (E.SaleNote). Runs
--- once per chat frame; an error goes to the error handler and the line shows unchanged.
+-- Chat filter on system lines: hides the game's "player not found" line when it follows Coffer's own
+-- whisper (Comm.HideSystem), and adds the listed price to an auction-sold line (E.SaleNote). Runs once
+-- per chat frame; an error goes to the error handler and the line shows unchanged.
 function E.SystemFilter(_, _, msg, ...)
   local handler = E.api.geterrorhandler
   handler = type(handler) == "function" and handler() or function() end
-  local ok, note = xpcall(function() return E.SaleNote and E.SaleNote(msg) end, handler)
+  local ok, hide, note = xpcall(function()
+    local comm = ns.Comm
+    if comm and comm.HideSystem and comm.HideSystem(msg) then return true end
+    return false, E.SaleNote and E.SaleNote(msg)
+  end, handler)
+  if ok and hide then return true end
   if ok and note then return false, note, ... end
   return false
 end

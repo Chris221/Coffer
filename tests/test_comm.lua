@@ -434,8 +434,9 @@ end)
 test("comm: turning sharing off sends only stops", function()
   for _, locked in ipairs({ false, true }) do
     local bus = social_bus()
-    local A = player(bus, "Aaa", { guild = "G", lockdown = false })
+    local A = player(bus, "Aaa", { guild = "G", lockdown = false, friends = { "Ccc-Realm" } })
     player(bus, "Bbb", { guild = "G" })
+    player(bus, "Ccc", {})
     bigUpdate(A)
     A.ns.Comm.SetSharing(true)
     A:wait(5)
@@ -1183,4 +1184,385 @@ test("comm: alt names never travel", function()
       truthy(not m.text:find(word, 1, true), word .. " travelled in " .. m.text)
     end
   end
+end)
+
+-- Who to share with, and the offline line ------------------------------------------------------------------
+
+-- A in guild G with Bbb (a guildmate who is also A's friend) and Ccc (a friend outside the guild), and
+-- Battle.net friends playing Bbb, Ccc and Eee. Nobody else shares.
+local function routesWorld()
+  local bus = social_bus()
+  local A = player(bus, "Aaa", { guild = "G", id = 10, project = 2, friends = { "Bbb-Realm", "Ccc-Realm" },
+    bnet = {
+      { id = 12, name = "Bbb", realm = "Realm", project = 2 },
+      { id = 13, name = "Ccc", realm = "Realm", project = 2 },
+      { id = 21, name = "Eee", realm = "Realm", project = 2 },
+    } })
+  player(bus, "Bbb", { guild = "G", id = 12, project = 2 })
+  player(bus, "Ccc", { id = 13, project = 2 })
+  player(bus, "Eee", { id = 21, project = 2 })
+  return bus, A
+end
+
+-- The messages w sent after the first n, as "route type", sorted.
+local function sentRoutes(w, n)
+  local out = {}
+  for _, m in ipairs(after(w, n)) do out[#out + 1] = routeOf(m) .. " " .. m.text:sub(2, 2) end
+  table.sort(out)
+  return out
+end
+
+local function withType(list, t)
+  local out = {}
+  for i, r in ipairs(list) do out[i] = r .. " " .. t end
+  return out
+end
+
+test("comm: each route can be turned off", function()
+  local cases = {
+    { off = {}, want = { "GUILD nil", "WHISPER Ccc-Realm", "bn 21" } },
+    { off = { "guild" }, want = { "WHISPER Bbb-Realm", "WHISPER Ccc-Realm", "bn 21" } },
+    { off = { "friends" }, want = { "GUILD nil", "bn 13", "bn 21" } },
+    { off = { "bnet" }, want = { "GUILD nil", "WHISPER Ccc-Realm" } },
+    { off = { "guild", "friends" }, want = { "bn 12", "bn 13", "bn 21" } },
+    { off = { "guild", "friends", "bnet" }, want = {} },
+  }
+  for _, c in ipairs(cases) do
+    local label = "with " .. (#c.off > 0 and table.concat(c.off, " and ") or "nothing") .. " off"
+    local bus, A = routesWorld()
+    local Comm = A.ns.Comm
+    local s = A:db().settings
+    -- A save without the fields starts with all three on.
+    eq(s.shareGuild, nil)
+    eq(s.shareFriends, nil)
+    eq(s.shareBnet, nil)
+    for _, k in ipairs({ "guild", "friends", "bnet" }) do eq(Comm.Route(k), true, k) end
+    for _, k in ipairs(c.off) do Comm.SetRoute(k, false) end
+    for _, k in ipairs(c.off) do eq(Comm.Route(k), false, k) end
+    if c.off[1] == "guild" then eq(s.shareGuild, false) end
+    local rs = {}
+    for _, to in ipairs(Comm.Recipients()) do
+      rs[#rs + 1] = to.kind == "bn" and ("bn " .. to.id) or to.kind == "guild" and "GUILD nil" or ("WHISPER " .. to.name)
+    end
+    table.sort(rs)
+    eq(rs, c.want, "recipients " .. label)
+    -- The hello follows the routes.
+    Comm.SetSharing(true)
+    bus:wait(10)
+    eq(sentRoutes(A, 0), withType(c.want, "H"), "hello " .. label)
+    -- And so does an update to everyone, as if all four had told A they use Coffer.
+    for _, name in ipairs({ "Bbb-Realm", "Ccc-Realm" }) do Comm.state.known["w:" .. name] = { kind = "whisper", name = name } end
+    for _, id in ipairs({ 12, 13, 21 }) do Comm.state.known["b:" .. id] = { kind = "bn", id = id } end
+    local n = #A.sent
+    Comm.Broadcast()
+    bus:wait(10)
+    eq(sentRoutes(A, n), withType(c.want, "U"), "update " .. label)
+  end
+  -- Not a route.
+  local _, A = routesWorld()
+  eq(A.ns.Comm.Route("party"), false)
+  eq(A.ns.Comm.Route(nil), false)
+  A.ns.Comm.SetRoute("party", false)
+  A.ns.Comm.SetRoute(nil, false)
+  eq(A:db().settings.party, nil)
+  eq(A:db().settings.shareParty, nil)
+  A.ns.Comm.SetRoute("guild", false)
+  eq(A:db().settings.shareGuild, false)
+  A.ns.Comm.SetRoute("guild", true)
+  eq(A:db().settings.shareGuild, true)
+  eq(A.ns.Comm.Route("guild"), true)
+end)
+
+test("comm: a hello is answered only on a route that's on", function()
+  local bus = social_bus()
+  local A = player(bus, "Aaa", { guild = "G", id = 10, project = 2, friends = { "Ccc-Realm", "Ddd-Realm" },
+    bnet = { { id = 21, name = "Eee", realm = "Realm", project = 2 } } })
+  local B = player(bus, "Bbb", { guild = "G", id = 12, project = 2 })                -- a guildmate
+  local C = player(bus, "Ccc", { id = 13, project = 2, friends = { "Aaa-Realm" } })  -- a friend
+  local D = player(bus, "Ddd", { guild = "G", id = 14, project = 2 })                -- a friend in the guild
+  local E = player(bus, "Eee", { id = 21, project = 2,
+    bnet = { { id = 10, name = "Aaa", realm = "Realm", project = 2 } } })             -- a Battle.net friend
+  local Comm = A.ns.Comm
+  local function answers(n)
+    local out = {}
+    for _, m in ipairs(after(A, n)) do
+      if m.text:sub(2, 2) == "U" then out[#out + 1] = routeOf(m) end
+    end
+    table.sort(out)
+    return out
+  end
+  Comm.SetSharing(true)
+  Comm.SetRoute("guild", false)
+  bus:wait(10)
+  local n0 = #A.sent
+  for _, w in ipairs({ B, C, D, E }) do w.ns.Comm.SetSharing(true) end
+  bus:wait(10)
+  bus:wait(10)
+  eq(answers(n0), { "WHISPER Ccc-Realm", "WHISPER Ddd-Realm", "bn 21" },
+    "the guild route is off: the guildmate gets no answer, the friend in the guild gets a whisper")
+  eq(Comm.state.known["w:Ddd-Realm"], { kind = "whisper", name = "Ddd-Realm" }, "a friend heard on the guild channel is known")
+  eq(Comm.state.known["w:Bbb-Realm"], nil, "a guildmate who isn't a friend isn't")
+  Comm.SetRoute("guild", true)
+  Comm.SetRoute("friends", false)
+  Comm.SetRoute("bnet", false)
+  bus:wait(10)
+  local n1 = #A.sent
+  for _, w in ipairs({ B, C, D, E }) do w.ns.Comm.Hello() end
+  bus:wait(10)
+  bus:wait(10)
+  eq(answers(n1), { "WHISPER Bbb-Realm", "WHISPER Ddd-Realm" },
+    "only the guild route is on: the friend's and the Battle.net friend's hellos get no answer")
+  -- A route turned off while an answer waits takes the answer with it.
+  local n2 = #A.sent
+  B.ns.Comm.Hello()
+  Comm.SetRoute("guild", false)
+  bus:wait(10)
+  eq(answers(n2), {})
+end)
+
+test("comm: turning a route off tells those players and resends to the rest", function()
+  local bus = social_bus()
+  local back = { { id = 10, name = "Aaa", realm = "Realm", project = 2 } }
+  local A = player(bus, "Aaa", { guild = "G", id = 10, project = 2, friends = { "Bbb-Realm", "Ccc-Realm" },
+    bnet = {
+      { id = 12, name = "Bbb", realm = "Realm", project = 2 },
+      { id = 13, name = "Ccc", realm = "Realm", project = 2 },
+      { id = 21, name = "Eee", realm = "Realm", project = 2 },
+    } })
+  local B = player(bus, "Bbb", { guild = "G", id = 12, project = 2, friends = { "Aaa-Realm" }, bnet = back })
+  local M = player(bus, "Mmm", { guild = "G" })
+  local C = player(bus, "Ccc", { id = 13, project = 2, friends = { "Aaa-Realm" }, bnet = back })
+  local E = player(bus, "Eee", { id = 21, project = 2, bnet = back })
+  farmed(A, "Aaa-Realm", "herbing", 1448, 3600, 200000)
+  local Comm = A.ns.Comm
+  Comm.SetSharing(true)
+  bus:wait(10)
+  -- As if each had told A they use Coffer: Bbb and Ccc by whisper, all three accounts by Battle.net.
+  for _, name in ipairs({ "Bbb-Realm", "Ccc-Realm" }) do Comm.state.known["w:" .. name] = { kind = "whisper", name = name } end
+  for _, id in ipairs({ 12, 13, 21 }) do Comm.state.known["b:" .. id] = { kind = "bn", id = id } end
+  Comm.Broadcast()
+  bus:wait(10)
+  local id = A:db().shareID
+  local function have() return { B:db().peers[id] ~= nil, M:db().peers[id] ~= nil, C:db().peers[id] ~= nil, E:db().peers[id] ~= nil } end
+  eq(have(), { true, true, true, true })
+  local function resend()
+    local n = #A.sent
+    A.ns.Events.Tick()
+    bus:wait(10)
+    return sentRoutes(A, n)
+  end
+  -- The guild route off: one stop to the guild, then the friend in the guild gets it by whisper.
+  local n = #A.sent
+  Comm.SetRoute("guild", false)
+  bus:wait(5)
+  eq(sentRoutes(A, n), { "GUILD nil S" })
+  eq(have(), { false, false, true, true })
+  eq(Comm.state.lastPayload, nil)
+  eq(Comm.state.owed, true, "a resend is owed")
+  eq(resend(), { "WHISPER Bbb-Realm U", "WHISPER Ccc-Realm U", "bn 21 U" })
+  eq(have(), { true, false, true, true })
+  eq(resend(), {}, "sent once")
+  Comm.SetRoute("guild", true)
+  bus:wait(5)
+  -- The friends route off: no whisper stop to the friend the guild still reaches; Ccc's account gets it now.
+  n = #A.sent
+  Comm.SetRoute("friends", false)
+  bus:wait(5)
+  eq(sentRoutes(A, n), { "WHISPER Ccc-Realm S" })
+  eq(have(), { true, false, false, true }, "Mmm has nothing since the guild stop: a hello isn't an update")
+  eq(resend(), { "GUILD nil U", "bn 13 U", "bn 21 U" })
+  eq(have(), { true, true, true, true })
+  Comm.SetRoute("friends", true)
+  bus:wait(5)
+  -- The Battle.net route off: no stop to an account the guild or a friend's whisper reaches.
+  n = #A.sent
+  Comm.SetRoute("bnet", false)
+  bus:wait(5)
+  eq(sentRoutes(A, n), { "bn 21 S" })
+  eq(have(), { true, true, true, false })
+  eq(resend(), { "GUILD nil U", "WHISPER Ccc-Realm U" })
+  eq(have(), { true, true, true, false })
+end)
+
+test("comm: turning a route on says hello there", function()
+  local bus, A = routesWorld()
+  local Comm = A.ns.Comm
+  local refreshed = 0
+  A.ns.UI = { Refresh = function() refreshed = refreshed + 1 end }
+  -- With sharing off, a route change only saves the setting.
+  for _, k in ipairs({ "guild", "friends", "bnet" }) do Comm.SetRoute(k, false) end
+  eq(refreshed, 3, "each change refreshes the window")
+  local s = A:db().settings
+  eq({ s.shareGuild, s.shareFriends, s.shareBnet }, { false, false, false })
+  Comm.SetRoute("guild", true)
+  Comm.SetRoute("guild", false)
+  bus:wait(10)
+  eq(#A.sent, 0, "with sharing off, route changes send nothing")
+  eq(Comm.state.owed, false)
+  -- Sharing on with every route off says nothing.
+  Comm.SetSharing(true)
+  bus:wait(10)
+  eq(#A.sent, 0)
+  local n = #A.sent
+  Comm.SetRoute("bnet", true)
+  bus:wait(5)
+  eq(sentRoutes(A, n), { "bn 12 H", "bn 13 H", "bn 21 H" }, "no other route reaches any of them")
+  n = #A.sent
+  Comm.SetRoute("friends", true)
+  bus:wait(5)
+  eq(sentRoutes(A, n), { "WHISPER Bbb-Realm H", "WHISPER Ccc-Realm H" }, "with the guild route off, the friend in it too")
+  n = #A.sent
+  Comm.SetRoute("guild", true)
+  bus:wait(5)
+  eq(sentRoutes(A, n), { "GUILD nil H" }, "the guild channel only")
+  -- Already on: nothing. Nor does a friend list change after say hello twice.
+  n = #A.sent
+  Comm.SetRoute("guild", true)
+  A:fire("FRIENDLIST_UPDATE")
+  A:fire("BN_FRIEND_INFO_CHANGED", 5)
+  bus:wait(5)
+  eq(#after(A, n), 0)
+  eq(Comm.state.owed, false, "turning routes on owes no resend")
+end)
+
+test("comm: offline known friends aren't whispered", function()
+  local bus = social_bus()
+  local back = { { id = 10, name = "Aaa", realm = "Realm", project = 2 } }
+  local A = player(bus, "Aaa", { id = 10, project = 2, friends = { "Ccc-Realm", "Ddd-Realm" },
+    bnet = { { id = 21, name = "Eee", realm = "Realm", project = 2 }, { id = 22, name = "Fff", realm = "Realm", project = 2 } } })
+  local C = player(bus, "Ccc", { id = 13, project = 2, friends = { "Aaa-Realm" } })
+  local D = player(bus, "Ddd", { id = 14, project = 2, friends = { "Aaa-Realm" } })
+  local E = player(bus, "Eee", { id = 21, project = 2, bnet = back })
+  local F = player(bus, "Fff", { id = 22, project = 2, bnet = back })
+  for _, w in ipairs({ C, D, E, F }) do w.ns.Comm.SetSharing(true) end
+  A.ns.Comm.SetSharing(true)
+  bus:wait(10)
+  bus:wait(10)
+  local keys = {}
+  for k in pairs(A.ns.Comm.state.known) do keys[#keys + 1] = k end
+  table.sort(keys)
+  eq(keys, { "b:21", "b:22", "w:Ccc-Realm", "w:Ddd-Realm" })
+  bus.online["Ccc-Realm"] = false
+  bus.online["Eee"] = false
+  local n = #A.sent
+  A.ns.Comm.Broadcast()
+  bus:wait(10)
+  eq(sentRoutes(A, n), { "WHISPER Ddd-Realm U", "bn 22 U" })
+  -- A route's stops skip them.
+  n = #A.sent
+  A.ns.Comm.SetRoute("friends", false)
+  A.ns.Comm.SetRoute("bnet", false)
+  bus:wait(10)
+  eq(sentRoutes(A, n), { "WHISPER Ddd-Realm S", "bn 22 S" })
+  A.ns.Comm.SetRoute("friends", true)
+  A.ns.Comm.SetRoute("bnet", true)
+  bus:wait(10)
+  -- And so do the stops as sharing goes off.
+  n = #A.sent
+  A.ns.Comm.SetSharing(false)
+  bus:wait(10)
+  eq(sentRoutes(A, n), { "WHISPER Ddd-Realm S", "bn 22 S" })
+end)
+
+test("comm: a friend's stop makes them unknown", function()
+  local bus = social_bus()
+  local A = player(bus, "Aaa", { friends = { "Ccc-Realm" }, id = 10, project = 2,
+    bnet = { { id = 21, name = "Eee", realm = "Realm", project = 2 } } })
+  local C = player(bus, "Ccc", { friends = { "Aaa-Realm" }, id = 13, project = 2 })
+  local E = player(bus, "Eee", { id = 21, project = 2, bnet = { { id = 10, name = "Aaa", realm = "Realm", project = 2 } } })
+  C.ns.Comm.SetSharing(true)
+  E.ns.Comm.SetSharing(true)
+  A.ns.Comm.SetSharing(true)
+  bus:wait(10)
+  bus:wait(10)
+  truthy(A.ns.Comm.state.known["w:Ccc-Realm"])
+  truthy(A.ns.Comm.state.known["b:21"])
+  C.ns.Comm.SetSharing(false)
+  E.ns.Comm.SetSharing(false)
+  bus:wait(10)
+  eq(A.ns.Comm.state.known, {})
+end)
+
+test("comm: a burst of friend list changes is looked at once a second", function()
+  local bus = social_bus()
+  player(bus, "Ccc", {})
+  local A = sharer(bus, "Aaa", { friends = { "Ccc-Realm" }, id = 10, project = 2 })
+  local walks = 0
+  local real = A.api.BNGetNumFriends
+  A.api.BNGetNumFriends = function(...)
+    walks = walks + 1
+    return real(...)
+  end
+  A:wait(6)
+  eq(types(A.sent), "H")
+  eq(walks, 1, "the login hello looks once")
+  for _ = 1, 20 do A:fire("BN_FRIEND_INFO_CHANGED", 5) end
+  eq(walks, 2, "the first change is looked at at once")
+  A:wait(1)
+  eq(walks, 3, "and the rest once, a second later")
+  A:wait(5)
+  eq(walks, 3)
+  -- A friend who goes and comes back within that second still gets their hello.
+  bus.online["Ccc-Realm"] = false
+  A:fire("FRIENDLIST_UPDATE")
+  bus.online["Ccc-Realm"] = nil
+  A:fire("FRIENDLIST_UPDATE")
+  A:wait(1)
+  eq(types(A.sent), "HH")
+  eq(walks, 5)
+end)
+
+test("comm: the offline line after Coffer's whisper is hidden", function()
+  local bus = social_bus()
+  local A = player(bus, "Aaa", { friends = { "Bob-Realm" } }, { money = 1000 })
+  local B = player(bus, "Bob", { friends = { "Aaa-Realm" } })
+  B.ns.Comm.SetSharing(true)
+  eq(A.ns.Comm.state.known["w:Bob-Realm"], { kind = "whisper", name = "Bob-Realm" }, "Bob's hello: a known friend")
+  A.ns.Events.state.probe = true
+  local E = A.ns.Events
+  local function filter(msg, ...) return E.SystemFilter(nil, "CHAT_MSG_SYSTEM", msg, ...) end
+  local line = "No player named 'Bob' is currently playing."
+  eq(filter(line), false, "before Coffer whispers Bob")
+  A.ns.Comm.SetSharing(true)
+  eq(routeOf(A.sent[#A.sent]), "WHISPER Bob-Realm", "the hello whispers Bob")
+  A:wait(4.9)
+  eq(filter(line), true, "Bob went offline: the line is hidden")
+  eq(A.ns.Comm.state.known["w:Bob-Realm"], nil, "and Bob leaves the known friends")
+  eq(select("#", filter(line)), 1)
+  eq(filter(line), true, "in every chat frame")
+  eq(filter("No player named 'Bob-Realm' is currently playing."), true, "with the realm too")
+  eq(filter("No player named 'Zed' is currently playing."), false, "a name Coffer didn't whisper")
+  eq(filter("No player named '' is currently playing."), false)
+  truthy(probed(A, "board hide Bob"))
+  A:wait(1.1)
+  eq(filter(line), false, "6 seconds after the whisper")
+  -- Another language's format, its magic characters taken as themselves.
+  A.api.ERR_CHAT_PLAYER_NOT_FOUND_S = "Spieler '%s' nicht gefunden (offline)."
+  A.ns.Comm.Hello()
+  eq(routeOf(A.sent[#A.sent]), "WHISPER Bob-Realm")
+  eq(filter("Spieler 'Bob' nicht gefunden (offline)."), true, "the client's own format")
+  eq(filter("Spieler 'Bob' nicht gefunden offline!"), false)
+  eq(filter(line), false, "the English line isn't this client's")
+  A.api.ERR_CHAT_PLAYER_NOT_FOUND_S = 12
+  eq(filter(line), true, "a format that isn't a string: the English one")
+  -- Nothing it's handed raises an error.
+  for _, bad in ipairs({ 12, {}, "", true, string.rep("No player named '", 400) }) do
+    local ok, r = pcall(filter, bad)
+    truthy(ok, tostring(r))
+    eq(r, false)
+  end
+  local ok, r = pcall(filter, nil)
+  truthy(ok, tostring(r))
+  eq(r, false)
+  -- A sale line still gets its note.
+  local SOLD = "A buyer has been found for your auction of %s."
+  A.api.ERR_AUCTION_SOLD_S = SOLD
+  A:add(765, 10)
+  A:fire("AUCTION_HOUSE_SHOW")
+  A.hooks.PostCommodity({ id = 765 }, 1, 10, 4200)
+  A:fire("AUCTION_HOUSE_AUCTION_CREATED", 1)
+  A:fire("AUCTION_HOUSE_CLOSED")
+  local hide, msg, extra = filter(SOLD:format("Silverleaf"), "x")
+  eq({ hide, msg, extra }, { false, SOLD:format("Silverleaf") .. " (listed at 42s each)", "x" })
+  eq(select("#", filter("You pet Orange Tabby.")), 1)
 end)
