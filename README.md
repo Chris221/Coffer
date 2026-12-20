@@ -37,7 +37,7 @@ Type `/coffer`, click the chest on the minimap, or (on Retail and Forever) click
   - What the loot sells for, at a vendor or on the auction house, is credited back to the character that picked it up, on the date and in the zone where it was picked up; looted coin counts at once. Items whose source Coffer had to guess don't count.
   - A character needs 30 minutes of an activity in those 30 days to be ranked. Your characters with less show greyed at the bottom with "under 30 min".
   - Only farming from this version on counts, so the board starts empty and fills as you play.
-  - Sharing the board with your guild and friends comes in a later version.
+  - Guildmates and friends who share their rates show there too, as their own lines (see Sharing). Right-click one of their lines to hide that player.
 
 **Today** follows your computer's local calendar. **Week** includes today and the six previous dates. A run that crosses midnight stays together in Session and History. Daily totals split active time and cash at midnight, and a sale counts on the day you sold it. New records keep their original local dates when you travel.
 
@@ -56,6 +56,20 @@ Gold you move between your own characters by mail or trade shows as a transfer u
 
 Time spent AFK, or more than 5 minutes after your last money change, loot or spellcast, is left out of a session's active time so gold per hour isn't dragged down by it.
 
+## Sharing
+
+The Board can show other players too. Sharing is off until you turn it on, by clicking the sharing line at the bottom of the Board tab or ticking **Share my farming rates on the leaderboard** in the settings.
+
+- **What goes out:** your characters' class and level and, for herbing, mining, skinning, fishing and mob drops, the last 30 days' time and gold in each zone, with a random player id that ties your lines together. Never your gold, items, auctions or your alts' names.
+- **Who gets it:** your guild, and your online friends who use Coffer, by whisper or Battle.net. Never your party, raid or any channel.
+- **When:** a hello at login, then your update a minute later. After that, your update goes out when your figures change, at most every 5 minutes. When someone says hello, Coffer answers with your update a few seconds later.
+- **Turning it off** tells everyone online to drop your lines; players who were offline keep them until they are 30 days old. With sharing off, Coffer sends nothing, but your guild's lines still show.
+- **Who gets it, in settings:** three boxes, **With my guild**, **With my friends** and **With my Battle.net friends**, all ticked when you turn sharing on. Untick one and those players are told to drop your lines. Tick it again and they get them back. The boxes work both ways for friends: with **With my friends** or **With my Battle.net friends** unticked, you also stop seeing those friends' lines after their next login, because they find you through what Coffer sends them.
+- **Hide:** right-click a player's line on the Board and pick Hide to hide all of that player's lines. The settings show **Hidden players: N** and a **Show them again** button.
+- **The "No player named ... is currently playing." line:** whispering a friend who has gone offline makes the game print it. Coffer hides it only when it follows Coffer's own whisper to that player within a few seconds; one you typed still shows.
+
+It is among friends, not cheat-proof: anyone can change what their own addon sends, so Coffer only drops numbers that couldn't be real.
+
 ## Settings
 
 Open Options → AddOns → Coffer, type `/coffer settings`, click the gear on the window's title bar, or right-click the minimap button or the addon compartment entry. The page has:
@@ -64,6 +78,7 @@ Open Options → AddOns → Coffer, type `/coffer settings`, click the gear on t
 - **Thousands separator** to pick how gold is written: the game's own, none, comma, period, space or apostrophe. Each choice shows an example.
 - **Use a 12-hour clock** to show times as 9:05 PM. Until you tick or untick it, it follows the game's own clock setting.
 - **Show realm time instead of this computer's** for every time Coffer shows: session starts, History, the Log, AH Sales and Wealth's hours. Days still begin at your local midnight, so a sale late in the evening can show an after-midnight realm time and still count for your local date.
+- **Share my farming rates on the leaderboard**, with the three boxes for who gets it and **Hidden players** (see Sharing). Trial and Veteran accounts can't send addon messages, so they can't share.
 - **Reset window size and position**, which puts the window back in the middle of the screen at its default size. `/coffer reset ui` does the same, and neither touches your totals or your other settings.
 - **Characters**, a list of every character Coffer knows. **Delete** removes one character's data, for characters you renamed or deleted, and takes it off your alt list. What your other characters sold of what it gathered stays with them, since a sale counts where it is sold; sales too old to move when you updated, which Coffer counted where the items were picked up, go with it. It asks first, and it can't be undone.
 
@@ -82,12 +97,15 @@ Open Options → AddOns → Coffer, type `/coffer settings`, click the gear on t
 | `/coffer bug` | Open Snag's report box with Coffer's recent activity, to paste at bugs.chrissiena.com |
 | `/coffer probe` | Turn debug output for loot and money events on or off; it stays on across logins and reloads until turned off |
 | `/coffer probe dump` | Print the latest saved debug lines |
+| `/coffer board check` | Test whether your guild messages and a whisper to yourself come back |
+| `/coffer board echo` | Show your own shared lines as others would see them (until /reload) |
+| `/coffer board fake` | Fill the board with six made-up players (until /reload) |
 
 The probe commands are only for working out why something was filed under the wrong activity.
 
 ## Privacy
 
-Everything stays on your computer, in the `CofferDB` saved variable. Nothing is sent anywhere. A report you paste includes Coffer's recent gold changes and pickups (amounts, categories, item IDs, times), with no character or player names, and nothing is sent unless you paste it.
+Everything stays on your computer, in the `CofferDB` saved variable, unless you turn on leaderboard sharing. Then Coffer sends your guild and your online friends who use Coffer (the boxes in settings choose which) what the Board shows of your characters: class, level and, for herbing, mining, skinning, fishing and mob drops, the last 30 days' time and gold in each zone, with a random player id that ties your lines together. It never sends your gold, items, auctions or your alts' names. The only message sent with sharing off is /coffer board check's test, to your guild and to yourself. A report you paste includes Coffer's recent gold changes and pickups (amounts, categories, item IDs, times), with no character or player names, and nothing is sent unless you paste it.
 
 ## Unsold loot (optional auction addons)
 

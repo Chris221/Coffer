@@ -86,6 +86,7 @@ never names that addon and copies none of its code (it has no license).
   Coffer's own encoder).
 - Work happens in the `Coffer-leaderboard` worktree on `feat/leaderboard`. Commit and push without
   asking; never merge or tag. Single-line commit messages, no AI attribution.
+- PR 2 works in `Coffer-sharing` on `feat/leaderboard-sharing`.
 
 ## Addon messages on the five clients (what the design relies on)
 
@@ -315,8 +316,8 @@ Coffer starts saving each character's **class and level** at login and on level-
 Anyone can edit what their addon sends, and Coffer can't prove a number. The promise is "among
 friends", not "cheat-proof". Coffer:
 - drops a message that doesn't parse, has an unknown format version, or is incomplete;
-- drops impossible values: negative or non-whole numbers, more seconds in an activity than 30 days
-  hold, a level outside 1-200, an unknown class token, more than 20 characters for one player, more
+- drops impossible values: negative or non-whole seconds, copper and levels (a zone number may be
+  negative: minus an instance number), more seconds in an activity than 30 days hold, a level outside 1-200, an unknown class token, more than 20 characters for one player, more
   than 30 zones for one activity *(limits are Claude's calls)*;
 - drops anything from someone outside the guild and friends list;
 - lets the player hide anyone (right-click → Hide).
@@ -336,7 +337,16 @@ together)*.
 - **Share my farming rates on the leaderboard** (off by default), with one line under it on what is
   sent and to whom. The same switch as the tab's sharing line. Disabled with the Trial/Veteran text on
   those accounts.
+- **Who gets it:** three boxes under it, **With my guild**, **With my friends** and **With my Battle.net
+  friends**, each on unless unticked *(Chris's addition)*. Unticking one tells those players to drop your
+  lines and drops what is queued for them; ticking one says hello there. With sharing off, a box change
+  sends nothing. The boxes work both ways for friends: with friends or Battle.net off, their lines stop
+  reaching you after their next login, since they find you through what Coffer sends them.
 - **Hidden players:** how many are hidden, and "Show them again".
+- **The offline line:** Coffer hides the game's "No player named ... is currently playing." line when it
+  follows Coffer's own whisper to that player within 5 seconds *(Chris's addition)*. It reads the game's
+  own localized format (`ERR_CHAT_PLAYER_NOT_FOUND_S`), so it works in every language; one the player
+  typed still shows.
 
 ## Testing alone
 
@@ -481,6 +491,47 @@ no Lua errors.
 - The trust limits (20 characters, 30 zones, level 1-200).
 - Coffer's own sender, not a library; one format for whisper and Battle.net.
 - Two stacked PRs: the clock and your own board first, sharing second.
+
+### PR 2 calls (Claude's, 2026-12-19)
+
+- **The client letter** (retail `r`, mists `m`, era `e`, tbc `t`, forever `f`, unknown `u`) is in every
+  message, and a message with another client's letter is dropped: Battle.net reaches other game versions.
+- **Activity totals plus trimmed zones, and the fit rule.** An activity always carries its full 30-day
+  totals, so trimming zones never changes a rate. Zones go most seconds first, at most 30 per activity.
+  While the payload is longer than 20 parts of 220 characters, the zone cap per activity steps down: 30,
+  20, 10, 5, 3, 1, 0.
+- **Instance names** go as `I` records for each negative zone in the payload whose name Coffer knows: at
+  most 30, those with the most seconds, each cut to 64 bytes. A receiver cleans them (control bytes and
+  `|` removed, cut to 64 bytes never inside a UTF-8 sequence) and keeps them with the player.
+- **The first update to everyone** goes 60 seconds after the login hello. The hello waits 5 seconds and,
+  in a guild, for the guild roster (30 seconds at most). After that, an update goes out when the figures
+  change, at most every 300 seconds. An answer to someone's hello goes a random 2 to 8 seconds later.
+- **Whispers from senders not yet on the roster** (the roster loads after login) are held, up to 50 of
+  them for at most 60 seconds each, and checked again.
+- **The sender caps names at 30** and sends an unknown class or level as blank, so the receiver's limits
+  can never drop an honest update. Characters are capped at 20, named first, then by total seconds.
+- **A lockdown that splits an update** (Retail's encounter lockdown holds sending) drops the rest of it
+  and sends the whole again later, since a receiver waits only 60 seconds for the missing parts.
+- **Echo also whispers yourself,** since your own guild messages may not come back.
+- **Hide works on echo and made-up lines too.** The made-up players have ids `test000001` to
+  `test000006`, so one hidden stays hidden.
+- **Chris's additions:** the three route boxes (each on unless unticked; turning one off tells those
+  players to drop your lines and drops what is queued for them; turning one on says hello there; with
+  sharing off a box change sends nothing), and hiding the game's "player not found" line after Coffer's
+  own whisper, within 5 seconds (see "Settings").
+- **Check's result words:** the line reads "Coffer board check (client name): guild message came back: yes,
+  no, not in a guild or not sent (result N). Whisper to yourself came back: yes, no or not sent (result N)."
+  It is said 10 seconds after the test goes out.
+- **Limits and timings:**
+  - Wire: prefix `CofferBoard`, format version `1`, messages at most 255 bytes, a player id of 10
+    characters, parts of 220 characters, at most 20 parts, level 1-200, seconds at most 2592000 (30 days),
+    numbers of at most 12 digits, at most 20 characters, 30 zones and 30 names, names of 64 bytes.
+  - Receiving: parts must all arrive within 60 seconds, at most 300 updates are put back together at
+    once, and a player not heard from for 30 days is dropped.
+  - Sending: one message a second, a throttled one waits 2 seconds, doubling to 30, and is tried at most 5
+    times; the login hello after 5 seconds (30 for the roster), the first update after 60, then one every
+    300 at most, an answer after 2 to 8, a check's result after 10; a "player not found" line is hidden
+    within 5 seconds of Coffer's whisper, and the last 50 names whispered are remembered.
 
 ## Left to the builder
 
