@@ -222,12 +222,13 @@ test("query: a westward timezone change preserves the recorded date through relo
   local t = MIDNIGHT + 1800
   local run = S.Begin(db, "Main", t, true, false)
   S.Record(db, run, { { t = t, cat = "quest", o = "quest", d = 100 } })
-  local label = run.startLabel
+  eq(run.startLabel, nil, "a saved start label is no longer written")
+  eq(run.start ~= nil, true)
   local original = _G.date
   _G.date = function(fmt, stamp) return os.date(fmt, stamp - 3 * 3600) end
   local ok, err = pcall(function()
     db = ns.InitDB(deepcopy(db))
-    eq(db.sessions[run.id].startLabel, label)
+    eq(db.sessions[run.id].startLabel, nil)
     eq(Q.View(db, { range = "today", now = t }).net, 0)
     eq(Q.View(db, { range = "today", now = t + 4 * 3600 }).net, 100)
     S.Begin(db, "Main", t + 100 * DAY, true, false)
@@ -475,4 +476,22 @@ test("query: Earned and CashNet agree with the views", function()
   eq(Q.View(db, {}).net, 750)
   eq(Q.Sessions(db)[1].earned, 800)
   eq(Q.Sessions(db)[1].activity, 500)
+end)
+
+test("coins: the client's own letters, g s c when absent", function()
+  local keys = { "GOLD_AMOUNT_SYMBOL", "SILVER_AMOUNT_SYMBOL", "COPPER_AMOUNT_SYMBOL" }
+  local saved = {}
+  for _, k in ipairs(keys) do saved[k] = _G[k] end
+  local ok, err = pcall(function()
+    for _, k in ipairs(keys) do _G[k] = nil end
+    eq(F.Money(1234567), "123g 45s 67c")
+    eq(F.Money(0), "0c")
+    _G.GOLD_AMOUNT_SYMBOL, _G.SILVER_AMOUNT_SYMBOL, _G.COPPER_AMOUNT_SYMBOL = "G", "S", "C"
+    eq(F.Money(1234567), "123G 45S 67C")
+    eq(F.Money(0), "0C")
+    _G.GOLD_AMOUNT_SYMBOL = ""
+    eq(F.Money(1234567), "123g 45S 67C")
+  end)
+  for _, k in ipairs(keys) do _G[k] = saved[k] end
+  if not ok then error(err, 0) end
 end)

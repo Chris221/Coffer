@@ -60,10 +60,20 @@ function ns.Date(fmt, t)
   local d, now = date or os.date, (time or os.time)()
   t = t or now
   if ns.clock.realm then t = t + ns.RealmOffset(now) end
+  local function plain(s) return (s:gsub("%%", "%%%%")) end
   if ns.clock.twelve and fmt:find("%H", 1, true) then
     local h = tonumber(d("%H", t))
-    local h12, ampm = tostring(h % 12 == 0 and 12 or h % 12), h < 12 and "AM" or "PM"
-    fmt = fmt:gsub("%%H:00", h12 .. " " .. ampm):gsub("%%H:%%M", h12 .. ":%%M " .. ampm):gsub("%%H", h12)
+    local h12, ampm = tostring(h % 12 == 0 and 12 or h % 12), plain(h < 12 and ns.L("AM") or ns.L("PM"))
+    fmt = fmt:gsub("%%H:00", function() return h12 .. " " .. ampm end)
+      :gsub("%%H:%%M", function() return h12 .. ":%M " .. ampm end):gsub("%%H", function() return h12 end)
+  end
+  if fmt:find("%b", 1, true) then
+    fmt = fmt:gsub("%%(.)", function(c)
+      if c ~= "b" then return nil end
+      local months = { ns.L("Jan"), ns.L("Feb"), ns.L("Mar"), ns.L("Apr"), ns.L("May"), ns.L("Jun"),
+                       ns.L("Jul"), ns.L("Aug"), ns.L("Sep"), ns.L("Oct"), ns.L("Nov"), ns.L("Dec") }
+      return plain(months[tonumber(d("%m", t))] or d("%b", t))
+    end)
   end
   return d(fmt, t)
 end
@@ -71,14 +81,13 @@ end
 -- A session's start as shown: "Dec 19 9:05 PM", on the clock chosen. (startLabel is the old saved
 -- text, for a session with no start.)
 function ns.StartText(s)
-  if s.start then return ns.Date("%b %d %H:%M", s.start) end
+  if s.start then return ns.Date(ns.L("%b %d %H:%M"), s.start) end
   return s.startLabel or ""
 end
 
 function ns.StampSession(s)
   if not s.start then return end
   s.startDay = s.startDay or ns.DayKey(s.start)
-  s.startLabel = s.startLabel or (date or os.date)("%b %d %H:%M", s.start)
 end
 
 -- Fill a saved-variables table with defaults, keeping anything already there.

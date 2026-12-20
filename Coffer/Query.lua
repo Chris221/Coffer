@@ -36,6 +36,12 @@ local function group(digits)
   return out
 end
 
+-- The client's own coin letters (g, s, c in English), looked up at call time.
+function Format.CoinLetters()
+  local function letter(v, fallback) return (type(v) == "string" and v ~= "") and v or fallback end
+  return letter(GOLD_AMOUNT_SYMBOL, "g"), letter(SILVER_AMOUNT_SYMBOL, "s"), letter(COPPER_AMOUNT_SYMBOL, "c")
+end
+
 -- 10520 -> "1g 05s 20c". Negative gets a leading "-". Zero parts are dropped except a lone "0c".
 function Format.Money(copper)
   copper = math.floor(copper or 0)
@@ -44,11 +50,12 @@ function Format.Money(copper)
   local g = math.floor(copper / 10000)
   local s = math.floor(copper / 100) % 100
   local c = copper % 100
+  local gl, sl, cl = Format.CoinLetters()
   local parts = {}
-  if g > 0 then parts[#parts + 1] = group(string.format("%d", g)) .. "g" end
-  if s > 0 then parts[#parts + 1] = (g > 0 and string.format("%02d", s) or tostring(s)) .. "s" end
-  if c > 0 then parts[#parts + 1] = ((g > 0 or s > 0) and string.format("%02d", c) or tostring(c)) .. "c" end
-  if #parts == 0 then return "0c" end
+  if g > 0 then parts[#parts + 1] = group(string.format("%d", g)) .. gl end
+  if s > 0 then parts[#parts + 1] = (g > 0 and string.format("%02d", s) or tostring(s)) .. sl end
+  if c > 0 then parts[#parts + 1] = ((g > 0 or s > 0) and string.format("%02d", c) or tostring(c)) .. cl end
+  if #parts == 0 then return "0" .. cl end
   return sign .. table.concat(parts, " ")
 end
 

@@ -231,14 +231,19 @@ local function subjectIs(subject, keys)
   return false
 end
 
+-- The sender: the client's own name for the Auction House, and the English one.
 local function fromAH(sender)
-  return type(sender) == "string" and sender:find("Auction House", 1, true) ~= nil
+  if type(sender) ~= "string" then return false end
+  local own = E.api.BUTTON_LAG_AUCTIONHOUSE
+  if type(own) == "string" and own ~= "" and sender:find(own, 1, true) then return true end
+  return sender:find("Auction House", 1, true) ~= nil
 end
 
 local function isAHReturn(subject, invoiceType, sender)
   if invoiceType then return false end
   if subjectIs(subject, { "AUCTION_EXPIRED_MAIL_SUBJECT", "AUCTION_REMOVED_MAIL_SUBJECT" }) then return true end
-  return sender == "Auction House"
+  local own = E.api.BUTTON_LAG_AUCTIONHOUSE
+  return sender == "Auction House" or (type(own) == "string" and own ~= "" and sender == own)
 end
 
 -- Money from the auction house that is not a sale (no seller invoice): an outbid refund.

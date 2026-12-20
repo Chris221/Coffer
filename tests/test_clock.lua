@@ -65,3 +65,37 @@ test("clock: a session's start follows the clock; one with no start keeps its sa
   eq(ns.StartText({ startLabel = "Dec 19 21:05" }), "Dec 19 21:05")
   ns.clock.twelve = false
 end)
+
+test("date: English month names match %b for all twelve months", function()
+  for m = 1, 12 do
+    local t = os.time({ year = 2026, month = m, day = 15, hour = 12, min = 0, sec = 0 })
+    eq(ns.Date("%b", t), os.date("%b", t))
+  end
+  eq(ns.Date("100%% %b", at(9, 0)), "100% Dec")
+end)
+
+test("date: %b comes from the file", function()
+  ns.Locale.add("Dec", "Dez.", "d\195\169c.", "dic", "dez", "dic", "x", "x", "x", "x")
+  ns.Locale.Use("deDE")
+  local ok, err = pcall(function() eq(ns.Date("%d %b", at(9, 0)), "19 Dez.") end)
+  ns.Locale.Use(nil)
+  if not ok then error(err, 0) end
+end)
+
+test("date: AM/PM from the file", function()
+  ns.Locale.add("PM", "nachm.", "x", "x", "x", "x", "x", "x", "x", "x")
+  ns.Locale.Use("deDE")
+  ns.clock.twelve = true
+  local ok, err = pcall(function() eq(ns.Date("%H:%M", at(21, 5)), "9:05 nachm.") end)
+  ns.Locale.Use(nil)
+  ns.clock.twelve = false
+  if not ok then error(err, 0) end
+end)
+
+test("date: a % in a translated month or AM/PM stays literal", function()
+  ns.Locale.add("Dec", "D%ez", "x", "x", "x", "x", "x", "x", "x", "x")
+  ns.Locale.Use("deDE")
+  local ok, err = pcall(function() eq(ns.Date("%b", at(9, 0)), "D%ez") end)
+  ns.Locale.Use(nil)
+  if not ok then error(err, 0) end
+end)

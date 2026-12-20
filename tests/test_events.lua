@@ -3687,3 +3687,49 @@ test("events: only the last 200 corpses are remembered", function()
   w:fire("LOOT_CLOSED")
   eq(db.mobs[116].n, 202, "the 201st is still remembered")
 end)
+
+test("AH mail: the client's own name for the Auction House", function()
+  local w = new_world({ money = 0 })
+  w:login()
+  w.api.BUTTON_LAG_AUCTIONHOUSE = "Auktionshaus"
+  w.inbox[1] = { sender = "Auktionshaus", subject = "Etwas", items = { { id = 765, n = 5 } } }
+  w:fire("MAIL_SHOW")
+  w.hooks.TakeInboxItem(1, 1)
+  w:add(765, 5)
+  w:fire("MAIL_CLOSED")
+  eq(#w:events("mail"), 0)
+end)
+
+test("AH mail: the client's own name for the Auction House refund", function()
+  local w = new_world({ money = 0 })
+  w:login()
+  w.api.BUTTON_LAG_AUCTIONHOUSE = "Auktionshaus"
+  w.inbox[1] = { sender = "Auktionshaus", subject = "Etwas", money = 500 }
+  w:fire("MAIL_SHOW")
+  w.hooks.TakeInboxMoney(1); w:pay(500)
+  w:fire("MAIL_CLOSED")
+  eq(#w:events("ahbuy"), 1)
+  eq(#w:events("mail"), 0)
+end)
+
+test("AH mail: English sender still recognised", function()
+  local w = new_world({ money = 0 })
+  w:login()
+  w.api.BUTTON_LAG_AUCTIONHOUSE = "Auktionshaus"
+  w.inbox[1] = { sender = "Auction House", subject = "Something", money = 500 }
+  w:fire("MAIL_SHOW")
+  w.hooks.TakeInboxMoney(1); w:pay(500)
+  w:fire("MAIL_CLOSED")
+  eq(#w:events("ahbuy"), 1)
+end)
+
+test("AH mail: a numbered-blank subject", function()
+  local w = new_world({ money = 0 })
+  w:login()
+  w.api.AUCTION_EXPIRED_MAIL_SUBJECT = "Auktion abgelaufen: %1$s"
+  w.inbox[1] = { sender = "Jemand", subject = "Auktion abgelaufen: Leinenstoff", money = 500 }
+  w:fire("MAIL_SHOW")
+  w.hooks.TakeInboxMoney(1); w:pay(500)
+  w:fire("MAIL_CLOSED")
+  eq(#w:events("mail"), 1)
+end)
