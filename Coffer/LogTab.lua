@@ -17,12 +17,7 @@ end
 
 -- A date with no time of day, on this computer's calendar: never moved by the realm clock.
 local function localDate(fmt, t)
-  local realm = ns.clock.realm
-  ns.clock.realm = false
-  local ok, text = pcall(ns.Date, fmt, t)
-  ns.clock.realm = realm
-  if not ok then error(text, 0) end
-  return text
+  return ns.Date(fmt, t, true)
 end
 
 local function itemName(id)

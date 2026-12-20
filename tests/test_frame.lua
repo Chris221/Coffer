@@ -1187,6 +1187,20 @@ test("frame: the Records tab lists the records and streaks", function()
   end)
 end)
 
+test("frame: Best week's dates read as a span, and a translated layout can reorder the day", function()
+  recordsWorld(function(w, UI)
+    local function plain(line) return (line.text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") end
+    truthy(plain(recordLine(UI, "Best week")):find("Nov 14-20", 1, true), plain(recordLine(UI, "Best week")))
+    local layout = "%d.-{to}. %b"
+    w.ns.Locale.add("%b %d-{to}", layout, layout, layout, layout, layout, layout, layout, layout, layout)
+    w.ns.Locale.Use("deDE")
+    UI.Refresh()
+    local text = plain(recordLine(UI, "Best week"))
+    w.ns.Locale.Use("enUS")
+    truthy(text:find("14.-20. Nov", 1, true), text)
+  end)
+end)
+
 test("frame: records ignore the range buttons", function()
   recordsWorld(function(w, UI)
     UI.state.range = "session"

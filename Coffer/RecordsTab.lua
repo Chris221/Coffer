@@ -21,12 +21,7 @@ end
 
 -- A date with no time of day, on this computer's calendar: never moved by the realm clock.
 local function dateOf(fmt, t)
-  local realm = ns.clock.realm
-  ns.clock.realm = false
-  local ok, text = pcall(ns.Date, fmt, t)
-  ns.clock.realm = realm
-  if not ok then error(text, 0) end
-  return text
+  return ns.Date(fmt, t, true)
 end
 
 local function noon(day)
@@ -48,9 +43,10 @@ end
 -- A span of dates: "Dec 15" for one, "Dec 15-21" within a month, "Nov 30-Dec 06" across months.
 local function spanText(from, to)
   if from == to then return dayText(from) end
-  local a, b = dayText(from), dayText(to)
-  if from:sub(5, 6) == to:sub(5, 6) then b = dateOf("%d", noon(to)) end
-  return L("{from}-{to}", { from = a, to = b })
+  if from:sub(5, 6) == to:sub(5, 6) then
+    return dateOf(L("%b %d-{to}", { to = to:sub(7, 8) }), noon(from))
+  end
+  return L("{from}-{to}", { from = dayText(from), to = dayText(to) })
 end
 
 local function name(key)

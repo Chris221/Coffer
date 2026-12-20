@@ -173,12 +173,7 @@ end
 -- A date with no time of day, on this computer's calendar: never moved by the realm clock. The
 -- layout is looked up when the date is made, so it follows the game's language.
 local function dayText(t)
-  local realm = ns.clock.realm
-  ns.clock.realm = false
-  local ok, text = pcall(ns.Date, L("%b %d"), t)
-  ns.clock.realm = realm
-  if not ok then error(text, 0) end
-  return text
+  return ns.Date(L("%b %d"), t, true)
 end
 
 -- The start of the hour that t falls in.

@@ -55,11 +55,12 @@ function ns.RealmOffset(now)
 end
 
 -- date(fmt, t) for times shown to the player: on the realm's clock when that is chosen, and on a
--- 12-hour clock %H:%M reads "9:05 PM" and %H:00 "9 PM".
-function ns.Date(fmt, t)
+-- 12-hour clock %H:%M reads "9:05 PM" and %H:00 "9 PM". With localClock true the realm's offset is
+-- skipped, for a calendar date that is not a time of day.
+function ns.Date(fmt, t, localClock)
   local d, now = date or os.date, (time or os.time)()
   t = t or now
-  if ns.clock.realm then t = t + ns.RealmOffset(now) end
+  if ns.clock.realm and not localClock then t = t + ns.RealmOffset(now) end
   local function plain(s) return (s:gsub("%%", "%%%%")) end
   if ns.clock.twelve and fmt:find("%H", 1, true) then
     local h = tonumber(d("%H", t))

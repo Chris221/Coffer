@@ -59,6 +59,22 @@ test("clock: realm time shifts the text, and both choices combine", function()
   end)
 end)
 
+test("clock: a local-clock date ignores the realm setting, and still uses the %b and AM/PM lookups", function()
+  local function ahead()
+    local x = os.date("*t", os.time() + 3 * 3600)
+    return x.hour, x.min
+  end
+  withRealm(nil, ahead, function()
+    ns.RealmOffset(at(0, 0) - 86400)  -- forget the last lookup
+    ns.clock.realm = true
+    eq(ns.Date("%b %d", at(21, 5), true), "Dec 19", "the realm's clock would make it Dec 20")
+    eq(ns.Date("%b %d", at(21, 5)), "Dec 20", "without the flag it still follows the realm")
+    ns.clock.twelve = true
+    eq(ns.Date("%H:%M", at(21, 5), true), "9:05 PM", "the 12-hour text applies on the local clock too")
+    eq(ns.clock.realm, true, "the setting is left as it was")
+  end)
+end)
+
 test("clock: a session's start follows the clock; one with no start keeps its saved text", function()
   ns.clock.twelve = true
   eq(ns.StartText({ start = at(21, 5), startLabel = "Dec 19 21:05" }), "Dec 19 9:05 PM")
