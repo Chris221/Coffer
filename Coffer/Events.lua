@@ -824,7 +824,6 @@ function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
   local key = ns.Alts.Learn(d, ask(api.UnitName, "player"), state.realm)
   if not key then return end
   state.charKey = key
-  if ns.Comm then ns.Comm.Entered(isInitialLogin, isReloadingUi) end
   if state.probeAnnounce then
     state.probeAnnounce = nil
     probeOn()
@@ -870,6 +869,8 @@ function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
   if not state.ticker and api.C_Timer and type(api.C_Timer.NewTicker) == "function" then
     state.ticker = api.C_Timer.NewTicker(TICK, tick)
   end
+  -- Sharing last, after the session and money code: the roster request and the login hello.
+  if ns.Comm then ns.Comm.Entered(isInitialLogin, isReloadingUi) end
 end
 
 function handlers.ADDON_LOADED(addon)

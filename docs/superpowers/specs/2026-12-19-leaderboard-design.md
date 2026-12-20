@@ -317,9 +317,12 @@ Anyone can edit what their addon sends, and Coffer can't prove a number. The pro
 friends", not "cheat-proof". Coffer:
 - drops a message that doesn't parse, has an unknown format version, or is incomplete;
 - drops impossible values: negative or non-whole seconds, copper and levels (a zone number may be
-  negative: minus an instance number), more seconds in an activity than 30 days hold, a level outside 1-200, an unknown class token, more than 20 characters for one player, more
-  than 30 zones for one activity *(limits are Claude's calls)*;
+  negative: minus an instance number), more seconds in an activity than 30 days hold, a level outside
+  1-200, an unknown class token, more than 20 characters for one player, more than 30 zones for one
+  activity *(limits are Claude's calls)*;
 - drops anything from someone outside the guild and friends list;
+- keeps one player per sending character (a new id from the same character replaces its old ones) and
+  at most 1000 players, the longest unheard going first;
 - lets the player hide anyone (right-click → Hide).
 
 ### The wire
@@ -503,15 +506,18 @@ no Lua errors.
 - **Instance names** go as `I` records for each negative zone in the payload whose name Coffer knows: at
   most 30, those with the most seconds, each cut to 64 bytes. A receiver cleans them (control bytes and
   `|` removed, cut to 64 bytes never inside a UTF-8 sequence) and keeps them with the player.
-- **The first update to everyone** goes 60 seconds after the login hello. The hello waits 5 seconds and,
-  in a guild, for the guild roster (30 seconds at most). After that, an update goes out when the figures
-  change, at most every 300 seconds. An answer to someone's hello goes a random 2 to 8 seconds later.
+- **The first update to everyone** goes 60 seconds after the login hello. The hello waits 5 seconds and
+  for the guild roster (30 seconds at most), even while the game doesn't yet say you're in a guild; the
+  guild gets it if you are in one when it goes. After that, an update goes out when the figures change,
+  at most every 300 seconds. An answer to someone's hello goes a random 2 to 8 seconds later.
 - **Whispers from senders not yet on the roster** (the roster loads after login) are held, up to 50 of
   them for at most 60 seconds each, and checked again.
 - **The sender caps names at 30** and sends an unknown class or level as blank, so the receiver's limits
   can never drop an honest update. Characters are capped at 20, named first, then by total seconds.
 - **A lockdown that splits an update** (Retail's encounter lockdown holds sending) drops the rest of it
-  and sends the whole again later, since a receiver waits only 60 seconds for the missing parts.
+  and sends the whole again later, since a receiver waits only 60 seconds for the missing parts. That
+  resend, and the one after a send throttled until it is dropped, goes once, only to the recipient it
+  missed (the guild, or that friend); the others already have it.
 - **Echo also whispers yourself,** since your own guild messages may not come back.
 - **Hide works on echo and made-up lines too.** The made-up players have ids `test000001` to
   `test000006`, so one hidden stays hidden.
@@ -528,7 +534,7 @@ no Lua errors.
     characters, parts of 220 characters, at most 20 parts, level 1-200, seconds at most 2592000 (30 days),
     numbers of at most 12 digits, at most 20 characters, 30 zones and 30 names, names of 64 bytes.
   - Receiving: parts must all arrive within 60 seconds, at most 300 updates are put back together at
-    once, and a player not heard from for 30 days is dropped.
+    once, a player not heard from for 30 days is dropped, and at most 1000 players are kept.
   - Sending: one message a second, a throttled one waits 2 seconds, doubling to 30, and is tried at most 5
     times; the login hello after 5 seconds (30 for the roster), the first update after 60, then one every
     300 at most, an answer after 2 to 8, a check's result after 10; a "player not found" line is hidden

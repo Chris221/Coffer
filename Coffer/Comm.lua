@@ -42,7 +42,8 @@ Comm.NOT_FOUND = "No player named '%s' is currently playing." -- when the client
 -- everyone. whispered: the names Coffer last whispered, { { name, at } } oldest first. friendsWait /
 -- friendsAgain: a look at the friend lists ran less than FRIENDS_GAP ago / another is due when that wait
 -- ends. hid: the last line hidden. guildNames / friendNames: the roster's and the friends list's names as
--- last read, { n, names } (guildIndex, friendIndex). The test commands: echo is on (your own updates are
+-- last read, { n, names } (guildIndex, friendIndex). showPending: lines that came in wait for the
+-- window's next redraw (showNew). The test commands: echo is on (your own updates are
 -- whispered to you too), echoPlayer is the last one that came back, fake is the list of made-up players,
 -- check is the board check waiting for its results.
 local state = {
@@ -50,7 +51,7 @@ local state = {
   groups = 0, owed = false, owedTo = {}, lastPayload = nil, mid = nil,
   partials = {}, unknown = {}, answers = {}, online = {}, hello = nil, helloGone = false,
   rosterSeen = false, nextUpdate = nil, whispered = {}, friendsWait = false, friendsAgain = false, hid = nil,
-  guildNames = nil, friendNames = nil,
+  guildNames = nil, friendNames = nil, showPending = false,
   echo = false, echoPlayer = nil, fake = nil, check = nil,
 }
 Comm.state = state
@@ -834,8 +835,21 @@ local function answer(to, via)
   if not scheduled then state.answers[k] = nil end
 end
 
-local function showNew()
+-- The window shows the board's lines as they are now.
+local function redraw()
   if ns.UI and ns.UI.Refresh then ns.UI.Refresh() end
+end
+
+-- Lines that came in show at most once a second: the first schedules a redraw a second later, and those
+-- before it ride along (a guild sending at once would otherwise redraw the window for each). At once
+-- without a timer.
+local function showNew()
+  if state.showPending then return end
+  state.showPending = after(1, function()
+    state.showPending = false
+    redraw()
+  end)
+  if not state.showPending then redraw() end
 end
 
 -- An accepted message. sender is what the event named (a name, or a Battle.net game account id); to is
@@ -1035,14 +1049,15 @@ end
 
 -- The login hello --------------------------------------------------------------------------------------------
 
--- Goes once HELLO_DELAY has passed and, in a guild, the roster has come since it was asked for (or
--- ROSTER_WAIT has passed), so guildmates' whispered answers find them on it.
+-- Goes once HELLO_DELAY has passed and the roster has come since it was asked for (or ROSTER_WAIT has
+-- passed), so guildmates' whispered answers find them on it. It waits for the roster whatever IsInGuild
+-- says at login (it can say no for the first seconds); whether the guild gets it is read as it goes.
 local function tryHello()
   local w = state.hello
   if not w then return end
   local t = E.now()
   if t < w.at - 1e-6 then return end
-  if ask(E.api.IsInGuild) == true and not state.rosterSeen and t < w.by - 1e-6 then return end
+  if not state.rosterSeen and t < w.by - 1e-6 then return end
   state.hello = nil
   if Comm.Sharing() then sayHello() end
 end
@@ -1173,11 +1188,18 @@ local function echo()
   local i = 1
   while state.queue[i] do
     local e = state.queue[i]
-    if e.opts.echo then dropGroup(e, "off", false) else i = i + 1 end
+    if e.opts.echo and e.group then
+      dropGroup(e, "off", false)
+    elseif e.opts.echo then
+      table.remove(state.queue, i)
+      E.probe("board drop whisper off")
+    else
+      i = i + 1
+    end
   end
   state.echoPlayer = nil
   E.Say("Coffer: board echo off.")
-  showNew()
+  redraw()
 end
 
 -- The made-up players of board fake, in id order: each character { class, level, acts } (the first the
@@ -1255,7 +1277,7 @@ local function fake()
     state.fake = fakePlayers()
     E.Say("Coffer: six made-up players marked (test) are on the board until /reload.")
   end
-  showNew()
+  redraw()
 end
 
 -- The board's lines that aren't saved: the echo player (when there is one), then the made-up players,

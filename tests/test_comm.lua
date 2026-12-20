@@ -747,6 +747,65 @@ test("comm: answers that come before the guild roster still count", function()
   eq(types(L.sent), "H")
 end)
 
+test("comm: the login hello waits for the roster even before the game says you're in a guild", function()
+  local bus = social_bus()
+  local B = player(bus, "Bbb", { guild = "G" })
+  B.ns.Events.state.probe = true
+  local A = new_world({ name = "Aaa", db = { settings = { share = true } } })
+  bus:join(A, { guild = "G", rosterDelay = 12 })
+  A.api.DEFAULT_CHAT_FRAME = { AddMessage = function() end }
+  A.api.IsInGuild = function() return A.rosterOn end -- no at login, yes once the roster has come
+  A:login()
+  A:wait(11.9)
+  eq(#A.sent, 0, "the hello waits for the roster")
+  A:wait(0.2)
+  eq(#A.sent, 1)
+  eq(routeOf(A.sent[1]), "GUILD nil", "and goes to the guild")
+  eq(types(A.sent), "H")
+  truthy(probed(B, "board got guild H from Aaa-Realm"))
+end)
+
+test("comm: sharing's login hook runs after the session and money code", function()
+  local w = new_world({ name = "Aaa", money = 50 })
+  local seen
+  local real = w.ns.Comm.Entered
+  w.ns.Comm.Entered = function(...)
+    local char = w:db().chars[w:key()]
+    seen = { session = w.ns.state.session ~= nil, money = char and char.lastMoney or "none" }
+    return real(...)
+  end
+  w:login()
+  eq(seen, { session = true, money = 50 })
+end)
+
+test("comm: ten updates in a second refresh the window once", function()
+  local bus = social_bus()
+  local A = player(bus, "Aaa", { guild = "G" })
+  local refreshed = 0
+  A.ns.UI = { Refresh = function() refreshed = refreshed + 1 end }
+  local function update(i, sender)
+    A:fire("CHAT_MSG_ADDON", "CofferBoard", A.ns.Share.Parts("N,/h600:10", "e", string.format("Ten%07d", i), i)[1],
+      "GUILD", sender or ("P" .. i .. "-Realm"))
+  end
+  for i = 1, 10 do
+    update(i)
+    A:wait(0.09)
+  end
+  eq(count(A:db().peers), 10, "each is saved as it comes")
+  eq(refreshed, 0, "the window waits")
+  A:wait(0.2)
+  eq(refreshed, 1, "then shows all ten at once")
+  A:wait(5)
+  eq(refreshed, 1)
+  update(11)
+  A:wait(1)
+  eq(refreshed, 2, "a later one refreshes again")
+  A:fire("CHAT_MSG_ADDON", "CofferBoard", "1SeTen0000001", "GUILD", "P1-Realm")
+  eq(A:db().peers.Ten0000001, nil)
+  A:wait(1)
+  eq(refreshed, 3, "and so does a stop")
+end)
+
 test("comm: a friend coming online gets a hello", function()
   local bus = social_bus()
   player(bus, "Ccc", { id = 13, project = 2 })
@@ -2033,6 +2092,21 @@ test("comm: only your own guild message or whisper counts for check and echo", f
   A.ns.Comm.state.echoPlayer = nil
   forge("GUILD", "Mainy-Realm")
   truthy(A.ns.Comm.state.echoPlayer, "and your own guild message")
+end)
+
+test("comm: board echo off takes only the whispers to yourself", function()
+  local bus = social_bus()
+  local A = sharer(bus, "Mainy", { guild = "G", lockdown = false })
+  A:wait(10)
+  chat(A)
+  A.social.lockdown = true
+  A.ns.Comm.Send(GUILD, "1Hkept")
+  A.ns.Comm.Send({ kind = "whisper", name = "Mainy-Realm" }, "1Ualone", { echo = true }) -- no group
+  A.ns.Events.Slash("board echo")
+  A.ns.Events.Slash("board echo")
+  local left = {}
+  for _, e in ipairs(A.ns.Comm.state.queue) do left[#left + 1] = e.text end
+  eq(left, { "1Hkept" })
 end)
 
 test("comm: a check goes ahead of an update, and one still held says not sent yet", function()
