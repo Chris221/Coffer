@@ -268,6 +268,7 @@ local function tick()
     ns.Sessions.Tick(state.session, epoch(), ask(E.api.UnitIsAFK, "player") == true)
     if ns.UI and ns.UI.frame and ns.UI.frame:IsShown() then ns.UI.Refresh() end
   end
+  if ns.Comm then ns.Comm.Tick() end
 end
 E.Tick = tick
 
@@ -823,6 +824,7 @@ function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
   local key = ns.Alts.Learn(d, ask(api.UnitName, "player"), state.realm)
   if not key then return end
   state.charKey = key
+  if ns.Comm then ns.Comm.Entered(isInitialLogin, isReloadingUi) end
   if state.probeAnnounce then
     state.probeAnnounce = nil
     probeOn()
@@ -873,6 +875,7 @@ end
 function handlers.ADDON_LOADED(addon)
   if addon ~= "Coffer" then return end
   E.api.CofferDB = ns.InitDB(E.api.CofferDB or {})
+  if ns.Comm then ns.Comm.Loaded() end
   -- A probe left on stays on: it comes back at a login or reload, and says so once the character is
   -- known (PLAYER_ENTERING_WORLD).
   if E.api.CofferDB.probeOn == true then state.probe, state.probeAnnounce = true, true end

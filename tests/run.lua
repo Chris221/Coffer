@@ -20,6 +20,7 @@ local FILES = {
   "test_alts",
   "test_chars",
   "test_events",
+  "test_comm",
   "test_report",
   "test_ui",
   "test_options",

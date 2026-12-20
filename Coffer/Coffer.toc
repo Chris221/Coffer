@@ -46,4 +46,5 @@ Options.lua
 Bags.lua
 Report.lua
 Events.lua
+Comm.lua
 Hooks.lua
