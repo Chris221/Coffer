@@ -487,6 +487,78 @@ test("share: an update replaces all of a player's lines", function()
   eq(db.peers[ID].names, p2.names)
 end)
 
+local function size(t)
+  local n = 0
+  for _ in pairs(t) do n = n + 1 end
+  return n
+end
+
+-- Comm passes its SameName with the home realm; here names match when equal.
+local function same(a, b) return a == b end
+
+test("share: a sender's new id replaces their old ones, and who sent it is saved", function()
+  local db = newdb({})
+  local p = otherUpdate({ "Ccc-R" })
+  for i = 1, 500 do Share.Apply(db, string.format("Qq%08d", i), "Ccc", p, NOW + i, "Ccc-Realm", same) end
+  eq(size(db.peers), 1, "one character is one player")
+  truthy(db.peers.Qq00000500, "the newest id stays")
+  eq(db.peers.Qq00000500.from, "Ccc-Realm")
+  -- Another sender's lines stay, and the same id again replaces only its own.
+  Share.Apply(db, "Ddd0000001", "Ddd", p, NOW, "Ddd-Realm", same)
+  Share.Apply(db, "Qq00000500", "Ccc", p, NOW + 600, "Ccc-Realm", same)
+  eq(size(db.peers), 2)
+  -- The comparison decides, so a name with the realm left off can match.
+  Share.Apply(db, "Ccc0000002", "Ccc", p, NOW + 700, "Ccc", function(a, b) return a:match("^[^-]*") == b:match("^[^-]*") end)
+  eq(db.peers.Qq00000500, nil)
+  truthy(db.peers.Ccc0000002)
+  truthy(db.peers.Ddd0000001, "another sender's stay")
+  Share.Apply(db, "Cc00000003", "Cc", p, NOW, "Cc-Realm", same)
+  Share.Apply(db, "Cccc000004", "Cccc", p, NOW, "Cccc-Realm", same)
+  truthy(db.peers.Ccc0000002, "a shorter or longer name with the same start is someone else")
+  -- With no comparison, equal names match.
+  Share.Apply(db, "Ddd0000002", "Ddd", p, NOW, "Ddd-Realm")
+  eq(db.peers.Ddd0000001, nil)
+end)
+
+test("share: at most MAX_PEERS players are kept, the oldest heard going first", function()
+  eq(Share.MAX_PEERS, 1000)
+  local db = newdb({})
+  local p = otherUpdate({ "Ccc-R" })
+  for i = 1, 1001 do
+    -- Heard in a shuffled order: number 7 is heard first of all.
+    local heard = i == 7 and NOW - 100 or NOW + i
+    Share.Apply(db, string.format("Pp%08d", i), "P" .. i, p, heard, "P" .. i .. "-Realm", same)
+  end
+  eq(size(db.peers), 1000)
+  eq(db.peers.Pp00000007, nil, "the oldest heard is gone")
+  truthy(db.peers.Pp00000001 and db.peers.Pp00001001)
+  -- The one just heard always stays, whatever its clock says.
+  Share.Apply(db, "Late000001", "Late", p, NOW - 999, "Late-Realm", same)
+  eq(size(db.peers), 1000)
+  truthy(db.peers.Late000001)
+  eq(db.peers.Pp00000001, nil, "the next oldest went instead")
+end)
+
+test("share: a peer saved without who sent it shows, ages out and is capped like the others", function()
+  local db = newdb({})
+  local p = otherUpdate({ "Old-R" })
+  db.peers.OldSave001 = { name = "Old", heard = NOW - 10, chars = p.chars, names = p.names }
+  eq(#ns.Board.Peers(db), 1, "it shows")
+  Share.Apply(db, "New0000001", "Old", p, NOW, "Old-Realm", same)
+  truthy(db.peers.OldSave001, "a sender's new id can't tell it is theirs")
+  for i = 2, 999 do Share.Apply(db, string.format("New%07d", i), "N" .. i, p, NOW + i, "N" .. i .. "-Realm", same) end
+  eq(size(db.peers), 1000)
+  truthy(db.peers.OldSave001)
+  Share.Apply(db, "New0001000", "N1000", p, NOW + 1000, "N1000-Realm", same)
+  eq(size(db.peers), 1000)
+  eq(db.peers.OldSave001, nil, "capped: it was the oldest heard")
+  db.peers.OldSave002 = { name = "Older", heard = NOW - Share.AGE - 1, chars = p.chars, names = p.names }
+  db.peers.OldSave003 = { name = "Recent", heard = NOW, chars = p.chars, names = p.names }
+  Share.PrunePeers(db, NOW)
+  eq(db.peers.OldSave002, nil, "aged out")
+  truthy(db.peers.OldSave003)
+end)
+
 test("share: stop removes a player's lines", function()
   local db = newdb({})
   Share.Apply(db, ID, "Bob", otherUpdate({ "Bob-R" }), NOW)

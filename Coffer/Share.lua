@@ -13,6 +13,7 @@ Share.MAX_CHARS, Share.MAX_ZONES, Share.MAX_NAMES = 20, 30, 30
 Share.MAX_LEVEL, Share.MAX_SEC, Share.MAX_DIGITS = 200, 2592000, 12
 Share.MAX_PARTS, Share.CHUNK, Share.NAME_MAX, Share.ID_LEN = 20, 220, 64, 10
 Share.JOIN_TIMEOUT, Share.MAX_PARTIALS, Share.AGE = 60, 300, 30 * 86400
+Share.MAX_PEERS = 1000 -- other players' lines saved at most
 Share.CLASSES = { "WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "DEATHKNIGHT", "SHAMAN", "MAGE",
                   "WARLOCK", "MONK", "DRUID", "DEMONHUNTER", "EVOKER" }
 Share.CODES = { herbing = "h", mining = "m", skinning = "s", fishing = "f", mob = "b" }
@@ -375,10 +376,46 @@ function Share.NewID(random)
   return table.concat(out)
 end
 
--- Saved lines of other players: db.peers[id] = { name, heard, chars, names }.
--- An update replaces everything that player had.
-function Share.Apply(db, id, name, p, now)
-  db.peers[id] = { name = name, heard = now, chars = p.chars, names = p.names }
+local function heardOf(peer) return type(peer) == "table" and tonumber(peer.heard) or 0 end
+
+-- At most MAX_PEERS saved: over it, the oldest heard go, never `keep` (the one just heard).
+local function capPeers(peers, keep)
+  local n = 0
+  for _ in pairs(peers) do n = n + 1 end
+  local over = n - Share.MAX_PEERS
+  if over <= 0 then return end
+  local list = {}
+  for id in pairs(peers) do
+    if id ~= keep then list[#list + 1] = id end
+  end
+  table.sort(list, function(a, b)
+    local ha, hb = heardOf(peers[a]), heardOf(peers[b])
+    if ha ~= hb then return ha < hb end
+    return a < b
+  end)
+  for i = 1, math.min(over, #list) do peers[list[i]] = nil end
+end
+
+-- Saved lines of other players: db.peers[id] = { name, heard, chars, names, from }.
+-- An update replaces everything that player had. `from` is the character that sent it, as Comm read it
+-- ("Name-Realm"); an update from that character under a new id drops its other ids (one character is one
+-- player, and a new install or a second PC makes a new id). same(a, b) says whether two senders are one
+-- character (Comm passes its SameName); without it, equal names are. A peer saved with no `from` (an
+-- older save) is never taken for a sender's, and goes by age or the cap like any other.
+function Share.Apply(db, id, name, p, now, from, same)
+  local peers = db.peers
+  if type(from) == "string" and from ~= "" then
+    local base = from:match("^[^%-]*")
+    for other, peer in pairs(peers) do
+      local f = type(peer) == "table" and peer.from
+      -- Only a name with the same start can be the same character; same() decides.
+      if other ~= id and type(f) == "string" and f:sub(1, #base) == base then
+        if (same and same(f, from)) or (not same and f == from) then peers[other] = nil end
+      end
+    end
+  end
+  peers[id] = { name = name, heard = now, chars = p.chars, names = p.names, from = from }
+  capPeers(peers, id)
 end
 
 function Share.Stop(db, id)

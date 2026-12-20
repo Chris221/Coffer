@@ -364,8 +364,8 @@ test("comm: a long lockdown drops the rest of an update and sends it again", fun
   A:wait(70)
   eq(#after(A, n0), 1, "part 1 only")
   eq(#A.ns.Comm.state.queue, 0, "the rest is dropped")
-  eq(A.ns.Comm.state.lastPayload, nil)
-  eq(A.ns.Comm.state.owed, true, "a resend is owed")
+  truthy(A.ns.Comm.state.lastPayload, "an update to everyone went: lastPayload stays")
+  eq(A.ns.Comm.state.owedTo, { guild = GUILD }, "a resend is owed to the guild")
   A.ns.Events.Tick()
   A:wait(5)
   eq(#after(A, n0), 1, "no resend while the lockdown lasts")
@@ -522,8 +522,8 @@ test("comm: a part that keeps failing drops its whole update and sends it again 
   for _, m in ipairs(sent) do if m.text:find(",3,3:", 1, true) then part3 = part3 + 1 end end
   eq(part3, 0, "part 3 never goes out")
   eq(#A.ns.Comm.state.queue, 0)
-  eq(A.ns.Comm.state.lastPayload, nil)
-  eq(A.ns.Comm.state.owed, true, "a resend is owed")
+  truthy(A.ns.Comm.state.lastPayload, "lastPayload stays")
+  eq(A.ns.Comm.state.owedTo, { guild = GUILD }, "a resend is owed to the guild")
   A.social.result = 0
   local n1 = #A.sent
   A.ns.Events.Tick()
@@ -536,11 +536,60 @@ test("comm: a part that keeps failing drops its whole update and sends it again 
   A:wait(10)
   eq(#after(A, n2), 1)
   eq(#A.ns.Comm.state.queue, 0)
-  eq(A.ns.Comm.state.owed, false)
+  eq(A.ns.Comm.state.owedTo, {})
   A.social.result = 0
   A.ns.Events.Tick()
   A:wait(10)
   eq(#after(A, n2), 1, "no resend")
+end)
+
+test("comm: a friend whose whispers keep failing gets one resend, and the guild no extra update", function()
+  -- 9 is throttled until it is dropped (a resend owed to that friend only); 12 drops it at once (nothing owed).
+  for _, code in ipairs({ 9, 12 }) do
+    local bus = social_bus()
+    local A = sharer(bus, "Aaa", { guild = "G", friends = { "Fff-Realm" },
+      result = function(chatType) return chatType == "WHISPER" and code or 0 end })
+    player(bus, "Fff", { friends = { "Aaa-Realm" } })
+    farmed(A, "Aaa-Realm", "herbing", 1448, 3000, 500)
+    A.ns.Comm.state.known["w:Fff-Realm"] = { kind = "whisper", name = "Fff-Realm" }
+    local t0, guildAt, toFriend = A.clock, {}, {}
+    for _ = 1, 40 do -- 20 minutes, the figures unchanged
+      local n = #A.sent
+      bus:wait(30)
+      A.ns.Events.Tick()
+      for _, m in ipairs(after(A, n)) do
+        if m.text:sub(2, 2) == "U" then
+          if m.chatType == "GUILD" then
+            guildAt[#guildAt + 1] = A.clock - t0
+          elseif m.target == "Fff-Realm" then
+            toFriend[m.text] = true -- each try of one part is the same text; a new update is a new one
+          end
+        end
+      end
+    end
+    eq(guildAt, { 90 }, code .. ": the guild gets the update once, nothing having changed")
+    eq(count(toFriend), code == 9 and 2 or 1, code .. ": the friend's update, and a resend only after a throttle")
+    eq(A.ns.Comm.state.owedTo, {}, code .. ": nothing is owed at the end")
+  end
+  -- A resend goes only to someone a route still reaches.
+  for _, online in ipairs({ true, false }) do
+    local bus = social_bus()
+    local A = sharer(bus, "Aaa", { friends = { "Fff-Realm" } })
+    player(bus, "Fff", { friends = { "Aaa-Realm" } })
+    A:wait(10)
+    local F = { kind = "whisper", name = "Fff-Realm" }
+    A.ns.Comm.state.known["w:Fff-Realm"] = F
+    A.ns.Comm.state.owedTo = { ["w:Fff-Realm"] = F }
+    if not online then bus.online["Fff-Realm"] = false end
+    A:fire("FRIENDLIST_UPDATE")
+    local n = #A.sent
+    A.ns.Events.Tick()
+    A:wait(5)
+    local got = {}
+    for _, m in ipairs(after(A, n)) do got[#got + 1] = routeOf(m) .. " " .. m.text:sub(2, 2) end
+    eq(got, online and { "WHISPER Fff-Realm U" } or {}, online and "online" or "offline")
+    eq(A.ns.Comm.state.owedTo, {})
+  end
 end)
 
 -- Receiving, and the conversation --------------------------------------------------------------------------
@@ -808,18 +857,26 @@ test("comm: your update goes out a minute after login, then at most every 5 minu
 end)
 
 test("comm: a resend owed waits for the login hello", function()
-  local bus = social_bus()
-  local A = sharer(bus, "Aaa", { guild = "G", rosterDelay = 12 })
-  A:wait(6)
-  A.ns.Comm.state.owed = true -- as after an update to everyone that failed
-  A.ns.Events.Tick()
-  A:wait(2)
-  eq(#A.sent, 0, "no resend before the hello")
-  A:wait(4)
-  eq(types(A.sent), "H")
-  A.ns.Events.Tick()
-  A:wait(2)
-  eq(types(A.sent), "HU", "then it goes")
+  for _, owe in ipairs({
+    function(Comm) Comm.state.owedTo = { guild = GUILD } end, -- as after an update to the guild that failed
+    function(Comm) Comm.state.owed = true end,                -- as after a route turned off
+  }) do
+    local bus = social_bus()
+    local A = sharer(bus, "Aaa", { guild = "G", rosterDelay = 12 })
+    A:wait(6)
+    owe(A.ns.Comm)
+    A.ns.Events.Tick()
+    A:wait(2)
+    eq(#A.sent, 0, "no resend before the hello")
+    A:wait(4)
+    eq(types(A.sent), "H")
+    A.ns.Events.Tick()
+    A:wait(2)
+    eq(types(A.sent), "HU", "then it goes")
+    A.ns.Events.Tick()
+    A:wait(2)
+    eq(types(A.sent), "HU", "once")
+  end
 end)
 
 test("comm: stop removes your lines on other clients", function()
@@ -925,6 +982,31 @@ test("comm: who is listened to", function()
   }) do
     truthy(probed(A, line), line)
   end
+end)
+
+test("comm: one sender is one player, saved with who sent it", function()
+  local bus = social_bus()
+  local A = player(bus, "Aaa", { guild = "G", friends = { "Fri-Realm" }, id = 10, project = 2,
+    bnet = { { id = 21, name = "Bee", realm = "Realm", project = 2 } } })
+  local Share = A.ns.Share
+  local function update(id, mid) return Share.Parts("N,/h600:10", "e", id, mid)[1] end
+  for i = 1, 500 do
+    A:fire("CHAT_MSG_ADDON", "CofferBoard", update(string.format("Qq%08d", i), i), "GUILD", "Ccc-Realm")
+  end
+  eq(count(A:db().peers), 1, "a guildmate sending 500 ids is one player")
+  eq(A:db().peers.Qq00000500.from, "Ccc-Realm")
+  -- The same character by whisper, by its bare name, is the same player.
+  A:fire("CHAT_MSG_ADDON", "CofferBoard", update("Fri0000001", 1), "WHISPER", "Fri-Realm")
+  A:fire("CHAT_MSG_ADDON", "CofferBoard", update("Fri0000002", 2), "WHISPER", "Fri")
+  eq(A:db().peers.Fri0000001, nil)
+  eq(A:db().peers.Fri0000002.from, "Fri")
+  -- A Battle.net sender by the character it plays, not its game account (which changes each session).
+  A:fire("BN_CHAT_MSG_ADDON", "CofferBoard", update("Bnt0000001", 1), "WHISPER", 21)
+  eq(A:db().peers.Bnt0000001.from, "Bee-Realm")
+  -- The same character on the guild channel later, under a new id: one player still.
+  A:fire("CHAT_MSG_ADDON", "CofferBoard", update("Bnt0000002", 2), "GUILD", "Bee-Realm")
+  eq(A:db().peers.Bnt0000001, nil)
+  eq(count(A:db().peers), 3)
 end)
 
 test("comm: your own messages are dropped", function()

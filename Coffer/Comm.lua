@@ -32,7 +32,9 @@ Comm.MAX_WHISPERED = 50 -- the names last whispered, kept for that
 Comm.CHECK_WAIT = 10   -- a board check says what came back this long after it went
 Comm.NOT_FOUND = "No player named '%s' is currently playing." -- when the client has no ERR_CHAT_PLAYER_NOT_FOUND_S
 
--- In memory only. queue: { { to, text, opts, group, tries, held } } sent oldest first. known: the
+-- In memory only. queue: { { to, text, opts, group, tries, held } } sent oldest first. owed: the update
+-- to everyone is owed again (a route turned off); owedTo: the recipients owed a resend of one that failed
+-- them, by recipient key. known: the
 -- friends known to use Coffer this login, { ["w:" .. name] or ["b:" .. id] = recipient }. partials:
 -- updates still missing parts (Share.Join). unknown: whispers from senders not on the roster or the
 -- friends list yet, { { m, sender, at } } oldest first. answers: the hellos waiting for an answer, by
@@ -44,7 +46,7 @@ Comm.NOT_FOUND = "No player named '%s' is currently playing." -- when the client
 -- that came back, fake is the list of made-up players, check is the board check waiting for its results.
 local state = {
   queue = {}, known = {}, nextAt = 0, backoff = Comm.BACKOFF, gen = 0, inPump = false,
-  groups = 0, owed = false, lastPayload = nil, mid = nil,
+  groups = 0, owed = false, owedTo = {}, lastPayload = nil, mid = nil,
   partials = {}, unknown = {}, answers = {}, online = {}, hello = nil, helloGone = false,
   rosterSeen = false, nextUpdate = nil, whispered = {}, friendsWait = false, friendsAgain = false, hid = nil,
   echo = false, echoPlayer = nil, fake = nil, check = nil,
@@ -195,18 +197,16 @@ end
 local function allowed(e) return Comm.Sharing() or e.opts.test or e.opts.stop end
 
 -- The rest of an update one of whose parts failed: its receivers would keep half of it, so all of it
--- goes. For an update to everyone (opts.everyone), lastPayload is cleared, and with `resend` the next
--- tick sends it again. A failed answer to a hello just goes: the friend's next hello, or the next update
--- to everyone, reaches them.
+-- goes. With `resend`, a group of an update to everyone (opts.everyone) owes its own recipient a resend,
+-- which the next tick sends (owedTo); the others got it, so lastPayload stays. A resend, an answer to a
+-- hello and the whisper to yourself aren't updates to everyone, so their failure owes nothing: the next
+-- update to everyone, or the friend's next hello, reaches them.
 local function dropGroup(e, why, resend)
   local i = 1
   while i <= #state.queue do
     if state.queue[i].group == e.group then table.remove(state.queue, i) else i = i + 1 end
   end
-  if e.opts.everyone then
-    state.lastPayload = nil
-    if resend then state.owed = true end
-  end
+  if resend and e.opts.everyone then state.owedTo[keyOf(e.to)] = e.to end
   E.probe("board drop " .. ROUTE[e.to.kind] .. " " .. why)
 end
 
@@ -532,10 +532,11 @@ local function knownList(r)
   return list
 end
 
--- lastPayload is set before the sends, so a drop while sending clears it; a broadcast is the resend owed.
--- With board echo on, it is whispered to you too.
+-- The update to everyone. It settles every resend owed (owed and owedTo), and a recipient it fails is
+-- owed one again (dropGroup). With board echo on, it is whispered to you too.
 local function broadcast(d, payload)
   state.owed = false
+  state.owedTo = {}
   state.lastPayload = payload
   local r = routes()
   if r.guild then sendPayload(d, { kind = "guild" }, payload, true) end
@@ -548,6 +549,19 @@ function Comm.Broadcast()
   local d = db()
   if not (d and Comm.Sharing()) then return end
   broadcast(d, currentPayload(d))
+end
+
+-- The current update, once, to each recipient owed a resend whom a route on still reaches (the guild
+-- with the guild route on; a friend as an update to everyone would reach them now). It isn't an update
+-- to everyone: lastPayload stays, and a recipient it fails isn't owed again until the next one.
+local function resendOwed(d)
+  local owed = state.owedTo
+  state.owedTo = {}
+  local r, payload = routes(), currentPayload(d)
+  if owed.guild and r.guild then sendPayload(d, { kind = "guild" }, payload) end
+  for _, to in ipairs(knownList(r)) do
+    if owed[keyOf(to)] then sendPayload(d, to, payload) end
+  end
 end
 
 -- The stops as sharing goes off: to everyone an update to everyone would reach now.
@@ -595,6 +609,7 @@ function Comm.SetSharing(on)
     end
     state.queue = keep
     state.owed = false
+    state.owedTo = {}
     state.lastPayload = nil
     if was and type(d.shareID) == "string" then stops(d) end
   end
@@ -766,8 +781,9 @@ end
 
 -- An accepted message. sender is what the event named (a name, or a Battle.net game account id); to is
 -- where an answer goes; name is the one its lines show under; learn: the sender becomes a known friend
--- (whatever the routes say); via: the routes that reach the sender (answer). A stop forgets the sender.
-local function handle(route, m, sender, to, name, learn, via)
+-- (whatever the routes say); via: the routes that reach the sender (answer); from: the character that
+-- sent it, "Name-Realm" (saved with its lines: one character is one player). A stop forgets the sender.
+local function handle(route, m, sender, to, name, learn, via, from)
   E.probe(string.format("board got %s %s from %s", route, KIND_LETTER[m.kind], tostring(sender)))
   local d = db()
   if m.kind == "hello" then
@@ -778,7 +794,8 @@ local function handle(route, m, sender, to, name, learn, via)
     if payload == nil then return end
     local p = ns.Share.Decode(payload)
     if not p then return drop(route, "limits") end
-    ns.Share.Apply(d, m.id, name, p, epoch())
+    local h = home()
+    ns.Share.Apply(d, m.id, name, p, epoch(), from, function(a, b) return Comm.SameName(a, b, h) end)
     if learn then state.known[keyOf(to)] = to end
     showNew()
   elseif m.kind == "stop" then
@@ -835,7 +852,7 @@ local function whisperFrom(m, sender, guild, friends, h)
   local member = anyName(guild, sender, h)
   if not (friend or member) then return false end
   handle("whisper", m, sender, { kind = "whisper", name = sender }, Comm.DisplayName(sender, h), friend,
-    { guild = member, friends = friend })
+    { guild = member, friends = friend }, sender)
   return true
 end
 
@@ -882,7 +899,7 @@ local function fromAddon(prefix, text, channel, sender)
     local h = home()
     local friend = anyName(friendNames(true), sender, h)
     return handle(route, m, sender, { kind = "whisper", name = sender }, Comm.DisplayName(sender, h), friend,
-      { guild = true, friends = friend })
+      { guild = true, friends = friend }, sender)
   end
   if not whisperFrom(m, sender, guildNames(), friendNames(), home()) then keep(m, sender) end
 end
@@ -900,7 +917,8 @@ local function fromBattleNet(prefix, text, _, senderID)
   if not sameGame(info) then return drop("bn", "game") end
   local char = bnChar(info)
   if not char then return drop("bn", "stranger") end
-  handle("bn", m, senderID, { kind = "bn", id = senderID }, Comm.DisplayName(char, home()), true, { bnet = true })
+  handle("bn", m, senderID, { kind = "bn", id = senderID }, Comm.DisplayName(char, home()), true, { bnet = true },
+    char)
 end
 
 -- The offline line ---------------------------------------------------------------------------------------------
@@ -987,10 +1005,11 @@ end
 
 -- The ticker (every 30 s):
 -- * incomplete updates and whispers kept too long go;
--- * an update to everyone a failed send cut short (lastPayload cleared and a resend owed) goes again,
---   once the login hello has gone;
--- * else, once nextUpdate has come, the update goes to everyone if it changed since it last did.
--- Both wait while a lockdown lasts.
+-- * the update to everyone owed again after a route went off (lastPayload cleared) goes, once the login
+--   hello has gone;
+-- * else, once nextUpdate has come, the update goes to everyone if it changed since it last did;
+-- * then, unless that sent it, the recipients owed a resend (owedTo) get it, once the login hello has gone.
+-- All wait while a lockdown lasts.
 function Comm.Tick()
   ns.Share.Expire(state.partials, E.now())
   recheck()
@@ -1005,6 +1024,7 @@ function Comm.Tick()
     local payload = currentPayload(d)
     if payload ~= state.lastPayload then broadcast(d, payload) end
   end
+  if state.helloGone and next(state.owedTo) then resendOwed(d) end
 end
 
 -- The test commands -------------------------------------------------------------------------------------------
