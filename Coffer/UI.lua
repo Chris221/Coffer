@@ -208,7 +208,7 @@ function UI.Lines(view, expanded)
         parts[#parts + 1] = L("{channel} {money}", { channel = Labels.Channel(c.ch), money = Money(c.copper) })
       end
     end
-    local note = #parts > 0 and L("({list})", { list = table.concat(parts, L(", ")) }) or nil
+    local note = #parts > 0 and L("({text})", { text = table.concat(parts, L(", ")) }) or nil
     if row.unsold > 0 then
       local u = UI.UnsoldText(row)
       if row.unpriced > 0 and (row.unsoldValue or 0) > 0 then
@@ -446,7 +446,7 @@ function UI.SessionLine(s, showChar, fmt)
   if showChar then parts[#parts + 1] = s.char end
   parts[#parts + 1] = UI.Duration(s.active)
   parts[#parts + 1] = signed(s.net or 0)
-  if s.perHour then parts[#parts + 1] = L("{rate}/h", { rate = Money(s.perHour) }) end
+  if s.perHour then parts[#parts + 1] = L("{price}/h", { price = Money(s.perHour) }) end
   return table.concat(parts, L(" · "))
 end
 
@@ -1524,7 +1524,7 @@ function UI.Refresh()
     f.back:Show()
     f.who:Hide()
   elseif run then
-    setTitle(f, L("Coffer · {start} · {char}", { start = ns.StartText(run), char = run.char }))
+    setTitle(f, L("Coffer · {label} · {who}", { label = ns.StartText(run), who = run.char }))
     f.runLabel:Show()
     if not f.runName:HasFocus() then f.runName:SetText(run.name or "") end
     f.runName:Show()

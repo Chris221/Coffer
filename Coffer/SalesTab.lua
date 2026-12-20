@@ -46,7 +46,7 @@ local function rowText(row, name, open)
   if row.avg then text = text .. "   " .. L("avg {price}", { price = UI.Coin(row.avg) }) end
   if row.low then
     if row.low == row.high then
-      text = text .. " " .. L("({price})", { price = UI.Coin(row.low) })
+      text = text .. " " .. L("({text})", { text = UI.Coin(row.low) })
     else
       text = text .. " " .. L("({low}-{high})", { low = UI.Coin(row.low), high = UI.Coin(row.high) })
     end
@@ -78,7 +78,7 @@ local function lines(ctx)
   if #rows > 1 then
     out[1] = {
       kind = "row", text = (byDate and L("Newest sale first") or L("Most gold first"))
-        .. GREY .. "  ·  " .. (byDate and L("click to sort by gold") or L("click to sort by newest sale")) .. "|r",
+        .. GREY .. " " .. L(" · ") .. " " .. (byDate and L("click to sort by gold") or L("click to sort by newest sale")) .. "|r",
       click = function()
         ctx.db.ui = ctx.db.ui or {}
         ctx.db.ui.salesSort = (not byDate) and "date" or nil
