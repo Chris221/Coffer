@@ -1009,6 +1009,52 @@ test("comm: one sender is one player, saved with who sent it", function()
   eq(count(A:db().peers), 3)
 end)
 
+test("comm: the roster and the friends list are remembered until they change", function()
+  local bus = social_bus()
+  local roster, friends = { "Old-Realm" }, { "Zed-Realm" }
+  local A = player(bus, "Aaa", { guild = "G", roster = roster, friends = friends })
+  local api = A.api
+  local rosterWalks, friendWalks = 0, 0
+  local realRoster, realFriend = api.GetGuildRosterInfo, api.C_FriendList.GetFriendInfoByIndex
+  api.GetGuildRosterInfo = function(...) rosterWalks = rosterWalks + 1; return realRoster(...) end
+  api.C_FriendList.GetFriendInfoByIndex = function(...) friendWalks = friendWalks + 1; return realFriend(...) end
+  local mid = 0
+  local function whisper(id, sender)
+    mid = mid + 1
+    A:fire("CHAT_MSG_ADDON", "CofferBoard", A.ns.Share.Parts("N,/h600:10", "e", id, mid)[1], "WHISPER", sender)
+  end
+  whisper("Old0000001", "Old-Realm")
+  truthy(A:db().peers.Old0000001, "a member's whisper is taken")
+  local r0, f0 = rosterWalks, friendWalks
+  for i = 2, 6 do whisper("Old000000" .. i, "Old-Realm") end
+  eq({ rosterWalks, friendWalks }, { r0, f0 }, "more whispers read neither list again")
+  -- One member leaves and another joins: the count is the same, so only the event tells. The clock
+  -- doesn't move.
+  roster[1] = "New-Realm"
+  A:fire("GUILD_ROSTER_UPDATE")
+  whisper("New0000001", "New-Realm")
+  truthy(A:db().peers.New0000001, "a member who joined is found")
+  whisper("Old0000009", "Old-Realm")
+  eq(A:db().peers.Old0000009, nil, "a member who left isn't")
+  eq(#A.ns.Comm.state.unknown, 1, "their whisper is kept, as a stranger's is")
+  -- A friend replaced by another, the same way.
+  friends[1] = "Fri-Realm"
+  A:fire("FRIENDLIST_UPDATE")
+  whisper("Fri0000001", "Fri-Realm")
+  truthy(A:db().peers.Fri0000001, "a friend added is found")
+  eq(A.ns.Comm.state.known["w:Fri-Realm"], { kind = "whisper", name = "Fri-Realm" })
+  whisper("Zed0000001", "Zed-Realm")
+  eq(A:db().peers.Zed0000001, nil, "a friend removed isn't")
+  -- A member count that changes without the event is read again too.
+  roster[2] = "Two-Realm"
+  whisper("Two0000001", "Two-Realm")
+  truthy(A:db().peers.Two0000001)
+  -- Out of the guild, no member is found.
+  A.social.guild = nil
+  whisper("New0000002", "New-Realm")
+  eq(A:db().peers.New0000002, nil)
+end)
+
 test("comm: your own messages are dropped", function()
   local bus = social_bus()
   bus.guildEcho = true

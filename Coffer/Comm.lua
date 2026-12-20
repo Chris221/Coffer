@@ -34,21 +34,23 @@ Comm.NOT_FOUND = "No player named '%s' is currently playing." -- when the client
 
 -- In memory only. queue: { { to, text, opts, group, tries, held } } sent oldest first. owed: the update
 -- to everyone is owed again (a route turned off); owedTo: the recipients owed a resend of one that failed
--- them, by recipient key. known: the
--- friends known to use Coffer this login, { ["w:" .. name] or ["b:" .. id] = recipient }. partials:
--- updates still missing parts (Share.Join). unknown: whispers from senders not on the roster or the
--- friends list yet, { { m, sender, at } } oldest first. answers: the hellos waiting for an answer, by
--- recipient key. online: the friends a hello reached at the last look, by recipient key. hello: the
--- login hello waiting, { at, by }. lastPayload: the update last sent to everyone. whispered: the names
--- Coffer last whispered, { { name, at } } oldest first. friendsWait / friendsAgain: a look at the friend
--- lists ran less than FRIENDS_GAP ago / another is due when that wait ends. hid: the last line hidden.
--- The test commands: echo is on (your own updates are whispered to you too), echoPlayer is the last one
--- that came back, fake is the list of made-up players, check is the board check waiting for its results.
+-- them, by recipient key. known: the friends known to use Coffer this login, { ["w:" .. name] or
+-- ["b:" .. id] = recipient }. partials: updates still missing parts (Share.Join). unknown: whispers from
+-- senders not on the roster or the friends list yet, { { m, sender, at } } oldest first. answers: the
+-- hellos waiting for an answer, by recipient key. online: the friends a hello reached at the last look, by
+-- recipient key. hello: the login hello waiting, { at, by }. lastPayload: the update last sent to
+-- everyone. whispered: the names Coffer last whispered, { { name, at } } oldest first. friendsWait /
+-- friendsAgain: a look at the friend lists ran less than FRIENDS_GAP ago / another is due when that wait
+-- ends. hid: the last line hidden. guildNames / friendNames: the roster's and the friends list's names as
+-- last read, { n, names } (guildIndex, friendIndex). The test commands: echo is on (your own updates are
+-- whispered to you too), echoPlayer is the last one that came back, fake is the list of made-up players,
+-- check is the board check waiting for its results.
 local state = {
   queue = {}, known = {}, nextAt = 0, backoff = Comm.BACKOFF, gen = 0, inPump = false,
   groups = 0, owed = false, owedTo = {}, lastPayload = nil, mid = nil,
   partials = {}, unknown = {}, answers = {}, online = {}, hello = nil, helloGone = false,
   rosterSeen = false, nextUpdate = nil, whispered = {}, friendsWait = false, friendsAgain = false, hid = nil,
+  guildNames = nil, friendNames = nil,
   echo = false, echoPlayer = nil, fake = nil, check = nil,
 }
 Comm.state = state
@@ -347,46 +349,89 @@ end
 
 -- Who gets a message ------------------------------------------------------------------------------------------
 
-local function guildNames()
-  local list = {}
-  if ask(E.api.IsInGuild) ~= true then return list end
-  local n = tonumber((ask(E.api.GetNumGuildMembers))) or 0
-  for i = 1, n do
-    local name = ask(E.api.GetGuildRosterInfo, i)
-    if type(name) == "string" and name ~= "" then list[#list + 1] = name end
+-- Names are looked up by their base name, lowercased, so finding one doesn't walk a whole roster:
+-- index[base:lower()] = the full names with that base. Comm.SameName decides among those, so its realm
+-- rule (and its case) still applies.
+local NONE = {}
+
+local function nameKey(name) return (name:match("^[^%-]*")):lower() end
+
+local function addName(index, name)
+  local k = nameKey(name)
+  local list = index[k]
+  if not list then
+    list = {}
+    index[k] = list
   end
-  return list
+  list[#list + 1] = name
 end
 
-local function anyName(list, name, h)
+-- Is `name` (the same character, by Comm.SameName with home h) in the index?
+local function found(index, name, h)
+  if type(name) ~= "string" then return false end
+  local list = index[nameKey(name)]
+  if not list then return false end
   for _, n in ipairs(list) do
     if Comm.SameName(n, name, h) then return true end
   end
   return false
 end
 
--- The character friends, online or not: { { name, connected } }.
-local function friendList()
-  local list, fl = {}, E.api.C_FriendList
-  if not fl then return list end
-  local n = tonumber((ask(fl.GetNumFriends))) or 0
+-- The guild roster's names, remembered until GUILD_ROSTER_UPDATE or until the member count changes
+-- (state.guildNames = { n, names }); none outside a guild.
+local function guildIndex()
+  if ask(E.api.IsInGuild) ~= true then return NONE end
+  local n = tonumber((ask(E.api.GetNumGuildMembers))) or 0
+  local g = state.guildNames
+  if g and g.n == n then return g.names end
+  local names = {}
+  for i = 1, n do
+    local name = ask(E.api.GetGuildRosterInfo, i)
+    if type(name) == "string" and name ~= "" then addName(names, name) end
+  end
+  state.guildNames = { n = n, names = names }
+  return names
+end
+
+local function friendCount()
+  local fl = E.api.C_FriendList
+  return fl and tonumber((ask(fl.GetNumFriends))) or 0
+end
+
+-- fn(name, connected) for each of the first n character friends, in list order.
+local function eachFriend(n, fn)
+  local fl = E.api.C_FriendList
+  if not fl then return end
   for i = 1, n do
     local info = ask(fl.GetFriendInfoByIndex, i)
     local name = type(info) == "table" and plain(info.name)
-    if type(name) == "string" and name ~= "" then
-      list[#list + 1] = { name = name, connected = plain(info.connected) == true }
-    end
+    if type(name) == "string" and name ~= "" then fn(name, plain(info.connected) == true) end
   end
-  return list
 end
 
--- The character friends' names: all of them, or only those connected now.
-local function friendNames(connectedOnly)
-  local list = {}
-  for _, f in ipairs(friendList()) do
-    if f.connected or not connectedOnly then list[#list + 1] = f.name end
-  end
-  return list
+-- The character friends' names, online or not, remembered until FRIENDLIST_UPDATE or until their count
+-- changes (state.friendNames = { n, names }).
+local function friendIndex()
+  local n = friendCount()
+  local f = state.friendNames
+  if f and f.n == n then return f.names end
+  local names = {}
+  eachFriend(n, function(name) addName(names, name) end)
+  state.friendNames = { n = n, names = names }
+  return names
+end
+
+-- The character friends connected now, read afresh (the list is short, and who is online changes all
+-- the time): their names in list order, and the same as an index.
+local function onlineFriends()
+  local list, index = {}, {}
+  eachFriend(friendCount(), function(name, connected)
+    if connected then
+      list[#list + 1] = name
+      addName(index, name)
+    end
+  end)
+  return list, index
 end
 
 -- A Battle.net game account on WoW, on this game version.
@@ -396,6 +441,11 @@ local function sameGame(info)
   local project = plain(info.wowProjectID)
   return plain(info.clientProgram) == wow
     and (project == nil or api.WOW_PROJECT_ID == nil or project == api.WOW_PROJECT_ID)
+end
+
+-- A game account online now, on WoW and this game version.
+local function playing(info)
+  return type(info) == "table" and plain(info.isOnline) ~= false and sameGame(info)
 end
 
 -- The character a game account plays, as Name-Realm (Name when there's no realm), or nil.
@@ -410,7 +460,7 @@ end
 local function bnOnline(id)
   local bn = E.api.C_BattleNet
   local info = bn and ask(bn.GetGameAccountInfoByID, id)
-  if type(info) ~= "table" or plain(info.isOnline) == false or not sameGame(info) then return nil end
+  if not playing(info) then return nil end
   return info
 end
 
@@ -429,13 +479,13 @@ end
 function Comm.Recipients()
   local api, out, h, r = E.api, {}, home(), routes()
   if r.guild then out[#out + 1] = { kind = "guild" } end
-  local guild = r.guild and guildNames() or {}
+  local guild = r.guild and guildIndex() or NONE
   local whispered = {}
   if r.friends then
-    for _, f in ipairs(friendList()) do
-      if f.connected and not anyName(guild, f.name, h) then
-        whispered[#whispered + 1] = f.name
-        out[#out + 1] = { kind = "whisper", name = f.name }
+    for _, name in ipairs((onlineFriends())) do
+      if not found(guild, name, h) then
+        addName(whispered, name)
+        out[#out + 1] = { kind = "whisper", name = name }
       end
     end
   end
@@ -447,9 +497,9 @@ function Comm.Recipients()
       for j = 1, accounts do
         local info = ask(bn.GetFriendGameAccountInfo, i, j)
         local id = type(info) == "table" and plain(info.gameAccountID)
-        if id ~= nil and id ~= false and not seen[id] and plain(info.isOnline) ~= false and sameGame(info) then
+        if id ~= nil and id ~= false and not seen[id] and playing(info) then
           local char = bnChar(info)
-          if not (char and (anyName(guild, char, h) or anyName(whispered, char, h))) then
+          if not (char and (found(guild, char, h) or found(whispered, char, h))) then
             seen[id] = true
             out[#out + 1] = { kind = "bn", id = id }
           end
@@ -518,14 +568,14 @@ end
 -- The guild reaches its roster only while the guild route is on.
 local function knownList(r)
   local list, h = {}, home()
-  local guild = r.guild and guildNames() or {}
+  local guild = r.guild and guildIndex() or NONE
   local whispered = {}
   if r.friends then
-    local connected = friendNames(true)
+    local _, connected = onlineFriends()
     for _, to in pairs(state.known) do
-      if to.kind == "whisper" and anyName(connected, to.name, h) and not anyName(guild, to.name, h) then
+      if to.kind == "whisper" and found(connected, to.name, h) and not found(guild, to.name, h) then
         list[#list + 1] = to
-        whispered[#whispered + 1] = to.name
+        addName(whispered, to.name)
       end
     end
   end
@@ -534,7 +584,7 @@ local function knownList(r)
       local info = to.kind == "bn" and bnOnline(to.id)
       if info then
         local char = bnChar(info)
-        if not (char and (anyName(guild, char, h) or anyName(whispered, char, h))) then list[#list + 1] = to end
+        if not (char and (found(guild, char, h) or found(whispered, char, h))) then list[#list + 1] = to end
       end
     end
   end
@@ -670,12 +720,12 @@ local ROUTE_KIND = { friends = "whisper", bnet = "bn" }
 -- player's own checks and the whisper to yourself (board echo) stay.
 local function dropQueued(kind)
   local r, h = routes(), home()
-  local guild = r.guild and guildNames() or {}
-  local friends = r.friends and friendNames() or {}
+  local guild = r.guild and guildIndex() or NONE
+  local friends = r.friends and friendIndex() or NONE
   local function gone(to)
     if to.kind == "guild" then return kind == "guild" end
     if to.kind == "bn" then return kind == "bnet" end
-    return kind ~= "bnet" and not (anyName(guild, to.name, h) or anyName(friends, to.name, h))
+    return kind ~= "bnet" and not (found(guild, to.name, h) or found(friends, to.name, h))
   end
   local i = 1
   while state.queue[i] do
@@ -709,11 +759,11 @@ local function routeOff(d, kind)
       for _, to in pairs(state.known) do
         local info = to.kind == "bn" and bnOnline(to.id)
         local char = info and bnChar(info)
-        if char then played[#played + 1] = char end
+        if char then addName(played, char) end
       end
     end
     for _, to in ipairs(knownList(r)) do
-      if to.kind == ROUTE_KIND[kind] and not (to.kind == "whisper" and anyName(played, to.name, h)) then
+      if to.kind == ROUTE_KIND[kind] and not (to.kind == "whisper" and found(played, to.name, h)) then
         Comm.Send(to, text, { stop = true })
       end
     end
@@ -869,9 +919,9 @@ end
 -- A whisper is from a guild member (on the roster) or a character friend. A friend becomes known, in the
 -- guild or not (a message to everyone leaves out the ones the guild reaches); a guild member who isn't a
 -- friend doesn't. A hello is answered by the guild route for a member, the friends route for a friend.
-local function whisperFrom(m, sender, guild, friends, h)
-  local friend = anyName(friends, sender, h)
-  local member = anyName(guild, sender, h)
+local function whisperFrom(m, sender, h)
+  local friend = found(friendIndex(), sender, h)
+  local member = found(guildIndex(), sender, h)
   if not (friend or member) then return false end
   handle("whisper", m, sender, { kind = "whisper", name = sender }, Comm.DisplayName(sender, h), friend,
     { guild = member, friends = friend }, sender)
@@ -884,10 +934,10 @@ local function recheck()
   local list = state.unknown
   if #list == 0 then return end
   state.unknown = {}
-  local h, guild, friends, t = home(), guildNames(), friendNames(), E.now()
+  local h, t = home(), E.now()
   for _, e in ipairs(list) do
     local age = t - e.at
-    if age <= Comm.UNKNOWN_WAIT + 1e-6 and whisperFrom(e.m, e.sender, guild, friends, h) then
+    if age <= Comm.UNKNOWN_WAIT + 1e-6 and whisperFrom(e.m, e.sender, h) then
       -- handled
     elseif age >= Comm.UNKNOWN_WAIT - 1e-6 then
       drop("whisper", "stranger")
@@ -919,11 +969,12 @@ local function fromAddon(prefix, text, channel, sender)
   if type(sender) ~= "string" or sender == "" then return drop(route, "sender") end
   if route == "guild" then
     local h = home()
-    local friend = anyName(friendNames(true), sender, h)
+    -- Most guild senders aren't friends: the remembered list says so without reading who is online.
+    local friend = found(friendIndex(), sender, h) and found(select(2, onlineFriends()), sender, h)
     return handle(route, m, sender, { kind = "whisper", name = sender }, Comm.DisplayName(sender, h), friend,
       { guild = true, friends = friend }, sender)
   end
-  if not whisperFrom(m, sender, guildNames(), friendNames(), home()) then keep(m, sender) end
+  if not whisperFrom(m, sender, home()) then keep(m, sender) end
 end
 
 -- BN_CHAT_MSG_ADDON: a Battle.net friend whose game account is WoW on this game version.
@@ -1231,13 +1282,16 @@ local handlers = E.handlers
 handlers.CHAT_MSG_ADDON = fromAddon
 handlers.BN_CHAT_MSG_ADDON = fromBattleNet
 
+-- The roster or the friends list changed: their names are read again when next looked up.
 function handlers.GUILD_ROSTER_UPDATE()
+  state.guildNames = nil
   state.rosterSeen = true
   recheck()
   tryHello()
 end
 
 function handlers.FRIENDLIST_UPDATE()
+  state.friendNames = nil
   recheck()
   Comm.FriendsChanged()
 end
