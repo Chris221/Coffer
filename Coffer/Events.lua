@@ -1046,6 +1046,14 @@ function commands.probe(rest)
   ns.Bags.ProbeContainers("probe on") -- the login one came before the probe could be on
 end
 
+-- The board's test commands (Comm.lua's commands.board); /coffer board alone lists them.
+local BOARD_HELP = {
+  "  /coffer board check - test whether your guild messages and a whisper to yourself come back",
+  "  /coffer board echo - show your own shared lines as others would see them (until /reload)",
+  "  /coffer board fake - fill the board with six made-up players (until /reload)",
+}
+E.BOARD_HELP = BOARD_HELP
+
 local HELP = {
   "|cffffd100Coffer|r commands:",
   "  /coffer - show or hide the window",
@@ -1057,6 +1065,7 @@ local HELP = {
   "  /coffer settings - open Coffer's settings (also options, config)",
   "  /coffer bug - report something Coffer got wrong (needs Snag)",
   "  /coffer probe [dump] - debug output for loot and money events (stays on until turned off)",
+  BOARD_HELP[1], BOARD_HELP[2], BOARD_HELP[3],
   "  /coffer help - this list",
 }
 

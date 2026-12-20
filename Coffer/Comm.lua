@@ -2,7 +2,8 @@ local _, ns = ...
 
 -- Comm: the game glue of leaderboard sharing: the addon message prefix, the sharing switch and the three
 -- routes, who gets a message, the send queue, what is listened to, the hello / answer / update / stop
--- conversation, and hiding the game's "player not found" line after Coffer's own whisper.
+-- conversation, hiding the game's "player not found" line after Coffer's own whisper, and the player's own
+-- test commands (/coffer board check, echo and fake).
 -- With sharing off nothing is sent, but the player's own check and the stop that goes out as sharing is
 -- turned off; what arrives is still read, whatever the routes say. The routes are the guild, whispers to
 -- character friends and Battle.net game data, never party, raid, instance or a channel. Every game call
@@ -28,6 +29,7 @@ Comm.UNKNOWN_WAIT = 60 -- each for this long at most
 Comm.FRIENDS_GAP = 1   -- the friend lists are looked at no more often than this
 Comm.HIDE_WAIT = 5     -- a "player not found" line this soon after Coffer whispered them is hidden
 Comm.MAX_WHISPERED = 50 -- the names last whispered, kept for that
+Comm.CHECK_WAIT = 10   -- a board check says what came back this long after it went
 Comm.NOT_FOUND = "No player named '%s' is currently playing." -- when the client has no ERR_CHAT_PLAYER_NOT_FOUND_S
 
 -- In memory only. queue: { { to, text, opts, group, tries, held } } sent oldest first. known: the
@@ -38,11 +40,14 @@ Comm.NOT_FOUND = "No player named '%s' is currently playing." -- when the client
 -- login hello waiting, { at, by }. lastPayload: the update last sent to everyone. whispered: the names
 -- Coffer last whispered, { { name, at } } oldest first. friendsWait / friendsAgain: a look at the friend
 -- lists ran less than FRIENDS_GAP ago / another is due when that wait ends. hid: the last line hidden.
+-- The test commands: echo is on (your own updates are whispered to you too), echoPlayer is the last one
+-- that came back, fake is the list of made-up players, check is the board check waiting for its results.
 local state = {
   queue = {}, known = {}, nextAt = 0, backoff = Comm.BACKOFF, gen = 0, inPump = false,
   groups = 0, owed = false, lastPayload = nil, mid = nil,
   partials = {}, unknown = {}, answers = {}, online = {}, hello = nil, helloGone = false,
   rosterSeen = false, nextUpdate = nil, whispered = {}, friendsWait = false, friendsAgain = false, hid = nil,
+  echo = false, echoPlayer = nil, fake = nil, check = nil,
 }
 Comm.state = state
 
@@ -53,6 +58,20 @@ local function home()
   local r = ask(E.api.GetNormalizedRealmName)
   if type(r) == "string" and r ~= "" then return r end
   return nil
+end
+
+-- The character being played, by name, or nil when the client gives none.
+local function myName()
+  local n = ask(E.api.UnitName, "player")
+  if type(n) == "string" and n ~= "" then return n end
+  return nil
+end
+
+-- A whisper to yourself: Name-Realm, or Name where the realm is unknown (Forever). Nil with no name.
+local function myself()
+  local n, r = myName(), home()
+  if not n then return nil end
+  return { kind = "whisper", name = r and (n .. "-" .. r) or n }
 end
 
 -- The client letter this game sends and accepts.
@@ -248,6 +267,7 @@ function pump()
         else
           E.probe(string.format("board send %s %s result %s", route, letter(e.text),
             type(r) == "number" and tostring(r) or "-"))
+          e.opts.result = r
           if r == 11 then held = true end
         end
       end
@@ -297,7 +317,8 @@ function pump()
 end
 
 -- Queues one message to one recipient: only while sharing, or for the player's own check (opts.test) and a
--- stop (opts.stop). opts.group ties the parts of one update together.
+-- stop (opts.stop). opts.group ties the parts of one update together; opts.echo marks a whisper to yourself
+-- (board echo), which no route reaches or drops. opts.result is the game's answer to the last try.
 local function enqueue(to, text, opts)
   opts = opts or {}
   if type(to) ~= "table" or not ROUTE[to.kind] then return false end
@@ -454,14 +475,22 @@ local function currentPayload(d)
 end
 
 -- One payload, in parts, to one recipient. Every part is queued before the first goes out, so a failure
--- can drop the whole update. everyone: part of an update to everyone (broadcast), not an answer.
-local function sendPayload(d, to, payload, everyone)
+-- can drop the whole update. everyone: part of an update to everyone (broadcast), not an answer. echo:
+-- the whisper to yourself (board echo).
+local function sendPayload(d, to, payload, everyone, echo)
   state.groups = state.groups + 1
   local group = state.groups
   for _, text in ipairs(ns.Share.Parts(payload, client(), shareID(d), nextMid())) do
-    enqueue(to, text, { group = group, everyone = everyone })
+    enqueue(to, text, { group = group, everyone = everyone, echo = echo })
   end
   pump()
+end
+
+-- With board echo on and sharing on, the update whispered to yourself, whatever the routes say. It isn't
+-- an update to everyone, so its failure leaves lastPayload and owed alone.
+local function echoUpdate(d, payload)
+  local to = myself()
+  if state.echo and to and Comm.Sharing() then sendPayload(d, to, payload, false, true) end
 end
 
 -- The current update, in parts, to one recipient: the answer to a hello. lastPayload is what went to
@@ -504,12 +533,14 @@ local function knownList(r)
 end
 
 -- lastPayload is set before the sends, so a drop while sending clears it; a broadcast is the resend owed.
+-- With board echo on, it is whispered to you too.
 local function broadcast(d, payload)
   state.owed = false
   state.lastPayload = payload
   local r = routes()
   if r.guild then sendPayload(d, { kind = "guild" }, payload, true) end
   for _, to in ipairs(knownList(r)) do sendPayload(d, to, payload, true) end
+  echoUpdate(d, payload)
 end
 
 -- The update to the guild and to each known friend, by the routes on.
@@ -611,8 +642,8 @@ local ROUTE_KIND = { friends = "whisper", bnet = "bn" }
 
 -- With route `kind` just turned off: what's queued on it that no route still on reaches goes, a whole
 -- update at a time, so no half update follows. That's the guild channel, or a whisper to someone who is
--- neither a friend (friends route on) nor on the roster (guild route on), or Battle.net. Stops and the
--- player's own checks stay.
+-- neither a friend (friends route on) nor on the roster (guild route on), or Battle.net. Stops, the
+-- player's own checks and the whisper to yourself (board echo) stay.
 local function dropQueued(kind)
   local r, h = routes(), home()
   local guild = r.guild and guildNames() or {}
@@ -625,7 +656,7 @@ local function dropQueued(kind)
   local i = 1
   while state.queue[i] do
     local e = state.queue[i]
-    if not (e.opts.stop or e.opts.test) and gone(e.to) then
+    if not (e.opts.stop or e.opts.test or e.opts.echo) and gone(e.to) then
       if e.group then dropGroup(e, "off", false) else
         table.remove(state.queue, i)
         E.probe("board drop " .. ROUTE[e.to.kind] .. " off")
@@ -757,16 +788,42 @@ local function handle(route, m, sender, to, name, learn, via)
   end
 end
 
--- The checks every message passes first: a line of ours, for this game version, not a check (the
--- player's own test) and not the player's own. The message, or nil when dropped.
-local function readable(route, text)
+-- A board check came back. It counts only while it is pending and carries its nonce, on any channel: the
+-- guild channel answers for the guild message, any other for the whisper. Never saved or answered.
+local function checked(route, m, sender)
+  local c = state.check
+  if not (c and m.nonce == c.nonce) then return drop(route, "check") end
+  E.probe(string.format("board got %s C from %s", route, tostring(sender)))
+  c.back[route == "guild" and "guild" or "whisper"] = true
+end
+
+-- A part of your own update with board echo on: once whole, it is the echo player, as another player
+-- would see it. Never in db.peers, never learnt or answered.
+local function echoed(route, m, sender)
+  E.probe(string.format("board got %s U from %s", route, tostring(sender)))
+  local payload = ns.Share.Join(state.partials, "echo", m, E.now())
+  if payload == nil then return end
+  local p = ns.Share.Decode(payload)
+  if not p then return drop(route, "limits") end
+  local name = type(sender) == "string" and Comm.DisplayName(sender, home()) or myName() or "?"
+  state.echoPlayer = { id = m.id, name = name, heard = epoch(), chars = p.chars, names = p.names, mark = "echo" }
+  showNew()
+end
+
+-- The checks every message passes first: a line of ours, for this game version. Then the player's own
+-- tests, which go no further: a board check, and with board echo on, a part of your own update. Anything
+-- else of the player's own is dropped. The message, or nil when dropped or taken.
+local function readable(route, text, sender)
   local d = db()
   if not (d and type(d.peers) == "table") then return nil end
   local m = ns.Share.Parse(text)
   if not m then return drop(route, "parse") end
   if m.client ~= client() then return drop(route, "client") end
-  if m.kind == "check" then return drop(route, "check") end
-  if m.id == d.shareID then return drop(route, "own") end
+  if m.kind == "check" then return checked(route, m, sender) end
+  if m.id == d.shareID then
+    if m.kind == "part" and state.echo then return echoed(route, m, sender) end
+    return drop(route, "own")
+  end
   return m
 end
 
@@ -817,7 +874,7 @@ local function fromAddon(prefix, text, channel, sender)
   prefix, text, channel, sender = plain(prefix), plain(text), plain(channel), plain(sender)
   if prefix ~= Comm.PREFIX then return end
   local route = CHANNEL_ROUTE[channel] or (type(channel) == "string" and channel:lower()) or "?"
-  local m = readable(route, text)
+  local m = readable(route, text, sender)
   if not m then return end
   if not CHANNEL_ROUTE[channel] then return drop(route, "channel") end
   if type(sender) ~= "string" or sender == "" then return drop(route, "sender") end
@@ -834,7 +891,7 @@ end
 local function fromBattleNet(prefix, text, _, senderID)
   prefix, text, senderID = plain(prefix), plain(text), plain(senderID)
   if prefix ~= Comm.PREFIX then return end
-  local m = readable("bn", text)
+  local m = readable("bn", text, senderID)
   if not m then return end
   if type(senderID) ~= "number" then return drop("bn", "sender") end
   local api = E.api
@@ -948,6 +1005,173 @@ function Comm.Tick()
     local payload = currentPayload(d)
     if payload ~= state.lastPayload then broadcast(d, payload) end
   end
+end
+
+-- The test commands -------------------------------------------------------------------------------------------
+
+local CLIENT_NAMES = {
+  retail = "Retail", mists = "Mists Classic", era = "Classic Era", tbc = "TBC Anniversary", forever = "WoW Forever",
+}
+
+local function clientName()
+  local interface = tonumber((select(4, ask(E.api.GetBuildInfo))))
+  return CLIENT_NAMES[ns.Report.Client(interface)] or "unknown client"
+end
+
+-- What a check heard on one path ("guild" or "whisper"): yes when it came back, else the game's refusal
+-- of its last try, else no.
+local function cameBack(c, path)
+  if c.back[path] then return "yes" end
+  local r = c.sent[path] and c.sent[path].result
+  if type(r) == "number" and r ~= 0 then return "not sent (result " .. tostring(r) .. ")" end
+  return "no"
+end
+
+-- /coffer board check: a check message to the guild (when in one) and a whisper to yourself, whatever the
+-- sharing setting and the routes say; what came back is said CHECK_WAIT later. A second check while one
+-- is pending has its own nonce and its own report, and the first's nonce no longer counts.
+local function check()
+  local c = { nonce = math.random(1, 999999999), back = {}, sent = {} }
+  state.check = c
+  local text = ns.Share.Message("check", client(), c.nonce)
+  local head = "Coffer board check (" .. clientName() .. "): "
+  local guild = ask(E.api.IsInGuild) == true
+  if guild then
+    c.sent.guild = { test = true }
+    Comm.Send({ kind = "guild" }, text, c.sent.guild)
+  end
+  local to = myself()
+  if to then
+    c.sent.whisper = { test = true }
+    Comm.Send(to, text, c.sent.whisper)
+  end
+  E.Say(head .. (guild and "sent a test message to your guild and a whisper to yourself"
+    or "sent a whisper to yourself (you're not in a guild)") .. "; results in " .. Comm.CHECK_WAIT .. " seconds.")
+  local function report()
+    if state.check == c then state.check = nil end
+    E.Say(head .. "guild message came back: " .. (guild and cameBack(c, "guild") or "not in a guild")
+      .. ". Whisper to yourself came back: " .. cameBack(c, "whisper") .. ".")
+  end
+  if not after(Comm.CHECK_WAIT, report) then report() end
+end
+
+-- /coffer board echo: on, your own update is whispered to you too (at once, and with every update to
+-- everyone) and shows on your board as "<name> (echo)"; off, the echo player and any whisper to yourself
+-- still queued go. Not saved.
+local function echo()
+  state.echo = not state.echo
+  if state.echo then
+    local text = 'Coffer: board echo on until /reload; your own shared lines show as "' .. (myName() or "?") .. ' (echo)".'
+    if not Comm.Sharing() then text = text .. " Sharing is off, so nothing goes out until you turn it on." end
+    E.Say(text)
+    local d = db()
+    if d then echoUpdate(d, currentPayload(d)) end
+    return
+  end
+  local i = 1
+  while state.queue[i] do
+    local e = state.queue[i]
+    if e.opts.echo then dropGroup(e, "off", false) else i = i + 1 end
+  end
+  state.echoPlayer = nil
+  E.Say("Coffer: board echo off.")
+  showNew()
+end
+
+-- The made-up players of board fake, in id order: each character { class, level, acts } (the first the
+-- one being played), each activity { minutes, gold an hour }. Minutes are multiples of 12, so every
+-- zone's share comes to whole seconds and whole copper.
+local FAKE = {
+  { name = "Ashgrove", chars = {
+    { "DRUID", 60, { herbing = { 180, 42 }, skinning = { 96, 28 } } },
+  } },
+  { name = "Bramblewood", chars = {
+    { "WARRIOR", 58, { mining = { 240, 55 }, mob = { 120, 18 } } },
+    { "HUNTER", 34, { skinning = { 72, 22 }, herbing = { 48, 16 } } },
+  } },
+  { name = "Corvina", chars = {
+    { "MAGE", 60, { mob = { 300, 64 }, fishing = { 60, 12 } } },
+    { "PRIEST", 45, { herbing = { 144, 38 }, mining = { 84, 31 } } },
+    { "ROGUE", 27, { skinning = { 48, 14 }, mob = { 96, 20 }, fishing = { 60, 10 } } },
+  } },
+  { name = "Dunmere", daysAgo = 3, chars = {
+    { "PALADIN", 52, { mining = { 360, 71 }, mob = { 156, 47 }, herbing = { 108, 35 } } },
+  } },
+  { name = "Elowen", chars = {
+    { "SHAMAN", 60, { fishing = { 216, 26 }, herbing = { 132, 49 } } },
+    { "WARLOCK", 41, { mob = { 168, 33 }, skinning = { 60, 19 } } },
+  } },
+  { name = "Fenwick", chars = {
+    { "ROGUE", 60, { skinning = { 288, 86 }, mob = { 204, 90 }, mining = { 192, 58 } } },
+  } },
+}
+local DEADMINES = 36
+
+-- One made-up activity: `minutes` at `gold` an hour, half of it in your zone at 4g an hour more, a
+-- quarter each in zone 0 and the Deadmines at 4g less. A zone that is one of the others adds into it.
+local function fakeAct(zone, minutes, gold)
+  local zones = {}
+  local function add(z, sec, g)
+    local c = zones[z] or { sec = 0, cu = 0 }
+    c.sec = c.sec + sec
+    c.cu = c.cu + math.floor(g * 10000 * sec / 3600 + 0.5)
+    zones[z] = c
+  end
+  add(zone, minutes * 30, gold + 4)
+  add(0, minutes * 15, gold - 4)
+  add(-DEADMINES, minutes * 15, gold - 4)
+  return { sec = minutes * 60, cu = math.floor(gold * 10000 * minutes / 60 + 0.5), zones = zones }
+end
+
+-- The six made-up players, each built as an update and put through Share.Encode and Share.Decode, so they
+-- show as a real one would. Ids test000001 ... test000006, so one hidden stays hidden.
+local function fakePlayers()
+  local zone = tonumber((E.Zone())) or 0
+  local now, out = epoch(), {}
+  for i, f in ipairs(FAKE) do
+    local chars = {}
+    for j, c in ipairs(f.chars) do
+      local acts = {}
+      for o, a in pairs(c[3]) do acts[o] = fakeAct(zone, a[1], a[2]) end
+      chars[j] = { named = j == 1, class = c[1], level = c[2], acts = acts }
+    end
+    local p = ns.Share.Decode(ns.Share.Encode({ chars = chars, names = { [DEADMINES] = "The Deadmines" } }))
+    if p then
+      out[#out + 1] = { id = string.format("test%06d", i), name = f.name, heard = now - (f.daysAgo or 0) * 86400,
+                        chars = p.chars, names = p.names, mark = "test" }
+    end
+  end
+  return out
+end
+
+-- /coffer board fake: the made-up players on the board, marked "(test)", or gone again. Not saved.
+local function fake()
+  if state.fake then
+    state.fake = nil
+    E.Say("Coffer: the made-up players are gone.")
+  else
+    state.fake = fakePlayers()
+    E.Say("Coffer: six made-up players marked (test) are on the board until /reload.")
+  end
+  showNew()
+end
+
+-- The board's lines that aren't saved: the echo player (when there is one), then the made-up players,
+-- each { id, name, heard, chars, names, mark }.
+function Comm.Extra()
+  local out = {}
+  if state.echoPlayer then out[1] = state.echoPlayer end
+  for _, x in ipairs(state.fake or {}) do out[#out + 1] = x end
+  return out
+end
+
+local BOARD = { check = check, echo = echo, fake = fake }
+
+-- /coffer board check | echo | fake; anything else lists the three.
+function ns.commands.board(rest)
+  local fn = BOARD[(((rest or ""):match("^%s*(%S*)")) or ""):lower()]
+  if fn then return fn() end
+  for _, line in ipairs(E.BOARD_HELP) do E.Say(line) end
 end
 
 -- The events ----------------------------------------------------------------------------------------------------

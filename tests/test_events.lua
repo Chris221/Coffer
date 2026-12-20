@@ -3492,3 +3492,29 @@ test("probe: each saved line starts with the date and the time", function()
   local p = w:db().probe
   eq(p[#p], "12/19 15:20:01 hello")
 end)
+
+test("events: help lists the board commands", function()
+  local BOARD = {
+    "  /coffer board check - test whether your guild messages and a whisper to yourself come back",
+    "  /coffer board echo - show your own shared lines as others would see them (until /reload)",
+    "  /coffer board fake - fill the board with six made-up players (until /reload)",
+  }
+  local w = new_world()
+  w:login()
+  local said = {}
+  w.api.DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) said[#said + 1] = m end }
+  w.ns.Events.Slash("help")
+  local at
+  for i, line in ipairs(said) do
+    if line:find("^  /coffer probe ") then at = i end
+  end
+  truthy(at, "the probe line")
+  eq({ said[at + 1], said[at + 2], said[at + 3] }, BOARD, "right after the probe line")
+  eq(said[at + 4], "  /coffer help - this list")
+  -- /coffer board alone, or with anything else, lists the three.
+  for _, msg in ipairs({ "board", "board bogus", "BOARD help" }) do
+    for i = #said, 1, -1 do said[i] = nil end
+    w.ns.Events.Slash(msg)
+    eq(said, BOARD, msg)
+  end
+end)

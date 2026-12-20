@@ -1717,3 +1717,342 @@ test("comm: what's queued on a route turned off doesn't go", function()
   eq(have(), { true, true, false }, "the routes still on got whole updates")
   eq(#Comm.state.queue, 0)
 end)
+
+-- The test commands --------------------------------------------------------------------------------------
+
+-- What w says in chat from now on, probe lines left out.
+local function chat(w)
+  local said = {}
+  w.api.DEFAULT_CHAT_FRAME = { AddMessage = function(_, m)
+    if not m:find("Coffer probe:", 1, true) then said[#said + 1] = m end
+  end }
+  return said
+end
+
+-- The names other players' lines show under on w's board, the echo and made-up players included, sorted.
+local function boardWith(w)
+  local out = {}
+  for _, e in ipairs(w.ns.Board.Peers(w:db(), w.ns.Comm.Extra())) do out[#out + 1] = e.name end
+  table.sort(out)
+  return out
+end
+
+test("comm: board check reports each path", function()
+  local HEAD = "Coffer board check (Classic Era): "
+  local SENT = HEAD .. "sent a test message to your guild and a whisper to yourself; results in 10 seconds."
+  local function result(g, w) return HEAD .. "guild message came back: " .. g .. ". Whisper to yourself came back: " .. w .. "." end
+  -- In a guild whose messages come back to the sender: both come back. Sharing is off.
+  local bus = social_bus()
+  bus.guildEcho = true
+  local A = player(bus, "Mainy", { guild = "G" })
+  local B = player(bus, "Bbb", { guild = "G" })
+  A.ns.Events.state.probe = true
+  B.ns.Events.state.probe = true
+  local said = chat(A)
+  eq(A.ns.Comm.Sharing(), false)
+  A.ns.Events.Slash("board check")
+  eq(said, { SENT })
+  A:wait(1)
+  eq(#A.sent, 2, "one to the guild, one whisper")
+  eq(routeOf(A.sent[1]), "GUILD nil")
+  eq(routeOf(A.sent[2]), "WHISPER Mainy-Realm")
+  truthy(A.sent[1].text:find("^1Ce%d+$"), A.sent[1].text)
+  eq(A.sent[2].text, A.sent[1].text)
+  local nonce = tonumber(A.sent[1].text:sub(4))
+  truthy(nonce >= 1 and nonce <= 999999999)
+  A:wait(8.5)
+  eq(#said, 1, "the results wait 10 s")
+  A:wait(0.5)
+  eq(said, { SENT, result("yes", "yes") })
+  truthy(probed(A, "board got guild C from Mainy-Realm"))
+  truthy(probed(A, "board got whisper C from Mainy-Realm"))
+  -- Reported, it is no longer pending: a late copy of it is dropped.
+  truthy(not probed(A, "board drop guild check"))
+  A:fire("CHAT_MSG_ADDON", "CofferBoard", A.sent[1].text, "GUILD", "Mainy-Realm")
+  truthy(probed(A, "board drop guild check"), "a late copy is dropped")
+  A:wait(60)
+  eq(#A.sent, 2, "nothing else is sent")
+  eq(A:db().peers, {})
+  eq(A.ns.Comm.state.known, {})
+  eq(A.ns.Comm.state.unknown, {})
+  -- Another Coffer in the guild drops it: nothing saved, nothing answered.
+  eq(#B.sent, 0)
+  eq(B:db().peers, {})
+  truthy(probed(B, "board drop guild check"))
+  -- The guild's messages don't come back: no.
+  bus.guildEcho = false
+  A.ns.Events.Slash("board check")
+  A:wait(10)
+  eq(said[#said], result("no", "yes"))
+  -- A check with another client's letter, or a nonce not pending, doesn't count, on any channel.
+  A.ns.Events.Slash("board check")
+  local text = A.sent[#A.sent].text
+  local mine = tonumber(text:sub(4))
+  A:wait(1)
+  A:fire("CHAT_MSG_ADDON", "CofferBoard", "1Cr" .. mine, "GUILD", "Mainy-Realm")
+  A:fire("CHAT_MSG_ADDON", "CofferBoard", "1Ce" .. (mine % 999999999 + 1), "GUILD", "Mainy-Realm")
+  truthy(probed(A, "board drop guild client"))
+  A:wait(10)
+  eq(said[#said], result("no", "yes"))
+  -- A second check while one is pending: its own nonce and its own report; the first's nonce is stale.
+  local n0 = #A.sent
+  A.ns.Events.Slash("board check")
+  A:wait(1)
+  local first = A.sent[n0 + 1].text
+  A:wait(4)
+  A.ns.Events.Slash("board check")
+  A:wait(1)
+  local second = A.sent[#A.sent].text
+  truthy(first ~= second, "a fresh nonce")
+  local before = #said
+  A:fire("CHAT_MSG_ADDON", "CofferBoard", first, "GUILD", "Mainy-Realm")
+  A:wait(4)
+  eq(#said, before + 1, "the first's report")
+  eq(said[#said], result("no", "yes"))
+  A:wait(5)
+  eq(#said, before + 2, "the second's report")
+  eq(said[#said], result("no", "yes"), "the first's nonce counted for neither")
+  eq(B:db().peers, {})
+  eq(#B.sent, 0)
+
+  -- Outside a guild: a whisper only.
+  bus = social_bus()
+  local C = player(bus, "Mainy", {})
+  said = chat(C)
+  C.ns.Events.Slash("board check")
+  eq(said, { HEAD .. "sent a whisper to yourself (you're not in a guild); results in 10 seconds." })
+  C:wait(10)
+  eq(#C.sent, 1)
+  eq(routeOf(C.sent[1]), "WHISPER Mainy-Realm")
+  eq(said[2], result("not in a guild", "yes"))
+
+  -- A send the game refuses.
+  for _, case in ipairs({ { 10, "not sent (result 10)", "not sent (result 10)" },
+                          { function(chatType) return chatType == "WHISPER" and 10 or 0 end, "yes", "not sent (result 10)" } }) do
+    bus = social_bus()
+    bus.guildEcho = true
+    local D = player(bus, "Mainy", { guild = "G", result = case[1] })
+    said = chat(D)
+    D.ns.Events.Slash("board check")
+    D:wait(10)
+    eq(said[2], result(case[2], case[3]))
+  end
+
+  -- Each client by its name; Forever has no realm, so the whisper goes to the bare name.
+  for _, c in ipairs({ { 11509, "Classic Era" }, { 11600, "Classic Era" }, { 16000, "WoW Forever" },
+                       { 20505, "TBC Anniversary" }, { 50500, "Mists Classic" }, { 110200, "Retail" },
+                       { 900, "unknown client" } }) do
+    bus = social_bus()
+    local W = player(bus, "Mainy", { interface = c[1], home = c[1] == 16000 and "" or nil })
+    said = chat(W)
+    W.ns.Events.Slash("board check")
+    eq(said[1], "Coffer board check (" .. c[2] .. "): sent a whisper to yourself (you're not in a guild); results in 10 seconds.")
+    W:wait(10)
+    eq(routeOf(W.sent[1]), c[1] == 16000 and "WHISPER Mainy" or "WHISPER Mainy-Realm")
+    eq(said[2], "Coffer board check (" .. c[2] .. "): guild message came back: not in a guild. Whisper to yourself came back: yes.")
+  end
+end)
+
+test("comm: board echo shows your lines as another player would see them", function()
+  local ON = 'Coffer: board echo on until /reload; your own shared lines show as "Mainy (echo)".'
+  for _, guild in ipairs({ "G", false }) do
+    local bus = social_bus()
+    bus.guildEcho = true
+    local A = sharer(bus, "Mainy", { guild = guild or nil })
+    farmed(A, "Mainy-Realm", "herbing", 1448, 3600, 200000)
+    farmed(A, "Alty-Realm", "mining", 1440, 2400, 90000, { class = "MAGE", level = 30 })
+    A:wait(30)
+    A.ns.Events.state.probe = true
+    local Comm = A.ns.Comm
+    local said = chat(A)
+    local n0, at = #A.sent, A.api.time()
+    A.ns.Events.Slash("board echo")
+    eq(said, { ON })
+    eq(Comm.state.echo, true)
+    A:wait(5)
+    eq(sentRoutes(A, n0), { "WHISPER Mainy-Realm U" }, "your update, whispered to yourself at once")
+    local x = Comm.state.echoPlayer
+    truthy(x, "the whisper fills the echo player")
+    eq(x.id, A:db().shareID)
+    eq(x.mark, "echo")
+    eq(x.heard, at, "heard as it came, at once")
+    eq(boardWith(A), { "Mainy (echo)", "alt of Mainy (echo)" })
+    eq(Comm.Extra()[1], x)
+    eq(A:db().peers, {}, "never saved")
+    eq(Comm.state.known, {}, "never learnt")
+    eq(Comm.state.unknown, {})
+    -- Every update to everyone whispers you too; your own guild update counts as well.
+    Comm.state.echoPlayer = nil
+    n0 = #A.sent
+    Comm.Broadcast()
+    A:wait(5)
+    eq(sentRoutes(A, n0), guild and { "GUILD nil U", "WHISPER Mainy-Realm U" } or { "WHISPER Mainy-Realm U" })
+    truthy(Comm.state.echoPlayer)
+    eq(A:db().peers, {})
+    eq(Comm.state.known, {})
+    -- A failed whisper to yourself leaves the update to everyone alone.
+    A.social.result = function(chatType) return chatType == "WHISPER" and 10 or 0 end
+    Comm.Broadcast()
+    A:wait(5)
+    truthy(Comm.state.lastPayload, "the update to everyone still counts as sent")
+    eq(Comm.state.owed, false)
+    A.social.result = nil
+    -- No answer to anything of your own.
+    n0 = #A.sent
+    A:wait(60)
+    eq(#after(A, n0), 0)
+    -- Off: the echo player goes, and nothing more is whispered to you.
+    A.ns.Events.Slash("board echo")
+    eq(said[#said], "Coffer: board echo off.")
+    eq(Comm.state.echo, false)
+    eq(Comm.state.echoPlayer, nil)
+    eq(boardWith(A), {})
+    n0 = #A.sent
+    Comm.Broadcast()
+    A:wait(5)
+    eq(sentRoutes(A, n0), guild and { "GUILD nil U" } or {})
+    eq(Comm.state.echoPlayer, nil, "your own update with echo off is dropped")
+    if guild then truthy(probed(A, "board drop guild own")) end
+    eq(A:db().peers, {})
+  end
+
+  -- With sharing off: nothing goes out, until sharing is turned on.
+  local bus = social_bus()
+  local B = player(bus, "Mainy", { guild = "G" })
+  farmed(B, "Mainy-Realm", "herbing", 1448, 3600, 200000)
+  local said = chat(B)
+  B.ns.Events.Slash("board echo")
+  eq(said, { ON .. " Sharing is off, so nothing goes out until you turn it on." })
+  B.ns.Comm.Broadcast()
+  for _ = 1, 12 do
+    B:wait(30)
+    B.ns.Events.Tick()
+  end
+  eq(#B.sent, 0)
+  eq(B.ns.Comm.state.echoPlayer, nil)
+  -- Turned on: the first update to everyone whispers you too.
+  B.ns.Comm.SetSharing(true)
+  for _ = 1, 4 do
+    B:wait(30)
+    B.ns.Events.Tick()
+  end
+  eq(sentRoutes(B, 0), { "GUILD nil H", "GUILD nil U", "WHISPER Mainy-Realm U" })
+  eq(boardWith(B), { "Mainy (echo)" })
+
+  -- Echo parts still queued when a route goes off still go; when echo goes off they don't.
+  bus = social_bus()
+  local C = sharer(bus, "Mainy", { guild = "G" })
+  C:wait(30)
+  bigUpdate(C)
+  local n0 = #C.sent
+  C.ns.Events.Slash("board echo")
+  C.ns.Comm.Broadcast()
+  C.ns.Comm.SetRoute("guild", false)
+  C:wait(20)
+  local sent = sentRoutes(C, n0)
+  local whispers = 0
+  for _, r in ipairs(sent) do if r == "WHISPER Mainy-Realm U" then whispers = whispers + 1 end end
+  eq(whispers, 6, "both echo updates whole: the one at echo on, and the broadcast's")
+  eq(#sent, 7, "and the stop to the guild; no guild part")
+  n0 = #C.sent
+  C.ns.Comm.Broadcast()
+  eq(#after(C, n0), 1, "the first part goes at once")
+  C.ns.Events.Slash("board echo")
+  C:wait(20)
+  eq(#after(C, n0), 1, "the rest of the whisper to yourself goes with echo")
+  eq(#C.ns.Comm.state.queue, 0)
+end)
+
+test("comm: board fake fills the board", function()
+  local NAMES = { "Ashgrove", "Bramblewood", "Corvina", "Dunmere", "Elowen", "Fenwick" }
+  local bus = social_bus()
+  local A = player(bus, "Mainy", { guild = "G" })
+  local said = chat(A)
+  local ns = A.ns
+  A.ns.Events.Slash("board fake")
+  eq(said, { "Coffer: six made-up players marked (test) are on the board until /reload." })
+  local extra = ns.Comm.Extra()
+  eq(#extra, 6)
+  local classes = {}
+  for _, c in ipairs(ns.Share.CLASSES) do classes[c] = true end
+  local zone = (ns.Events.Zone())
+  local now, old, alts = A.api.time(), 0, 0
+  for i, x in ipairs(extra) do
+    eq(x.id, string.format("test%06d", i))
+    eq(x.name, NAMES[i])
+    eq(x.mark, "test")
+    eq(x.names, { [36] = "The Deadmines" })
+    if x.heard == now - 3 * 86400 then old = old + 1 else eq(x.heard, now, x.name) end
+    truthy(#x.chars >= 1 and #x.chars <= 3, x.name)
+    for _, c in ipairs(x.chars) do
+      if not c.named then alts = alts + 1 end
+      truthy(classes[c.class], tostring(c.class))
+      truthy(c.level >= 20 and c.level <= 60, x.name)
+      local n = 0
+      for o, a in pairs(c.acts) do
+        n = n + 1
+        truthy(ns.Farm.BOARD[o], o)
+        truthy(a.sec >= 2400 and a.sec <= 6 * 3600, x.name .. " " .. o .. " " .. a.sec)
+        local rate = ns.Board.Rate(a.cu, a.sec)
+        truthy(rate >= 100000 and rate <= 900000, x.name .. " " .. o .. " " .. rate)
+        local sec = 0
+        for z, zc in pairs(a.zones) do
+          truthy(z == zone or z == 0 or z == -36, tostring(z))
+          sec = sec + zc.sec
+        end
+        eq(sec, a.sec, "the zones add up")
+        truthy(a.zones[zone] and a.zones[0] and a.zones[-36], "your zone, 0 and the Deadmines")
+      end
+      truthy(n == 2 or n == 3, x.name .. " has " .. n)
+    end
+  end
+  eq(old, 1, "one heard 3 days ago, the rest today")
+  truthy(alts > 0, "some alts")
+  -- On the board, marked, each player ranked somewhere; none saved, nothing sent.
+  local entries = ns.Board.Peers(A:db(), extra)
+  local ranked = {}
+  for _, e in ipairs(entries) do eq(e.mark, "test") end
+  for _, o in ipairs(ns.Farm.ORDER) do
+    for _, row in ipairs((ns.Board.Rows(entries, o))) do ranked[row.entry.peer] = true end
+  end
+  eq(count(ranked), 6)
+  eq(A:db().peers, {})
+  eq(#A.sent, 0)
+  -- Hide one: its lines go, and stay gone the next time.
+  ns.Share.Hide(A:db(), "test000003", "Corvina")
+  for _, name in ipairs(boardWith(A)) do truthy(not name:find("Corvina", 1, true), name) end
+  truthy(#boardWith(A) > 0)
+  -- A second fake removes them.
+  A.ns.Events.Slash("board fake")
+  eq(said[#said], "Coffer: the made-up players are gone.")
+  eq(ns.Comm.Extra(), {})
+  eq(boardWith(A), {})
+  A.ns.Events.Slash("board fake")
+  local shown = {}
+  for _, e in ipairs(ns.Board.Peers(A:db(), ns.Comm.Extra())) do shown[e.peer] = true end
+  eq(count(shown), 5, "Corvina still hidden")
+  ns.Share.ShowHidden(A:db())
+  shown = {}
+  for _, e in ipairs(ns.Board.Peers(A:db(), ns.Comm.Extra())) do shown[e.peer] = true end
+  eq(count(shown), 6, "shown again")
+  eq(A:db().peers, {})
+
+  -- In the Deadmines, or nowhere: the zones merge and all six still come.
+  for _, where in ipairs({ "instance", "none" }) do
+    local W = player(social_bus(), "Mainy", {})
+    if where == "instance" then W.instance = { name = "The Deadmines", type = "party", id = 36 } else W.map = nil end
+    chat(W)
+    W.ns.Events.Slash("board fake")
+    local list = W.ns.Comm.Extra()
+    eq(#list, 6, where)
+    for _, x in ipairs(list) do
+      for _, c in ipairs(x.chars) do
+        for _, a in pairs(c.acts) do
+          local sec = 0
+          for _, zc in pairs(a.zones) do sec = sec + zc.sec end
+          eq(sec, a.sec, where)
+        end
+      end
+    end
+  end
+end)
