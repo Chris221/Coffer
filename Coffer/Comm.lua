@@ -148,15 +148,19 @@ end
 
 local function allowed(e) return Comm.Sharing() or e.opts.test or e.opts.stop end
 
--- The rest of an update whose parts a lockdown held too long: its receivers would keep half of it, so
--- all of it goes and the next tick sends it again.
+-- The rest of an update one of whose parts failed: its receivers would keep half of it, so all of it
+-- goes. For an update to everyone (opts.everyone), lastPayload is cleared, and with `resend` the next
+-- tick sends it again. A failed answer to a hello just goes: the friend's next hello, or the next update
+-- to everyone, reaches them.
 local function dropGroup(e, why, resend)
   local i = 1
   while i <= #state.queue do
     if state.queue[i].group == e.group then table.remove(state.queue, i) else i = i + 1 end
   end
-  state.lastPayload = nil
-  if resend then state.owed = true end
+  if e.opts.everyone then
+    state.lastPayload = nil
+    if resend then state.owed = true end
+  end
   E.probe("board drop " .. ROUTE[e.to.kind] .. " " .. why)
 end
 
@@ -376,18 +380,18 @@ local function currentPayload(d)
 end
 
 -- One payload, in parts, to one recipient. Every part is queued before the first goes out, so a failure
--- can drop the whole update.
-local function sendPayload(d, to, payload)
+-- can drop the whole update. everyone: part of an update to everyone (broadcast), not an answer.
+local function sendPayload(d, to, payload, everyone)
   state.groups = state.groups + 1
   local group = state.groups
   for _, text in ipairs(ns.Share.Parts(payload, client(), shareID(d), nextMid())) do
-    enqueue(to, text, { group = group })
+    enqueue(to, text, { group = group, everyone = everyone })
   end
   pump()
 end
 
 -- The current update, in parts, to one recipient: the answer to a hello. lastPayload is what went to
--- everyone, so an answer leaves it alone.
+-- everyone, so an answer leaves it alone, sent or failed.
 function Comm.SendUpdate(to)
   local d = db()
   if not (d and Comm.Sharing()) then return end
@@ -409,8 +413,8 @@ local function broadcast(d, payload)
   state.owed = false
   state.lastPayload = payload
   local inGuild = ask(E.api.IsInGuild) == true
-  if inGuild then sendPayload(d, { kind = "guild" }, payload) end
-  for _, to in ipairs(knownList(inGuild)) do sendPayload(d, to, payload) end
+  if inGuild then sendPayload(d, { kind = "guild" }, payload, true) end
+  for _, to in ipairs(knownList(inGuild)) do sendPayload(d, to, payload, true) end
 end
 
 -- The update to the guild and to each known friend.
@@ -677,7 +681,8 @@ end
 
 -- The ticker (every 30 s):
 -- * incomplete updates and whispers kept too long go;
--- * an update a failed send cut short (lastPayload cleared and a resend owed) goes again;
+-- * an update to everyone a failed send cut short (lastPayload cleared and a resend owed) goes again,
+--   once the login hello has gone;
 -- * else, once nextUpdate has come, the update goes to everyone if it changed since it last did.
 -- Both wait while a lockdown lasts.
 function Comm.Tick()
@@ -686,7 +691,7 @@ function Comm.Tick()
   tryHello()
   if not Comm.Sharing() or lockdown() then return end
   local d, t = db(), E.now()
-  if state.owed and state.lastPayload == nil then
+  if state.owed and state.lastPayload == nil and state.helloGone then
     state.nextUpdate = t + Comm.UPDATE_GAP
     broadcast(d, currentPayload(d))
   elseif state.nextUpdate and t >= state.nextUpdate then

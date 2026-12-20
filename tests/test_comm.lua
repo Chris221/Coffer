@@ -358,13 +358,14 @@ test("comm: a long lockdown drops the rest of an update and sends it again", fun
   A.ns.Comm.SetSharing(true)
   A:wait(5)
   local n0 = #A.sent
-  A.ns.Comm.SendUpdate(GUILD)
+  A.ns.Comm.Broadcast()
   eq(#after(A, n0), 1)
   A.social.lockdown = true
   A:wait(70)
   eq(#after(A, n0), 1, "part 1 only")
   eq(#A.ns.Comm.state.queue, 0, "the rest is dropped")
   eq(A.ns.Comm.state.lastPayload, nil)
+  eq(A.ns.Comm.state.owed, true, "a resend is owed")
   A.ns.Events.Tick()
   A:wait(5)
   eq(#after(A, n0), 1, "no resend while the lockdown lasts")
@@ -513,7 +514,7 @@ test("comm: a part that keeps failing drops its whole update and sends it again 
   A.ns.Comm.SetSharing(true)
   A:wait(5)
   local n0 = #A.sent
-  A.ns.Comm.SendUpdate(GUILD)
+  A.ns.Comm.Broadcast()
   A:wait(60)
   local sent = after(A, n0)
   local part3 = 0
@@ -521,6 +522,7 @@ test("comm: a part that keeps failing drops its whole update and sends it again 
   eq(part3, 0, "part 3 never goes out")
   eq(#A.ns.Comm.state.queue, 0)
   eq(A.ns.Comm.state.lastPayload, nil)
+  eq(A.ns.Comm.state.owed, true, "a resend is owed")
   A.social.result = 0
   local n1 = #A.sent
   A.ns.Events.Tick()
@@ -529,10 +531,11 @@ test("comm: a part that keeps failing drops its whole update and sends it again 
   -- A permanent code drops the update and does not ask for another.
   A.social.result = function() return 7 end
   local n2 = #A.sent
-  A.ns.Comm.SendUpdate(GUILD)
+  A.ns.Comm.Broadcast()
   A:wait(10)
   eq(#after(A, n2), 1)
   eq(#A.ns.Comm.state.queue, 0)
+  eq(A.ns.Comm.state.owed, false)
   A.social.result = 0
   A.ns.Events.Tick()
   A:wait(10)
@@ -754,26 +757,68 @@ test("comm: your update goes out a minute after login, then at most every 5 minu
   local A = sharer(bus, "Aaa", { guild = "G" })
   local t0 = A.clock
   local farming = { [30] = true, [210] = true, [420] = true, [1000] = true }
-  local at, answers = {}, 0
+  -- Whispers fail with failCode while it is set. tries[k]: the sends of the answer to B's k-th hello.
+  local at, tries, k, failCode, kept = {}, { 0, 0, 0 }, 1, nil, nil
+  A.social.result = function(chatType)
+    if failCode and chatType == "WHISPER" then return failCode end
+    return 0
+  end
   for s = 1, 1200 do
     local n = #A.sent
     bus:wait(1)
     if farming[s] then kill(A, 50 + s) end
     -- B says hello after the first kill: A's answer to B must not hold back the update to the guild.
     if s == 40 then B.ns.Comm.Hello() end
+    -- A second hello, whose answer is throttled until it is dropped: no resend to everyone follows.
+    if s == 100 then
+      k, failCode = 2, 3
+      B.ns.Comm.Hello()
+    end
+    if s == 200 then
+      failCode = nil
+      eq(A.ns.Comm.state.owed, false, "a dropped answer owes nothing")
+      eq(at, { 90 }, "and nothing more went to everyone")
+    end
+    -- A third, whose answer gets a code that drops it at once: lastPayload stays, so the unchanged
+    -- figures don't go out again at the 990 s tick.
+    if s == 700 then
+      k, failCode, kept = 3, 7, A.ns.Comm.state.lastPayload
+      truthy(kept, "the 690 s update is the last one sent to everyone")
+      B.ns.Comm.Hello()
+    end
+    if s == 720 then
+      failCode = nil
+      eq(A.ns.Comm.state.lastPayload, kept, "a failed answer leaves lastPayload alone")
+      eq(A.ns.Comm.state.owed, false)
+    end
     if s % 30 == 0 then A.ns.Events.Tick() end
     for i = n + 1, #A.sent do
       local m = A.sent[i]
       if m.text:find("^1Ue%w+,%d+,1,") then
-        if m.chatType == "GUILD" then at[#at + 1] = A.clock - t0 else answers = answers + 1 end
+        if m.chatType == "GUILD" then at[#at + 1] = A.clock - t0 else tries[k] = tries[k] + 1 end
       end
     end
   end
-  eq(answers, 1, "B's hello got its answer")
+  eq(tries, { 1, 5, 1 }, "answered; tried five times, then dropped; dropped at once")
   truthy(at[1] and at[1] >= 60, "the first update comes a minute or more after login")
   for i = 2, #at do truthy(at[i] - at[i - 1] >= 300, "five minutes or more between updates") end
   -- Kills at 30, 210 and 420 s; the 990 s tick has nothing new, and the kill at 1000 s waits for 1290 s.
   eq(at, { 90, 390, 690 })
+end)
+
+test("comm: a resend owed waits for the login hello", function()
+  local bus = social_bus()
+  local A = sharer(bus, "Aaa", { guild = "G", rosterDelay = 12 })
+  A:wait(6)
+  A.ns.Comm.state.owed = true -- as after an update to everyone that failed
+  A.ns.Events.Tick()
+  A:wait(2)
+  eq(#A.sent, 0, "no resend before the hello")
+  A:wait(4)
+  eq(types(A.sent), "H")
+  A.ns.Events.Tick()
+  A:wait(2)
+  eq(types(A.sent), "HU", "then it goes")
 end)
 
 test("comm: stop removes your lines on other clients", function()
