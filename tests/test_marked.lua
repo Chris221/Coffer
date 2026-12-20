@@ -300,7 +300,7 @@ test("width: a long label widens its button and the window's minimum", function(
   eq(#LONG >= 40, true)
   local en, de = widths(false), widths(true)
   eq({ en.save, en.back, en.range1 }, { 104, 72, 78 }, "English buttons keep today's widths")
-  truthy(en.report >= 110, "Report a problem is never narrower than today's 110")
+  eq(en.report, 110, "English Report a problem keeps today's 110")
   eq(en.min, 520, "English minimum width")
   eq({ en.range2x, en.nameX }, { 94, 172 }, "English layout keeps its places")
   truthy(de.save > 104, "Save name widened: " .. de.save)

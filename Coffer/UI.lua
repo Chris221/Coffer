@@ -1071,11 +1071,11 @@ local function buttonRow(parent, keys, labelOf, field)
   return out
 end
 
--- A button no narrower than minWidth and wide enough for its label, with 24 px around the text. A
--- client that cannot say how wide the label is keeps minWidth.
-function UI.FitWidth(button, minWidth)
+-- A button no narrower than minWidth and wide enough for its label, with pad px (24 unless given)
+-- around the text. A client that cannot say how wide the label is keeps minWidth.
+function UI.FitWidth(button, minWidth, pad)
   local text = button.GetTextWidth and button:GetTextWidth()
-  button:SetWidth(math.max(minWidth, (tonumber(text) or 0) + 24))
+  button:SetWidth(math.max(minWidth, (tonumber(text) or 0) + (pad or 24)))
 end
 
 -- The bottom tab bar's template, by client (a missing template makes CreateFrame error, so no
@@ -1248,8 +1248,9 @@ local function fitButtons(f)
     UI.FitWidth(f.who, 160)
     whoW = math.max(whoW, f.who:GetWidth())
   end
+  f.whoW = whoW  -- the button keeps this width whatever character is picked
   f.who:SetText(whoLabel(cur.who))
-  UI.FitWidth(f.who, 160)
+  f.who:SetWidth(whoW)
   local rangesNeed = x - RANGE_GAP + 8 + whoW + 14
   UI.FitWidth(f.back, 72)
   local labelX = 12 + f.back:GetWidth() + 8
@@ -1261,7 +1262,7 @@ local function fitButtons(f)
   UI.FitWidth(f.saveName, 104)
   f.saveName:ClearAllPoints()
   f.saveName:SetPoint("LEFT", f.runName, "RIGHT", 8, 0)
-  if rawget(f, "report") then UI.FitWidth(f.report, 110) end  -- made after the first call
+  if rawget(f, "report") then UI.FitWidth(f.report, 110, 12) end  -- made after the first call
   f.topMinW = math.ceil(math.max(rangesNeed, nameX + 190 + 8 + f.saveName:GetWidth() + 14))
 end
 
@@ -1431,7 +1432,7 @@ local function build()
   report:SetSize(110, 18)
   report:SetPoint("BOTTOMRIGHT", -24, 12)
   report:SetText(L("Report a problem"))
-  UI.FitWidth(report, 110)
+  UI.FitWidth(report, 110, 12)  -- an 18-px-high button, so less padding than the others
   report:SetScript("OnClick", function() ns.Events.ReportProblem() end)
   f.report = report
 
@@ -1554,7 +1555,7 @@ function UI.Refresh()
     end
   end
   f.who:SetText(whoLabel(cur.who))
-  UI.FitWidth(f.who, 160)
+  f.who:SetWidth(f.whoW or 160)
 
   local c = UI.Cards(v)
   setCard(f.cards.earned, UI.Coin(c.earned))

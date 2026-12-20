@@ -1008,6 +1008,24 @@ test("frame: Session with an alt picked shows that alt's last session only, insi
   end)
 end)
 
+test("frame: a long picked character name keeps the who button at 160 and clear of the range buttons", function()
+  wealthWorld(function(w, UI, d)
+    local f = UI.frame
+    local long = "Abcdefghijkl-Defias Brotherhood"
+    UI.state.who = long
+    UI.Refresh()
+    eq(f.who:GetText(), long)
+    eq(f.who:GetWidth(), 160, "the button does not grow to the name")
+    local minW = UI.MinWidth(f)
+    eq(minW, 520, "English minimum width")
+    f:SetSize(minW, 400)
+    f.scripts.OnSizeChanged(f, minW, 400)
+    local last = f.tabs[#f.tabs]
+    local rangesEnd = last.anchor.x + last:GetWidth()
+    truthy(minW - 14 - f.who:GetWidth() > rangesEnd, "the button starts at " .. (minW - 14 - 160) .. ", ranges end at " .. rangesEnd)
+  end)
+end)
+
 test("frame: the high and low labels show whole gold, the low one at its height", function()
   wealthWorld(function(w, UI, d)
     local panel = UI.frame.panels.wealth
