@@ -43,6 +43,7 @@ local function fromEntries(out, t, copper, itemID, entries, cat)
     r.day, r.c = e.day, e.c
     if e.est then r.est = true end
     if e.z then r.z = e.z end -- the zone it was picked up in (a farming activity's loot)
+    if type(e.m) == "number" then r.m = e.m end -- the mob it dropped from (false: several)
     if e.worn and (e.cost or e.mc) then
       -- Bought or crafted gear you wore: money back on what it cost, not a flip or a craft. Full
       -- price, no profit.

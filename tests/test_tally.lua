@@ -148,3 +148,16 @@ test("tally: entries in different zones stay apart", function()
   eq(c.tally.bags[765], { { o = "herbing", n = 2, s = 1, c = "A", z = 1448 },
     { o = "herbing", n = 4, s = 1, c = "A", z = 1440 } })
 end)
+
+test("tally: pickups from different mobs merge, marked mixed", function()
+  local c = {}
+  T.Add(c, 5, { o = "mob", n = 2, s = 1, c = "A", m = 116 })
+  T.Add(c, 5, { o = "mob", n = 2, s = 1, c = "A", m = 116 })
+  eq(#c.tally.bags[5], 1)
+  eq(c.tally.bags[5][1].n, 4)
+  eq(c.tally.bags[5][1].m, 116)
+  T.Add(c, 5, { o = "mob", n = 1, s = 1, c = "A", m = 117 })
+  eq(#c.tally.bags[5], 1)
+  eq(c.tally.bags[5][1].n, 5)
+  eq(c.tally.bags[5][1].m, false)
+end)

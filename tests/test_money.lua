@@ -63,6 +63,16 @@ test("money: a sale record keeps its entry's zone", function()
   eq(r[2], { t = r[2].t, d = 10, cat = "vendor", ch = "vendor", item = 5, n = 1, o = "herbing", s = 7, c = "A", h = true })
 end)
 
+test("money: a sale record keeps its entry's mob, only when it is one", function()
+  local c = {}
+  T.Add(c, 5, { o = "mob", n = 3, s = 7, c = "A", m = 116 })
+  T.Add(c, 5, { o = "mob", n = 1, s = 8, c = "A", m = false })
+  local r = attr(40, { kind = "merchant", session = 99, sold = { { 5, 4, 40 } } }, c)
+  eq(#r, 2)
+  eq(r[1].m, 116)
+  eq(r[2].m, nil)
+end)
+
 test("money: resold bought item records profit", function()
   local c = {}
   T.Add(c, 6, { o = "ah", n = 1, s = 3, c = "A", cost = 50 })
