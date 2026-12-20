@@ -1,0 +1,55 @@
+-- Test helper: run a screen with every looked-up line wrapped in a mark, then
+-- check that no English is left outside a mark.
+local M = {}
+
+function M.on(ns)
+  ns.Locale.Mark(function(s) return "«" .. s .. "»" end)
+end
+
+function M.off(ns)
+  ns.Locale.Mark(nil)
+end
+
+-- A GameTooltip recorder: every line shown is kept, in order, in `lines`.
+function M.tooltip()
+  local tip = { lines = {} }
+  local function add(...)
+    for i = 1, select("#", ...) do
+      local v = select(i, ...)
+      if type(v) == "string" then tip.lines[#tip.lines + 1] = v end
+    end
+  end
+  function tip:AddLine(text) add(text) end
+  function tip:AddDoubleLine(left, right) add(left, right) end
+  function tip:SetText(text) add(text) end
+  return setmetatable(tip, { __index = function() return function() end end })
+end
+
+local function plain(s)
+  return (s:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0"))
+end
+
+-- The English words left once marks, codes, links and allowed text are removed.
+function M.leftover(texts, allow)
+  local found = {}
+  for _, text in ipairs(texts) do
+    local s = text
+    s = s:gsub("«.-»", " ")
+    s = s:gsub("|H.-|h.-|h", " ")
+    s = s:gsub("|T.-|t", " ")
+    s = s:gsub("|c%x%x%x%x%x%x%x%x", " ")
+    s = s:gsub("|r", " ")
+    s = s:gsub("/coffer[^:]*:?", " ")
+    for _, a in ipairs(allow or {}) do s = s:gsub(plain(a), " ") end
+    s = s:gsub("Coffer", " ")
+    s = s:gsub("item:%d+", " ")
+    for word in s:gmatch("%a%a+") do found[#found + 1] = word end
+  end
+  return found
+end
+
+function M.check(texts, allow)
+  eq(M.leftover(texts, allow), {})
+end
+
+return M

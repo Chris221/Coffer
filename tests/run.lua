@@ -3,6 +3,7 @@ package.path = "tests/?.lua;" .. package.path
 
 local FILES = {
   "test_load",
+  "test_locale",
   "test_frame",
   "test_origin",
   "test_tally",
@@ -65,6 +66,9 @@ end
 function load_addon(ns, path)
   local chunk, err = loadfile(path)
   if not chunk then error(err, 2) end
+  if not ns.L and not path:find("Locale.lua", 1, true) then
+    load_addon(ns, "Coffer/Locale.lua")
+  end
   chunk("Coffer", ns)
   return ns
 end

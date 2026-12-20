@@ -6,7 +6,7 @@
 -- would call them via hooksecurefunc, i.e. right after the real function ran and before the
 -- server answered).
 
-local FILES = { "Core", "Origin", "Tally", "Craft", "Money", "Sessions", "Alts", "Chars", "Query", "Log", "Sales", "Wealth", "Records", "Farm", "Drops", "Board", "Share", "Bags", "Report", "Events", "Comm", "Hooks" }
+local FILES = { "Locale", "Core", "Origin", "Tally", "Craft", "Money", "Sessions", "Alts", "Chars", "Query", "Log", "Sales", "Wealth", "Records", "Farm", "Drops", "Board", "Share", "Bags", "Report", "Events", "Comm", "Hooks" }
 
 local ITEMS = {
   [765] = { name = "Silverleaf", class = 7, sub = 9, quality = 1, sell = 5 },
