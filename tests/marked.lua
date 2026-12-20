@@ -29,12 +29,33 @@ local function plain(s)
   return (s:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0"))
 end
 
+-- Text with every mark removed, nested ones too: a blank filled with an already marked line sits
+-- inside the outer mark. Each outermost mark leaves one space, so words either side stay apart.
+local function stripMarks(s)
+  local out, depth, i = {}, 0, 1
+  while i <= #s do
+    local two = s:sub(i, i + 1)
+    if two == "«" then
+      if depth == 0 then out[#out + 1] = " " end
+      depth = depth + 1
+      i = i + 2
+    elseif two == "»" then
+      if depth > 0 then depth = depth - 1 end
+      i = i + 2
+    else
+      if depth == 0 then out[#out + 1] = s:sub(i, i) end
+      i = i + 1
+    end
+  end
+  return table.concat(out)
+end
+
 -- The English words left once marks, codes, links and allowed text are removed.
 function M.leftover(texts, allow)
   local found = {}
   for _, text in ipairs(texts) do
     local s = text
-    s = s:gsub("«.-»", " ")
+    s = stripMarks(s)
     s = s:gsub("|H.-|h.-|h", " ")
     s = s:gsub("|T.-|t", " ")
     s = s:gsub("|c%x%x%x%x%x%x%x%x", " ")

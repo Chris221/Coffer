@@ -8,7 +8,10 @@ local UI = {}
 ns.UI = UI
 local Labels = {}
 ns.Labels = Labels
+local L, Ln = ns.L, ns.Ln
 
+-- The English names, kept as data: the keys say which names exist. What a player reads comes from
+-- Labels.Origin, Spent, Channel and Transfer below, which look the text up each time it is shown.
 Labels.origins = {
   herbing = "Herbing", mining = "Mining", skinning = "Skinning", fishing = "Fishing",
   mob = "Mob drops", container = "Chests & containers", quest = "Quests", bought = "Flipping",
@@ -67,13 +70,42 @@ end
 function Labels.Color(key) return Labels.colors[key] or FALLBACK_COLOR end
 
 function Labels.Origin(origin, estimated)
-  local text = Labels.origins[origin] or tostring(origin)
-  if estimated then text = text .. " (estimated)" end
+  local names = {
+    herbing = L("Herbing"), mining = L("Mining"), skinning = L("Skinning"), fishing = L("Fishing"),
+    mob = L("Mob drops"), container = L("Chests & containers"), quest = L("Quests"), bought = L("Flipping"),
+    crafted = L("Crafted"), trade = L("Trades"), mail = L("Mail"), loot = L("Looted coin"),
+    unknown = L("Already owned"), income = L("Other income"), gear = L("Gear resold"),
+  }
+  local text = names[origin] or tostring(origin)
+  if estimated then text = L("{origin} (estimated)", { origin = text }) end
   return text
 end
 
-function Labels.Spent(cat) return Labels.spent[cat] or tostring(cat) end
-function Labels.Channel(ch) return Labels.channels[ch] or tostring(ch) end
+function Labels.Spent(cat)
+  local names = {
+    vendorbuy = L("Vendor purchases"), repair = L("Repairs"), ahdeposit = L("AH deposits"),
+    ahbuy = L("AH purchases"), postage = L("Postage"), cod = L("COD paid"), training = L("Training"),
+    flight = L("Flights"), trade = L("Trades"), mail = L("Mail"), other = L("Other"),
+    transmog = L("Transmog"), barber = L("Barber"), reforge = L("Reforging"), token = L("WoW Token"),
+    craftorder = L("Crafting orders"),
+  }
+  return names[cat] or tostring(cat)
+end
+
+function Labels.Channel(ch)
+  local names = {
+    vendor = L("vendor"), ah = L("AH"), coin = L("coin"), reward = L("reward"), mail = L("mail"),
+    trade = L("trade"), other = L("other"), ahdeposit = L("deposits back"), ahbuy = L("AH refunds"),
+    token = L("WoW Token"), commission = L("crafting orders"), craftorder = L("crafting order refunds"),
+    loot = L("looted coin"), quest = L("quest reward"),
+  }
+  return names[ch] or tostring(ch)
+end
+
+function Labels.Transfer(ch)
+  local names = { warband = L("Warband bank"), guild = L("Guild bank") }
+  return names[ch] or tostring(ch)
+end
 
 local Money = function(c) return ns.Format.Money(c) end
 
@@ -146,9 +178,9 @@ end
 
 -- "6 unsold", plus "~1g 20s" when the stock has a market value (Prices: GoldCap, Auctionator, TSM or Auctioneer).
 function UI.UnsoldText(row)
-  local text = (row.unsold or 0) .. " unsold"
-  if (row.unsoldValue or 0) > 0 then text = text .. " ~" .. Money(row.unsoldValue) end
-  return text
+  local n = row.unsold or 0
+  if (row.unsoldValue or 0) > 0 then return L("{n} unsold ~{value}", { n = n, value = Money(row.unsoldValue) }) end
+  return L("{n} unsold", { n = n })
 end
 
 -- Earned column. One line per activity: { kind = "origin", key = origin, text, indent = 0, copper,
@@ -163,18 +195,26 @@ function UI.Lines(view, expanded)
     local text = Labels.Origin(row.origin)
     -- "Already owned" is a guess by definition; any other row says when some or all was guessed.
     if row.hasEst and row.origin ~= "unknown" then
-      text = text .. (row.hasTallied and " (some est.)" or " (est.)")
+      if row.hasTallied then
+        text = L("{origin} (some est.)", { origin = text })
+      else
+        text = L("{origin} (est.)", { origin = text })
+      end
     end
     local parts = {}
     for _, c in ipairs(row.channels) do
       -- "-" is a record with no channel (older saved data): never shown.
-      if c.ch ~= "-" then parts[#parts + 1] = Labels.Channel(c.ch) .. " " .. Money(c.copper) end
+      if c.ch ~= "-" then
+        parts[#parts + 1] = L("{channel} {money}", { channel = Labels.Channel(c.ch), money = Money(c.copper) })
+      end
     end
-    local note = #parts > 0 and "(" .. table.concat(parts, ", ") .. ")" or nil
+    local note = #parts > 0 and L("({list})", { list = table.concat(parts, L(", ")) }) or nil
     if row.unsold > 0 then
       local u = UI.UnsoldText(row)
-      if row.unpriced > 0 and (row.unsoldValue or 0) > 0 then u = u .. " (" .. row.unpriced .. " unpriced)" end
-      note = (note and note .. " · " or "") .. u
+      if row.unpriced > 0 and (row.unsoldValue or 0) > 0 then
+        u = L("{unsold} ({n} unpriced)", { unsold = u, n = row.unpriced })
+      end
+      note = (note and note .. L(" · ") or "") .. u
     end
     local open = expanded[key] == true
     lines[#lines + 1] = { kind = "origin", key = key, text = text, indent = 0, copper = row.copper,
@@ -229,15 +269,24 @@ function UI.CostText(it)
   local k = it.costed or 0
   if k <= 0 then return nil end
   local sold, cost = each(it.costGross, k), each(it.cost, k)
-  local text = "each: sold " .. Money(sold) .. " · cost " .. (it.costEst and "~" or "")
-    .. Money(cost) .. " · profit " .. UI.Signed(sold - cost)
+  local values = { sold = Money(sold), cost = Money(cost), profit = UI.Signed(sold - cost) }
+  local text
+  if it.costEst then
+    text = L("each: sold {sold} · cost ~{cost} · profit {profit}", values)
+  else
+    text = L("each: sold {sold} · cost {cost} · profit {profit}", values)
+  end
   local unknown = (it.n or 0) - k
-  if unknown > 0 then text = text .. " · cost unknown for " .. unknown end
+  if unknown > 0 then text = text .. L(" · ") .. L("cost unknown for {n}", { n = unknown }) end
   return text
 end
 
-local HOW = { bought = "bought", crafted = "crafted", free = "free", market = "~market", unpriced = "unpriced",
-              mixed = "mixed" }
+-- How a craft's material was priced.
+local function howText(how)
+  local names = { bought = L("bought"), crafted = L("crafted"), free = L("free"), market = L("~market"),
+                  unpriced = L("unpriced"), mixed = L("mixed") }
+  return names[how] or tostring(how)
+end
 
 -- Lines for an item's tooltip after the game's own: each price it sold for, what its last craft
 -- used (db.crafts), cost and profit, what is still listed (char's tally; nil: not shown), and the
@@ -253,34 +302,47 @@ function UI.ItemTip(line, db, char, nameOf, zoneName)
     local parts = {}
     for i, unit in ipairs(units) do
       local n = line.prices[unit]
-      parts[i] = Money(unit) .. (n > 1 and (" ×" .. n) or "")
+      parts[i] = n > 1 and L("{price} ×{n}", { price = Money(unit), n = n }) or Money(unit)
     end
-    add("Sold for: " .. table.concat(parts, ", "))
+    add(L("Sold for: {list}", { list = table.concat(parts, L(", ")) }))
   end
   local craft = db and db.crafts and db.crafts[line.itemID]
   if craft and #(craft.mats or {}) > 0 then
     local about = {}
-    if (craft.n or 1) > 1 then about[#about + 1] = "made " .. craft.n end
+    if (craft.n or 1) > 1 then about[#about + 1] = L("made {n}", { n = craft.n }) end
     local others = craft.others or 0  -- other kinds of item the same craft made (Craft.Split)
     if others > 0 then
-      about[#about + 1] = "along with " .. others .. (others == 1 and " other item" or " other items")
+      about[#about + 1] = Ln("along with {n} other item", "along with {n} other items", others)
     end
-    add("One craft" .. (#about > 0 and (" (" .. table.concat(about, ", ") .. ")") or "") .. " used:", 1, 0.82, 0)
+    if #about > 0 then
+      add(L("One craft ({about}) used:", { about = table.concat(about, L(", ")) }), 1, 0.82, 0)
+    else
+      add(L("One craft used:"), 1, 0.82, 0)
+    end
     for _, m in ipairs(craft.mats) do
-      add("  " .. m.n .. "× " .. (nameOf(m.id) or ("item:" .. m.id)) .. " "
-        .. Money(each(m.copper, math.max(m.n, 1))) .. " each (" .. (HOW[m.how] or tostring(m.how)) .. ")")
+      add("  " .. L("{n}× {item} {price} each ({how})", { n = m.n, item = nameOf(m.id) or ("item:" .. m.id),
+        price = Money(each(m.copper, math.max(m.n, 1))), how = howText(m.how) }))
     end
   end
   local k = line.costed or 0
   if k > 0 then
-    add("Cost each " .. (line.costEst and "~" or "") .. Money(each(line.cost, k)) .. " · profit "
-      .. UI.Signed(each(line.costGross, k) - each(line.cost, k))
-      .. " each, " .. UI.Signed(line.costGross - line.cost) .. " total", 1, 1, 1)
+    local values = { cost = Money(each(line.cost, k)),
+      profit = UI.Signed(each(line.costGross, k) - each(line.cost, k)),
+      total = UI.Signed(line.costGross - line.cost) }
+    if line.costEst then
+      add(L("Cost each ~{cost} · profit {profit} each, {total} total", values), 1, 1, 1)
+    else
+      add(L("Cost each {cost} · profit {profit} each, {total} total", values), 1, 1, 1)
+    end
   end
   if char and (line.listed or 0) > 0 and ns.Tally then
     local lo, hi = ns.Tally.ListedPrice(char, line.itemID)
     if lo then
-      add("Still listed: " .. line.listed .. " at " .. Money(lo) .. (hi ~= lo and (" to " .. Money(hi)) or ""))
+      if hi ~= lo then
+        add(L("Still listed: {n} at {low} to {high}", { n = line.listed, low = Money(lo), high = Money(hi) }))
+      else
+        add(L("Still listed: {n} at {low}", { n = line.listed, low = Money(lo) }))
+      end
     end
   end
   if db and db.drops and ns.Drops then
@@ -295,10 +357,13 @@ end
 -- "×n · each X" for items with a count. Neither: older spending that recorded no detail.
 function UI.SpentItemText(line, itemLabel)
   local text = itemLabel or line.label
-  if not text then return "|cff999999(no detail)|r" end
+  if not text then return "|cff999999" .. L("(no detail)") .. "|r" end
   if line.itemID and (line.n or 0) > 0 then
-    text = text .. " |cffaaaaaa×" .. line.n
-    if line.n > 1 then text = text .. " · each " .. Money(math.floor(line.copper / line.n)) end
+    if line.n > 1 then
+      text = text .. " |cffaaaaaa" .. L("×{n} · each {price}", { n = line.n, price = Money(math.floor(line.copper / line.n)) })
+    else
+      text = text .. " |cffaaaaaa" .. L("×{n}", { n = line.n })
+    end
     text = text .. "|r"
   end
   return text
@@ -315,8 +380,8 @@ end
 -- 6720 -> "1h 52m"; under an hour -> "5m".
 function UI.Duration(sec)
   local m = math.floor((tonumber(sec) or 0) / 60)
-  if m < 60 then return m .. "m" end
-  return string.format("%dh %02dm", math.floor(m / 60), m % 60)
+  if m < 60 then return L("{n}m", { n = m }) end
+  return L("{h}h {m}m", { h = math.floor(m / 60), m = string.format("%02d", m % 60) })
 end
 
 local function signed(copper)
@@ -328,18 +393,20 @@ UI.Signed = signed
 -- Footer line (active time, cash in, net, gold per hour), and the transfers line (nil when both
 -- sides are zero).
 function UI.Footer(view)
-  local line = "Active " .. UI.Duration(view.active) .. " · Cash in " .. Money(view.cashIn or 0)
-    .. " · Cash net " .. signed(view.net or 0)
-  if view.perHour then line = line .. " · " .. Money(view.perHour) .. " / hour" end
+  local parts = { L("Active {time}", { time = UI.Duration(view.active) }),
+                  L("Cash in {cash}", { cash = Money(view.cashIn or 0) }),
+                  L("Cash net {net}", { net = signed(view.net or 0) }) }
+  if view.perHour then parts[#parts + 1] = L("{rate} / hour", { rate = Money(view.perHour) }) end
+  local line = table.concat(parts, L(" · "))
   local tin, tout = view.transfersIn or 0, view.transfersOut or 0
   local transfers
   if tin ~= 0 or tout ~= 0 then
-    transfers = "Transfers: in " .. Money(tin) .. " / out " .. Money(tout)
+    transfers = L("Transfers: in {tin} / out {tout}", { tin = Money(tin), tout = Money(tout) })
     for _, ch in ipairs({ "warband", "guild" }) do
       local x = view.transfersBy and view.transfersBy[ch]
       if x then
-        transfers = transfers .. " · " .. Labels.transfers[ch] .. " in " .. Money(x[1])
-          .. " / out " .. Money(x[2])
+        transfers = transfers .. L(" · ") .. L("{where} in {tin} / out {tout}",
+          { where = Labels.Transfer(ch), tin = Money(x[1]), tout = Money(x[2]) })
       end
     end
   end
@@ -355,7 +422,7 @@ end
 
 -- History's column titles, over the rows UI.HistoryLine makes.
 function UI.HistoryHeader()
-  return { kind = "header", text = "Started", cols = { "Length", "Earned", "Cash net", "Per hour" } }
+  return { kind = "header", text = L("Started"), cols = { L("Length"), L("Earned"), L("Cash net"), L("Per hour") } }
 end
 
 -- One past session (from Query.Sessions) as a History row: its start, name and character (All
@@ -366,7 +433,7 @@ function UI.HistoryLine(s, showChar, fmt)
   if s.name then extra[#extra + 1] = s.name end
   if showChar then extra[#extra + 1] = s.char end
   local text = s.start and fmt(s.start) or s.startLabel
-  if #extra > 0 then text = text .. "  |cff999999" .. table.concat(extra, " · ") .. "|r" end
+  if #extra > 0 then text = text .. "  |cff999999" .. table.concat(extra, L(" · ")) .. "|r" end
   return { kind = "history", id = s.id, text = text, tip = UI.SessionLine(s, showChar, fmt),
            cols = { UI.Duration(s.active), UI.Coin(s.earned or 0), netText(s.net or 0),
                     s.perHour and UI.Coin(s.perHour) or "-" } }
@@ -379,8 +446,8 @@ function UI.SessionLine(s, showChar, fmt)
   if showChar then parts[#parts + 1] = s.char end
   parts[#parts + 1] = UI.Duration(s.active)
   parts[#parts + 1] = signed(s.net or 0)
-  if s.perHour then parts[#parts + 1] = Money(s.perHour) .. "/h" end
-  return table.concat(parts, " · ")
+  if s.perHour then parts[#parts + 1] = L("{rate}/h", { rate = Money(s.perHour) }) end
+  return table.concat(parts, L(" · "))
 end
 
 -- Lines under a row (items, spending detail, cost lines) never get a bar.
@@ -420,21 +487,30 @@ end
 
 -- The dim line under the cards: active time, cash in, and transfers when there were any.
 function UI.SubLine(view)
-  local line = "Active " .. UI.Duration(view.active) .. " · Cash in " .. Money(view.cashIn or 0)
+  local parts = { L("Active {time}", { time = UI.Duration(view.active) }),
+                  L("Cash in {cash}", { cash = Money(view.cashIn or 0) }) }
   local tin, tout = view.transfersIn or 0, view.transfersOut or 0
   if tin ~= 0 or tout ~= 0 then
-    line = line .. " · Transfers in " .. Money(tin) .. " / out " .. Money(tout)
+    parts[#parts + 1] = L("Transfers in {tin} / out {tout}", { tin = Money(tin), tout = Money(tout) })
   end
-  if (view.unsoldValue or 0) > 0 then line = line .. " · Unsold ~" .. Money(view.unsoldValue) end
-  return line
+  if (view.unsoldValue or 0) > 0 then parts[#parts + 1] = L("Unsold ~{value}", { value = Money(view.unsoldValue) }) end
+  return table.concat(parts, L(" · "))
 end
 
 -- Coin-coloured money for the frame: "1g 05s" with gold/silver/copper letters coloured.
 function UI.Coin(copper)
   local text = Money(copper)
-  -- Copper first, gold last, so no pass matches a digit inside a colour code added before it.
-  text = text:gsub("(%d)c", "%1|cffeda55fc|r"):gsub("(%d)s", "%1|cffc7c7cfs|r"):gsub("(%d)g", "%1|cffffd700g|r")
-  return text
+  -- The client's own letters (g, s, c in English), each marked first with a control character so no
+  -- pass matches a digit or letter inside a colour code added before it; then each is coloured.
+  local gold, silver, cop = ns.Format.CoinLetters()
+  local function plain(s) return (s:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0")) end
+  local function mark(letter, code) text = text:gsub("(%d)" .. plain(letter), "%1" .. code) end
+  mark(cop, "\1"); mark(silver, "\2"); mark(gold, "\3")
+  return (text:gsub("[\1\2\3]", function(code)
+    if code == "\1" then return "|cffeda55f" .. cop .. "|r" end
+    if code == "\2" then return "|cffc7c7cf" .. silver .. "|r" end
+    return "|cffffd700" .. gold .. "|r"
+  end))
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -457,15 +533,32 @@ end
 function UI.CardWidth(width) return math.floor((width - 24 - 18) / 4) end
 
 local ROW_H = 20
-local RANGES = { { "session", "Session" }, { "today", "Today" }, { "week", "Week" }, { "all", "All time" } }
+local RANGES = { "session", "today", "week", "all" }
+local RANGE_W, RANGE_GAP = 78, 4  -- a range button's least width, and the gap after each
+
+local function rangeLabel(key)
+  local names = { session = L("Session"), today = L("Today"), week = L("Week"), all = L("All time") }
+  return names[key] or tostring(key)
+end
+
+-- A tab's label or empty text is a string or a function that returns one: looked up when the window
+-- is built, never while the files load.
+local function tabText(v)
+  if type(v) == "function" then return v() end
+  return v
+end
+
 -- The window's tabs, left to right. The built-in three have no lines function (Refresh draws them);
 -- UI.AddTab appends one whose lines(ctx) returns list lines, so another file can add a tab.
 local TABS = {
-  { key = "earned", label = "Earned" }, { key = "spent", label = "Spent" }, { key = "history", label = "History" },
+  { key = "earned", label = function() return L("Earned") end },
+  { key = "spent", label = function() return L("Spent") end },
+  { key = "history", label = function() return L("History") end },
 }
 
 -- def = { key, label, lines = function(ctx) -> lines, empty = text shown for no lines }, called at
--- load, before the window is built. ctx = { db, char, range, now, sessionID, view, state }: now is set
+-- load, before the window is built. label and empty are each a string or a function returning one
+-- (a function is called when the window is built, so the text follows the game's language). ctx = { db, char, range, now, sessionID, view, state }: now is set
 -- for dates opened from Records (the end of the last date), and a tab passes it on with the range.
 -- allTime = true: the tab spans all time, so the cards show All time and the other ranges grey out.
 -- A tab may instead carry draw(ctx, panel): the window then hides the list and shows a panel of
@@ -508,8 +601,8 @@ local function charFilter()
 end
 
 local function whoLabel(who)
-  if who == "me" then return "This character" end
-  if who == "all" then return "All characters" end
+  if who == "me" then return L("This character") end
+  if who == "all" then return L("All characters") end
   return who
 end
 UI.WhoLabel = whoLabel
@@ -628,7 +721,7 @@ local function makeList(parent, name, x, y, right, bottom)
         local tip = _G.GameTooltip
         tip:SetOwner(row, "ANCHOR_RIGHT")
         tip:SetText(line.tip or line.text)
-        tip:AddLine("Click to inspect the full session.", 0.5, 0.8, 1)
+        tip:AddLine(L("Click to inspect the full session."), 0.5, 0.8, 1)
         tip:Show()
         return
       end
@@ -648,12 +741,17 @@ local function makeList(parent, name, x, y, right, bottom)
       else
         tip:SetText(line.text)
         if line.copper and line.copper ~= 0 then
-          local of = line.kind == "spent" and "spent" or "earned"
-          tip:AddLine(UI.Coin(line.copper) .. "  |cffaaaaaa(" .. (line.pct or 0) .. "% of " .. of .. ")|r", 1, 1, 1)
+          local share
+          if line.kind == "spent" then
+            share = L("({pct}% of spent)", { pct = line.pct or 0 })
+          else
+            share = L("({pct}% of earned)", { pct = line.pct or 0 })
+          end
+          tip:AddLine(UI.Coin(line.copper) .. "  |cffaaaaaa" .. share .. "|r", 1, 1, 1)
         end
         if line.note then tip:AddLine(line.note, 0.7, 0.7, 0.7, true) end
         if line.hasItems then
-          tip:AddLine(line.expanded and "Click to hide the items." or "Click to show the items.", 0.5, 0.8, 1)
+          tip:AddLine(line.expanded and L("Click to hide the items.") or L("Click to show the items."), 0.5, 0.8, 1)
         end
       end
       tip:Show()
@@ -717,10 +815,10 @@ local function makeList(parent, name, x, y, right, bottom)
       elseif kind == "item" then
         local label, itemIcon = itemText(line.itemID)
         local counts = {}
-        if line.n > 0 then counts[#counts + 1] = line.n .. " sold" end
-        if (line.held or 0) > 0 then counts[#counts + 1] = line.held .. " held" end
-        if (line.listed or 0) > 0 then counts[#counts + 1] = line.listed .. " listed" end
-        text = label .. " |cffaaaaaa" .. table.concat(counts, " · ") .. "|r"
+        if line.n > 0 then counts[#counts + 1] = L("{n} sold", { n = line.n }) end
+        if (line.held or 0) > 0 then counts[#counts + 1] = L("{n} held", { n = line.held }) end
+        if (line.listed or 0) > 0 then counts[#counts + 1] = L("{n} listed", { n = line.listed }) end
+        text = label .. " |cffaaaaaa" .. table.concat(counts, L(" · ")) .. "|r"
         icon = itemIcon
       elseif kind == "row" then
         icon = line.icon
@@ -917,14 +1015,14 @@ function UI.ZoneName(z, names)
     if own then return own end
     local theirs = type(names) == "table" and names[-z]
     if type(theirs) == "string" and theirs ~= "" then return theirs end
-    return "Unknown zone"
+    return L("Unknown zone")
   end
   local cmap = ns.Events.api.C_Map
-  if z == 0 or type(cmap) ~= "table" then return "Unknown zone" end
+  if z == 0 or type(cmap) ~= "table" then return L("Unknown zone") end
   local info = ns.Events.ask(cmap.GetMapInfo, z)
   local name = type(info) == "table" and info.name
   if type(name) == "string" and name ~= "" then return name end
-  return "Unknown zone"
+  return L("Unknown zone")
 end
 
 -- A range, a tab or a who choice. History and every all-time tab (Records, Board) ignore an open
@@ -957,19 +1055,25 @@ function UI.ShowTab(tab, range, label)
   UI.Refresh()
 end
 
--- A row of plain buttons; the current one stays lit.
-local function buttonRow(parent, items, x, y, w, field)
+-- A row of plain buttons; the current one stays lit. Their widths and places come from placeRanges.
+local function buttonRow(parent, keys, labelOf, field)
   local out = {}
-  for i, it in ipairs(items) do
+  for i, key in ipairs(keys) do
     local b = _G.CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
-    b:SetSize(w, 22)
-    b:SetPoint("TOPLEFT", x + (i - 1) * (w + 4), y)
-    b:SetText(it[2])
-    b:SetScript("OnClick", function() saveChoice(field, it[1]) end)
-    b.value = it[1]
+    b:SetSize(RANGE_W, 22)
+    b:SetText(labelOf(key))
+    b:SetScript("OnClick", function() saveChoice(field, key) end)
+    b.value = key
     out[i] = b
   end
   return out
+end
+
+-- A button no narrower than minWidth and wide enough for its label, with 24 px around the text. A
+-- client that cannot say how wide the label is keeps minWidth.
+function UI.FitWidth(button, minWidth)
+  local text = button.GetTextWidth and button:GetTextWidth()
+  button:SetWidth(math.max(minWidth, (tonumber(text) or 0) + 24))
 end
 
 -- The bottom tab bar's template, by client (a missing template makes CreateFrame error, so no
@@ -1004,9 +1108,10 @@ local function buildTabBar(f)
   for i, t in ipairs(TABS) do
     local b = _G.CreateFrame("Button", "CofferFrameTab" .. i, f, template)
     b:SetID(i)
-    b:SetText(t.label)
+    b:SetText(tabText(t.label))
     if plain then
       b:SetSize(90, 22)
+      UI.FitWidth(b, 90)
       b.natural = b:GetWidth()
     end
     if i == 1 then
@@ -1116,9 +1221,46 @@ local function setBounds(f, minW, maxW, maxH)
   if f.SetMaxResize and maxW and maxH then f:SetMaxResize(maxW, maxH) end
 end
 
--- The window's narrowest width: SIZE.minW, or wider where its tabs need it.
+-- The window's narrowest width: SIZE.minW, or wider where its tabs or the buttons along its top need it.
 local function minWidth(f)
-  return math.max(SIZE.minW, f.tabMinW or 0)
+  return math.max(SIZE.minW, f.tabMinW or 0, f.topMinW or 0)
+end
+UI.MinWidth = minWidth
+
+-- Sizes the buttons to their labels (never under today's widths) and lays out the top row: the range
+-- buttons side by side, or the Back button, the run name's label and box and the Save name button.
+-- f.topMinW is the width that row needs for both. Called when the window is built and each time it
+-- shows (a label may not have been measurable before).
+local function fitButtons(f)
+  local x = 12
+  for _, b in ipairs(f.tabs) do
+    UI.FitWidth(b, RANGE_W)
+    b:ClearAllPoints()
+    b:SetPoint("TOPLEFT", x, -28)
+    x = x + b:GetWidth() + RANGE_GAP
+  end
+  -- The character picker is as wide as the wider of its two fixed labels.
+  local whoW = 160
+  for _, who in ipairs({ "me", "all" }) do
+    f.who:SetText(whoLabel(who))
+    UI.FitWidth(f.who, 160)
+    whoW = math.max(whoW, f.who:GetWidth())
+  end
+  f.who:SetText(whoLabel(cur.who))
+  UI.FitWidth(f.who, 160)
+  local rangesNeed = x - RANGE_GAP + 8 + whoW + 14
+  UI.FitWidth(f.back, 72)
+  local labelX = 12 + f.back:GetWidth() + 8
+  f.runLabel:ClearAllPoints()
+  f.runLabel:SetPoint("TOPLEFT", labelX, -33)
+  local nameX = math.max(172, labelX + (tonumber(f.runLabel:GetStringWidth()) or 0) + 8)
+  f.runName:ClearAllPoints()
+  f.runName:SetPoint("TOPLEFT", nameX, -28)
+  UI.FitWidth(f.saveName, 104)
+  f.saveName:ClearAllPoints()
+  f.saveName:SetPoint("LEFT", f.runName, "RIGHT", 8, 0)
+  if rawget(f, "report") then UI.FitWidth(f.report, 110) end  -- made after the first call
+  f.topMinW = math.ceil(math.max(rangesNeed, nameX + 190 + 8 + f.saveName:GetWidth() + 14))
 end
 
 -- Measures a templated client's tabs, sets the narrowest width a drag stops at, and widens a window
@@ -1126,6 +1268,7 @@ end
 -- window is built and each time it shows, never from OnSizeChanged (a width set there resizes the
 -- window again). Returns true when it widened the window.
 local function holdTabs(f)
+  fitButtons(f)
   if f.tabTemplated then sizeTabs(f) end
   local minW = minWidth(f)
   local maxW, maxH = screenSize()
@@ -1195,14 +1338,14 @@ local function build()
   gear:SetScript("OnClick", function() if ns.Options then ns.Options.Open() end end)
   gear:SetScript("OnEnter", function(self)
     _G.GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    _G.GameTooltip:SetText("Settings")
+    _G.GameTooltip:SetText(L("Settings"))
     _G.GameTooltip:Show()
   end)
   gear:SetScript("OnLeave", function() _G.GameTooltip:Hide() end)
   f.gear = gear
 
   -- Range buttons and the character picker along the top.
-  f.tabs = buttonRow(f, RANGES, 12, -28, 78, "range")
+  f.tabs = buttonRow(f, RANGES, rangeLabel, "range")
   local who = _G.CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
   who:SetSize(160, 22)
   who:SetPoint("TOPRIGHT", -14, -28)
@@ -1211,7 +1354,7 @@ local function build()
 
   f.runLabel = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
   f.runLabel:SetPoint("TOPLEFT", 92, -33)
-  f.runLabel:SetText("Run name")
+  f.runLabel:SetText(L("Run name"))
   local name = _G.CreateFrame("EditBox", nil, f, "InputBoxTemplate")
   name:SetSize(190, 22)
   name:SetPoint("TOPLEFT", 172, -28)
@@ -1224,7 +1367,7 @@ local function build()
   local save = _G.CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
   save:SetSize(104, 22)
   save:SetPoint("LEFT", name, "RIGHT", 8, 0)
-  save:SetText("Save name")
+  save:SetText(L("Save name"))
   local function saveName()
     local run = db().sessions[cur.sessionID]
     if not run then return end
@@ -1240,7 +1383,7 @@ local function build()
   f.back = _G.CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
   f.back:SetSize(72, 22)
   f.back:SetPoint("TOPLEFT", 12, -28)
-  f.back:SetText("< Back")
+  f.back:SetText(L("< Back"))
   f.back:SetScript("OnClick", function()
     local from = cur.from or "history"
     cur.from = nil
@@ -1261,7 +1404,7 @@ local function build()
 
   -- Summary cards.
   f.cards = {}
-  for _, c in ipairs({ { "earned", "EARNED" }, { "spent", "SPENT" }, { "net", "CASH NET" }, { "perHour", "PER HOUR" } }) do
+  for _, c in ipairs({ { "earned", L("EARNED") }, { "spent", L("SPENT") }, { "net", L("CASH NET") }, { "perHour", L("PER HOUR") } }) do
     f.cards[c[1]] = makeCard(body, c[1], c[2], 0, -58, 1, 46)
   end
   f.sub = body:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
@@ -1285,7 +1428,8 @@ local function build()
   local report = _G.CreateFrame("Button", nil, body, "UIPanelButtonTemplate")
   report:SetSize(110, 18)
   report:SetPoint("BOTTOMRIGHT", -24, 12)
-  report:SetText("Report a problem")
+  report:SetText(L("Report a problem"))
+  UI.FitWidth(report, 110)
   report:SetScript("OnClick", function() ns.Events.ReportProblem() end)
   f.report = report
 
@@ -1343,7 +1487,7 @@ local function build()
 end
 
 local function dateText(t)
-  return ns.Date("%b %d %H:%M", t)
+  return ns.Date(L("%b %d %H:%M"), t)
 end
 
 local function setCard(card, text, r, g, b)
@@ -1368,7 +1512,8 @@ function UI.Refresh()
   local v = ns.Query.View(d, { range = range, char = char, sessionID = cur.sessionID, now = now,
                                price = ns.Prices and ns.Prices.Value })
   if at then
-    setTitle(f, "Coffer · " .. at.label .. " · " .. (char and (char:match("^[^-]+") or char) or "All characters"))
+    setTitle(f, L("Coffer · {label} · {who}",
+      { label = at.label, who = char and (char:match("^[^-]+") or char) or whoLabel("all") }))
     f.runLabel:Hide()
     f.runName:ClearFocus()
     f.runName:Hide()
@@ -1376,7 +1521,7 @@ function UI.Refresh()
     f.back:Show()
     f.who:Hide()
   elseif run then
-    setTitle(f, "Coffer · " .. ns.StartText(run) .. " · " .. run.char)
+    setTitle(f, L("Coffer · {start} · {char}", { start = ns.StartText(run), char = run.char }))
     f.runLabel:Show()
     if not f.runName:HasFocus() then f.runName:SetText(run.name or "") end
     f.runName:Show()
@@ -1407,6 +1552,7 @@ function UI.Refresh()
     end
   end
   f.who:SetText(whoLabel(cur.who))
+  UI.FitWidth(f.who, 160)
 
   local c = UI.Cards(v)
   setCard(f.cards.earned, UI.Coin(c.earned))
@@ -1422,8 +1568,8 @@ function UI.Refresh()
     setCard(net, UI.Coin(0))
     net.strip:SetColorTexture(0.5, 0.5, 0.5, 0.9)
   end
-  if c.perHour then setCard(f.cards.perHour, UI.Coin(c.perHour)) else setCard(f.cards.perHour, "n/a", 0.5, 0.5, 0.5) end
-  f.sub:SetText(v.sharedArchive and "Older shared days appear only under All characters." or UI.SubLine(v))
+  if c.perHour then setCard(f.cards.perHour, UI.Coin(c.perHour)) else setCard(f.cards.perHour, L("n/a"), 0.5, 0.5, 0.5) end
+  f.sub:SetText(v.sharedArchive and L("Older shared days appear only under All characters.") or UI.SubLine(v))
 
   local lines
   local ctx = { db = d, char = char, range = range, now = now, sessionID = cur.sessionID, view = v, state = cur }
@@ -1437,7 +1583,7 @@ function UI.Refresh()
       panel = _G.CreateFrame("Frame", nil, f.body)
       panel:SetPoint("TOPLEFT", 12, -128)
       panel:SetPoint("BOTTOMRIGHT", -12, 32)
-      panel.emptyText = def.empty
+      panel.emptyText = tabText(def.empty)
       -- Its width and height before the first layout, when a client can report 0: the window's
       -- (which the body fills, and which has a size of its own) less the insets above.
       panel.FallbackSize = function() return f:GetWidth() - 24, f:GetHeight() - 160 end
@@ -1452,10 +1598,10 @@ function UI.Refresh()
   f.list.scroll:Show()
   if def.lines then
     lines = def.lines(ctx)
-    if #lines == 0 then lines = { { text = def.empty or "" } } end
+    if #lines == 0 then lines = { { text = tabText(def.empty) or "" } } end
   elseif cur.tab == "spent" then
     lines = UI.Bars(UI.SpentLines(v, cur.expanded))
-    if #lines == 0 then lines = { { text = "Nothing spent." } } end
+    if #lines == 0 then lines = { { text = L("Nothing spent.") } } end
   elseif cur.tab == "history" then
     lines = {}
     for _, s in ipairs(ns.Query.Sessions(d, char, PAST, range, now)) do
@@ -1463,10 +1609,10 @@ function UI.Refresh()
       s.name, s.startLabel = run.name, run.startLabel
       lines[#lines + 1] = UI.HistoryLine(s, char == nil, dateText)
     end
-    if #lines == 0 then lines = { { text = "No sessions yet." } } else table.insert(lines, 1, UI.HistoryHeader()) end
+    if #lines == 0 then lines = { { text = L("No sessions yet.") } } else table.insert(lines, 1, UI.HistoryHeader()) end
   else
     lines = UI.Bars(UI.Lines(v, cur.expanded))
-    if #lines == 0 then lines = { { text = "Nothing earned yet." } } end
+    if #lines == 0 then lines = { { text = L("Nothing earned yet.") } } end
   end
   f.list:Show(lines)
 end
@@ -1506,13 +1652,15 @@ function _G.Coffer_OnCompartmentClick(_, button) UI.Click(button) end
 function UI.ButtonLines(view)
   local c = UI.Cards(view)
   local out = {
-    { "Earned", UI.Coin(c.earned) },
-    { "Cash net", (c.net > 0 and "+" or c.net < 0 and "-" or "") .. UI.Coin(math.abs(c.net)) },
-    { "Per hour", c.perHour and UI.Coin(c.perHour) or "n/a" },
+    { L("Earned"), UI.Coin(c.earned) },
+    { L("Cash net"), (c.net > 0 and "+" or c.net < 0 and "-" or "") .. UI.Coin(math.abs(c.net)) },
+    { L("Per hour"), c.perHour and UI.Coin(c.perHour) or L("n/a") },
   }
   local top = mergeRows(view.earned)[1]
-  if top and top.copper > 0 then out[#out + 1] = { "Best: " .. Labels.Origin(top.origin), UI.Coin(top.copper) } end
-  if (view.unsoldValue or 0) > 0 then out[#out + 1] = { "Unsold (est.)", "~" .. UI.Coin(view.unsoldValue) } end
+  if top and top.copper > 0 then
+    out[#out + 1] = { L("Best: {origin}", { origin = Labels.Origin(top.origin) }), UI.Coin(top.copper) }
+  end
+  if (view.unsoldValue or 0) > 0 then out[#out + 1] = { L("Unsold (est.)"), "~" .. UI.Coin(view.unsoldValue) } end
   return out
 end
 
@@ -1537,12 +1685,12 @@ function UI.SetupMinimap()
       tip:AddLine("Coffer")
       local data = db()
       if data and ns.Query then
-        tip:AddLine("This session", 1, 0.82, 0)
+        tip:AddLine(L("This session"), 1, 0.82, 0)
         local v = ns.Query.View(data, { range = "session", char = me(), price = ns.Prices and ns.Prices.Value })
         for _, l in ipairs(UI.ButtonLines(v)) do tip:AddDoubleLine(l[1], l[2], 0.8, 0.8, 0.8, 1, 1, 1) end
       end
-      tip:AddLine(settingsAvailable() and "Click to open or close the window. Right-click for settings."
-                  or "Click to open or close the window.", 0.5, 0.8, 1)
+      tip:AddLine(settingsAvailable() and L("Click to open or close the window. Right-click for settings.")
+                  or L("Click to open or close the window."), 0.5, 0.8, 1)
     end,
   })
   Icon:Register("Coffer", UI.broker, d.minimap)

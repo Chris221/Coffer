@@ -28,6 +28,7 @@ local FILES = {
   "test_options",
   "test_clock",
   "test_clients",
+  "test_marked",
 }
 
 local tests = {}

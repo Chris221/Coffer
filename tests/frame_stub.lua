@@ -79,6 +79,10 @@ local function frameStub()
   f.Enable = function(self) self.disabled = false end
   f.SetText = function(self, t) self.text = t end
   f.GetText = function(self) return self.text end
+  -- A button's label width, the same rule as GetStringWidth: 6 pixels a character, colour codes aside
+  f.GetTextWidth = function(self)
+    return #((self.text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) * 6
+  end
   f.GetPoint = function() return "CENTER", nil, "CENTER", 0, 0 end
   f.StartMoving = function() end
   f.Inset = false  -- the template part; absent here
