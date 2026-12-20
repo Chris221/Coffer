@@ -1008,21 +1008,23 @@ end
 
 -- A zone's name from the game: an instance's saved name for a negative zone (E.Zone), else the
 -- map's; Unknown zone for zone 0 or a place it can't name. `names` is another player's { [instance] = name }:
--- the name that player sent, when this save has none.
-function UI.ZoneName(z, names)
+-- the name that player sent, when this save has none. `fallback` is the text for an unknown zone when
+-- it must not be looked up (the probe's lines stay English).
+function UI.ZoneName(z, names, fallback)
+  local function unknown() return fallback or L("Unknown zone") end
   if type(z) == "number" and z < 0 then
     local own = ns.Events.InstanceName(-z)
     if own then return own end
     local theirs = type(names) == "table" and names[-z]
     if type(theirs) == "string" and theirs ~= "" then return theirs end
-    return L("Unknown zone")
+    return unknown()
   end
   local cmap = ns.Events.api.C_Map
-  if z == 0 or type(cmap) ~= "table" then return L("Unknown zone") end
+  if z == 0 or type(cmap) ~= "table" then return unknown() end
   local info = ns.Events.ask(cmap.GetMapInfo, z)
   local name = type(info) == "table" and info.name
   if type(name) == "string" and name ~= "" then return name end
-  return L("Unknown zone")
+  return unknown()
 end
 
 -- A range, a tab or a who choice. History and every all-time tab (Records, Board) ignore an open

@@ -19,6 +19,12 @@ The junction points at this checkout, so whichever branch is checked out is what
 
 The game runs Lua 5.1. `.github/workflows/tests.yml` runs the suite on Lua 5.4 and 5.1 for every push to `main` and every pull request, so both addon code and tests must stay valid Lua 5.1 (no `//`, `<<`, `&`, `goto`, `table.unpack` or `read("a")`).
 
+## Text
+
+Every line a player sees goes through `ns.L` (`ns.Ln` for a count). The key is the English sentence, written out in full at the call, never a variable; anything that varies is a named blank in braces, filled by `L` itself: `L("{zone} is unknown", { zone = name })`. One sentence is one line, so a translator can reorder it. Never build a sentence from pieces, and never look text up while a file loads: build it when it is shown. `tests/test_marked.lua` runs each screen with every looked-up line wrapped in a mark and fails on any English left outside one.
+
+These stay English, not through `L`: the probe's lines, the bug report's contents, `/coffer board check | echo | fake` and their output, slash command words, and anything saved or sent to another player.
+
 ## Release
 
 1. On a `release/<version>` branch, bump `## Version:` in `Coffer/Coffer.toc` and in `package.json`, and add a `### Changes in <version>` section to `CHANGELOG.md`. Open a pull request and merge it to `main`.

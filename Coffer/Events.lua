@@ -10,6 +10,7 @@ local E = { api = _G, handlers = {}, hooks = {} }
 ns.Events = E
 local handlers, hooks = E.handlers, E.hooks
 local unpack = unpack or table.unpack
+local L = ns.L
 
 local PREFIX = "|cffffd100Coffer probe:|r"
 -- Raised from 300 for in-game testing of the leaderboard (a saved line for every pickup's farming
@@ -141,7 +142,7 @@ E.probe = probe
 -- The probe has come on (switched on, or back on at a login or reload): say so once, and save which
 -- character and client the lines after it come from.
 local function probeOn()
-  say("Coffer probe: on")
+  say(L("Coffer probe: on"))
   local interface = tonumber((select(4, ask(E.api.GetBuildInfo))))
   probe(string.format("on: %s (%s)", state.charKey or "?", ns.Report.Client(interface)), true)
 end
@@ -624,7 +625,7 @@ end
 local function zoneName(z)
   if not z or z == 0 then return "?" end
   local UI = ns.UI
-  if type(UI) == "table" and type(UI.ZoneName) == "function" then return UI.ZoneName(z) end
+  if type(UI) == "table" and type(UI.ZoneName) == "function" then return UI.ZoneName(z, nil, "Unknown zone") end
   if z < 0 then return E.InstanceName(-z) or "?" end
   local cmap = E.api.C_Map
   local info = type(cmap) == "table" and ask(cmap.GetMapInfo, z)
@@ -883,7 +884,7 @@ function E.ReportProblem()
     registerContext()
     if pcall(s.ReportProblem, "Coffer") then return end
   end
-  say("Coffer: to report a problem, install or update Snag. It makes a report to paste at bugs.chrissiena.com.")
+  say(L("Coffer: to report a problem, install or update Snag. It makes a report to paste at bugs.chrissiena.com."))
 end
 
 -- Windows a loading screen always ends; a lost close event must not file later spending there.
@@ -1155,7 +1156,7 @@ function commands.probe(rest)
   state.probe = not state.probe
   local d = db()
   if d then d.probeOn = state.probe end
-  if state.probe then probeOn() else say("Coffer probe: off") end
+  if state.probe then probeOn() else say(L("Coffer probe: off")) end
   ns.Bags.ProbeContainers("probe on") -- the login one came before the probe could be on
 end
 
@@ -1167,20 +1168,25 @@ local BOARD_HELP = {
 }
 E.BOARD_HELP = BOARD_HELP
 
-local HELP = {
-  "|cffffd100Coffer|r commands:",
-  "  /coffer - show or hide the window",
-  "  /coffer alt add <Name[-Realm]> - count gold moved to this character as a transfer",
-  "  /coffer alt remove <Name[-Realm]> - forget an alt",
-  "  /coffer alt list - list known alts",
-  "  /coffer reset ui - put the window back in the middle",
-  "  /coffer minimap - show or hide the minimap button",
-  "  /coffer settings - open Coffer's settings (also options, config)",
-  "  /coffer bug - report something Coffer got wrong (needs Snag)",
-  "  /coffer probe [dump] - debug output for loot and money events (stays on until turned off)",
-  BOARD_HELP[1], BOARD_HELP[2], BOARD_HELP[3],
-  "  /coffer help - this list",
-}
+-- The command list, built when shown (a lookup at load would freeze it in English). Each command sits
+-- in a blank; the board's three test lines stay English.
+local function helpLines()
+  return {
+    L("{addon} commands:", { addon = "|cffffd100Coffer|r" }),
+    "  " .. L("{cmd} - show or hide the window", { cmd = "/coffer" }),
+    "  " .. L("{cmd} - count gold moved to this character as a transfer", { cmd = "/coffer alt add <Name[-Realm]>" }),
+    "  " .. L("{cmd} - forget an alt", { cmd = "/coffer alt remove <Name[-Realm]>" }),
+    "  " .. L("{cmd} - list known alts", { cmd = "/coffer alt list" }),
+    "  " .. L("{cmd} - put the window back in the middle", { cmd = "/coffer reset ui" }),
+    "  " .. L("{cmd} - show or hide the minimap button", { cmd = "/coffer minimap" }),
+    "  " .. L("{cmd} - open Coffer's settings (also {others})", { cmd = "/coffer settings", others = "options, config" }),
+    "  " .. L("{cmd} - report something Coffer got wrong (needs Snag)", { cmd = "/coffer bug" }),
+    "  " .. L("{cmd} - debug output for loot and money events (stays on until turned off)", { cmd = "/coffer probe [dump]" }),
+    BOARD_HELP[1], BOARD_HELP[2], BOARD_HELP[3],
+    "  " .. L("{cmd} - this list", { cmd = "/coffer help" }),
+  }
+end
+E.HELP = helpLines
 
 function commands.bug()
   E.ReportProblem()
@@ -1188,20 +1194,20 @@ end
 
 function commands.minimap()
   local shown = ns.UI and ns.UI.ToggleMinimapButton and ns.UI.ToggleMinimapButton()
-  if shown == nil then say("Coffer: the minimap button is not available.") return end
-  say("Coffer: minimap button " .. (shown and "shown" or "hidden") .. ".")
+  if shown == nil then say(L("Coffer: the minimap button is not available.")) return end
+  say(shown and L("Coffer: minimap button shown.") or L("Coffer: minimap button hidden."))
 end
 
 local function openSettings()
   if ns.Options and ns.Options.Open then ns.Options.Open()
-  else say("Coffer: settings aren't available on this client.") end
+  else say(L("Coffer: settings aren't available on this client.")) end
 end
 commands.settings = openSettings
 commands.options = openSettings
 commands.config = openSettings
 
 function commands.help()
-  for _, line in ipairs(HELP) do say(line) end
+  for _, line in ipairs(helpLines()) do say(line) end
 end
 
 -- The window lives in UI.lua (loaded before this file); looked up at call time.
@@ -1216,21 +1222,21 @@ function commands.alt(rest)
   sub = (sub or ""):lower()
   if sub == "add" then
     local key = ns.Alts.Add(d, arg, state.realm)
-    if key then say("Coffer: " .. key .. " added to your alts.")
-    else say("Coffer: usage /coffer alt add <Name[-Realm]>") end
+    if key then say(L("Coffer: {name} added to your alts.", { name = key }))
+    else say(L("Coffer: usage {cmd}", { cmd = "/coffer alt add <Name[-Realm]>" })) end
   elseif sub == "remove" then
     if arg == "" then
-      say("Coffer: usage /coffer alt remove <Name[-Realm]>")
+      say(L("Coffer: usage {cmd}", { cmd = "/coffer alt remove <Name[-Realm]>" }))
     elseif ns.Alts.Remove(d, arg, state.realm) then
-      say("Coffer: " .. (ns.Alts.Key(arg, state.realm) or arg) .. " removed from your alts.")
+      say(L("Coffer: {name} removed from your alts.", { name = ns.Alts.Key(arg, state.realm) or arg }))
     else
-      say("Coffer: " .. arg .. " is not on your alt list.")
+      say(L("Coffer: {name} is not on your alt list.", { name = arg }))
     end
   elseif sub == "list" then
     local keys = {}
     for key in pairs(d.alts) do keys[#keys + 1] = key end
     table.sort(keys)
-    say(string.format("Coffer: %d alt(s): %s", #keys, #keys > 0 and table.concat(keys, ", ") or "none"))
+    say(L("Coffer: {n} alt(s): {list}", { n = #keys, list = #keys > 0 and table.concat(keys, L(", ")) or L("none") }))
   else
     commands.help()
   end
@@ -1241,7 +1247,7 @@ function E.ResetWindow()
   local d = db()
   if d then d.ui = nil end
   if ns.UI and ns.UI.Reset then ns.UI.Reset() end
-  say("Coffer: window size and position reset.")
+  say(L("Coffer: window size and position reset."))
 end
 
 function commands.reset(rest)

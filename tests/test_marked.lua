@@ -807,3 +807,82 @@ test("marked: the reset popup", function()
     marked.check({ dlg.text, dlg.button1, dlg.button2 }, SETTINGS_ALLOW)
   end)
 end)
+
+-- Chat: what each slash command and chat line says, captured as it is said. The probe, the board test
+-- commands and their lines stay English (they are not looked up), so they are not part of this run.
+local CHAT_ALLOW = { "Mainy-Realm", "Mainy", "Twinky-Realm", "Twinky", "Realm", "Nobody", "Argent Dawn", "Foo",
+                     "A buyer has been found for your auction of", "Silverleaf", "Bloodpike" }
+
+local function chatWorld()
+  local w = new_world({ money = 1000 })
+  w:login()
+  local said = {}
+  w.api.DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) said[#said + 1] = m end }
+  marked.on(w.ns)
+  return w, said
+end
+
+test("marked: chat", function()
+  local w, said = chatWorld()
+  local E = w.ns.Events
+  for _, cmd in ipairs({ "help", "bogus", "alt add twinky", "alt add", "alt remove Twinky", "alt remove",
+                         "alt remove Nobody", "alt add Foo-Argent Dawn", "alt list", "reset", "reset ui",
+                         "minimap", "bug", "settings" }) do
+    E.Slash(cmd)
+  end
+  -- the minimap button: shown, hidden, and a client without one
+  w.ns.UI = { ToggleMinimapButton = function() return true end }
+  E.Slash("minimap")
+  w.ns.UI = { ToggleMinimapButton = function() return false end }
+  E.Slash("minimap")
+  -- no alts at all
+  for k in pairs(w:db().alts) do w:db().alts[k] = nil end
+  E.Slash("alt list")
+  local text = table.concat(said, "\n")
+  for _, want in ipairs({ "«Coffer: Twinky-Realm added to your alts.»", "«Coffer: Twinky-Realm removed from your alts.»",
+                          "«Coffer: Nobody is not on your alt list.»", "«Coffer: window size and position reset.»",
+                          "«Coffer: the minimap button is not available.»", "«Coffer: minimap button shown.»",
+                          "«Coffer: minimap button hidden.»", "«Coffer: settings aren't available on this client.»",
+                          "«Coffer: to report a problem, install or update Snag. It makes a report to paste at bugs.chrissiena.com.»",
+                          "«Coffer: 0 alt(s): «none»»" }) do
+    truthy(text:find(want, 1, true), "chat says " .. want .. " in " .. text)
+  end
+  truthy(text:find("«Coffer: usage {cmd}", 1, true) == nil, "no blank left unfilled")
+  truthy(text:find("{", 1, true) == nil, "no blank left unfilled in " .. text)
+  marked.check(said, CHAT_ALLOW)
+  -- the settings page's own chat lines
+  settingsWorld({ InCombatLockdown = function() return true end }, function(sw)
+    local lines = {}
+    sw.api.DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) lines[#lines + 1] = m end }
+    eq(sw.ns.Options.Open(), false)
+    sw.ns.Options.mode = nil
+    _G.InCombatLockdown = function() return false end
+    eq(sw.ns.Options.Open(), false)
+    eq(lines, { "«Coffer: settings can't open in combat.»", "«Coffer: settings aren't available on this client.»" })
+    marked.check(lines, CHAT_ALLOW)
+  end)
+end)
+
+test("marked: the auction-sold line", function()
+  local w = chatWorld()
+  local SOLD = "A buyer has been found for your auction of %s."
+  w.api.ERR_AUCTION_SOLD_S = SOLD
+  w:add(765, 10)
+  w:add(13057, 1)
+  w:fire("AUCTION_HOUSE_SHOW")
+  w.hooks.PostCommodity({ id = 765 }, 1, 10, 4200)
+  w:fire("AUCTION_HOUSE_AUCTION_CREATED", 1)
+  w.hooks.PostCommodity({ id = 765 }, 1, 10, 3800)
+  w:fire("AUCTION_HOUSE_AUCTION_CREATED", 2)
+  w.hooks.PostItem({ id = 13057 }, 1, 1, 50000, 123456)
+  w:fire("AUCTION_HOUSE_AUCTION_CREATED", 3)
+  w:fire("AUCTION_HOUSE_CLOSED")
+  local out = {}
+  for _, name in ipairs({ "Silverleaf", "Bloodpike" }) do
+    local _, msg = w.ns.Events.SystemFilter(nil, "CHAT_MSG_SYSTEM", SOLD:format(name))
+    out[#out + 1] = msg
+  end
+  eq(out[1], SOLD:format("Silverleaf") .. " «(listed at «38s to 42s» each)»")
+  eq(out[2], SOLD:format("Bloodpike") .. " «(listed at 12g 34s 56c)»")
+  marked.check(out, CHAT_ALLOW)
+end)

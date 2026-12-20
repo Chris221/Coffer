@@ -533,11 +533,11 @@ end
 function Options.Open()
   local combat = _G.InCombatLockdown
   if combat and combat() then
-    ns.Events.Say("Coffer: settings can't open in combat.")
+    ns.Events.Say(L("Coffer: settings can't open in combat."))
     return false
   end
   if not Options.Available() then
-    ns.Events.Say("Coffer: settings aren't available on this client.")
+    ns.Events.Say(L("Coffer: settings aren't available on this client."))
     return false
   end
   if Options.mode == "settings" then
