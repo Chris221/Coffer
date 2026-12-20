@@ -581,3 +581,85 @@ test("panel: the delete dialog says your other characters' sales stay, older one
     truthy(text:find("alt list", 1, true), "alt list")
   end)
 end)
+
+-- The sharing box, who gets it, and hidden players.
+local function enableRecording(f) f.SetEnabled = function(self, v) self.enabled = v end end
+
+local SHARE_LINE = "Sends your characters' class, level and 30-day time and gold for each farming activity and "
+  .. "zone to your guild and online friends who use Coffer. Never your gold, your items or your alts' names."
+local TRIAL = "Trial and Veteran accounts can't send addon messages, so this account can't share."
+
+local function click(box, state)
+  box.GetChecked = function() return state end
+  box.scripts.OnClick(box)
+end
+
+test("options: the sharing box shows and toggles sharing, and the route boxes follow it", function()
+  pageWorld({ onFrame = enableRecording }, function(w)
+    local O = w.ns.Options
+    O.panel:Show()
+    eq(O.shareCheck.Text.text, "Share my farming rates on the leaderboard")
+    eq(O.shareLine.text, SHARE_LINE)
+    eq(O.shareCheck.checked, false)
+    eq(O.shareCheck.enabled, true)
+    local want = { guild = "With my guild", friends = "With my friends", bnet = "With my Battle.net friends" }
+    for kind, text in pairs(want) do
+      local box = O.routeChecks[kind]
+      eq(box.Text.text, text)
+      eq(box.checked, true, kind .. " shows Comm.Route")
+      eq(box.enabled, false, kind .. " is greyed while sharing is off")
+    end
+    click(O.shareCheck, true)
+    eq(w:db().settings.share, true)
+    eq(O.shareCheck.checked, true)
+    for kind in pairs(want) do eq(O.routeChecks[kind].enabled, true) end
+    click(O.routeChecks.friends, false)
+    eq(w:db().settings.shareFriends, false)
+    eq(O.routeChecks.friends.checked, false)
+    eq(w.ns.Comm.Route("friends"), false)
+    click(O.routeChecks.bnet, false)
+    eq(w:db().settings.shareBnet, false)
+    click(O.shareCheck, false)
+    eq(w:db().settings.share, false)
+    eq(O.shareCheck.checked, false)
+    eq(O.routeChecks.friends.checked, false, "a route keeps its saved value while sharing is off")
+    eq(O.routeChecks.guild.enabled, false)
+  end)
+end)
+
+test("options: on a trial account the sharing box is disabled and the line says why", function()
+  pageWorld({ onFrame = enableRecording }, function(w)
+    w.api.IsTrialAccount = function() return true end
+    local O = w.ns.Options
+    O.panel:Show()
+    eq(O.shareCheck.enabled, false)
+    eq(O.shareCheck.checked, false)
+    eq(O.shareLine.text, TRIAL)
+    eq(O.routeChecks.guild.enabled, false)
+    click(O.shareCheck, true)
+    eq(w:db().settings.share, nil)
+    eq(O.shareCheck.checked, false)
+    w.api.IsTrialAccount = function() return false end
+    O.RefreshPanel()
+    eq(O.shareCheck.enabled, true)
+    eq(O.shareLine.text, SHARE_LINE)
+  end)
+end)
+
+test("options: hidden players are counted and shown again", function()
+  pageWorld({ onFrame = enableRecording }, function(w)
+    local O = w.ns.Options
+    O.panel:Show()
+    eq(O.hiddenLabel.text, "Hidden players: 0")
+    eq(O.hiddenButton.text, "Show them again")
+    eq(O.hiddenButton.enabled, false)
+    w:db().hidden = { AbCdEfGh12 = "Bob", ZyXwVuTs98 = "Cy" }
+    O.RefreshPanel()
+    eq(O.hiddenLabel.text, "Hidden players: 2")
+    eq(O.hiddenButton.enabled, true)
+    O.hiddenButton.scripts.OnClick(O.hiddenButton)
+    eq(w.ns.Share.HiddenCount(w:db()), 0)
+    eq(O.hiddenLabel.text, "Hidden players: 0")
+    eq(O.hiddenButton.enabled, false)
+  end)
+end)

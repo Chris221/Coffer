@@ -40,24 +40,92 @@ local function stripped(text)
   return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
 end
 
--- Hover a line: every zone of that activity with its rate and time, most time first.
+-- Hover a line: every zone of that activity with its rate and time, most time first. Another player's
+-- zones are named with the names that player sent; their line ends with when they were last heard.
 local function zoneTip(row)
   return function(tooltip, line)
+    local e = row.entry
     tooltip:SetText(stripped(line.text))
     for _, z in ipairs(row.zones) do
-      tooltip:AddLine(UI.ZoneName(z.zone) .. "  " .. UI.Coin(z.perHour) .. "/h  " .. UI.Duration(z.sec), 0.8, 0.8, 0.8)
+      tooltip:AddLine(UI.ZoneName(z.zone, e.names) .. "  " .. UI.Coin(z.perHour) .. "/h  " .. UI.Duration(z.sec),
+                      0.8, 0.8, 0.8)
+    end
+    if not e.you and type(e.heard) == "number" then
+      tooltip:AddLine("Last heard " .. ns.Date("%b %d %H:%M", e.heard), 0.8, 0.8, 0.8)
     end
   end
 end
 
-local function rankedLine(n, row)
+-- "  1 day ago" / "  N days ago" for a player last heard before today, else "".
+local function ago(heard, now)
+  if type(heard) ~= "number" then return "" end
+  local days = ns.Records.Serial(ns.DayKey(now)) - ns.Records.Serial(ns.DayKey(heard))
+  if days < 1 then return "" end
+  return days == 1 and "  1 day ago" or ("  " .. days .. " days ago")
+end
+
+-- The player behind a line: "Bob" for "Bob", "alt of Bob" and "Bob (echo)".
+local function playerName(e)
+  return (e.name:gsub("^alt of ", ""):gsub(" %(echo%)$", ""))
+end
+
+-- Right-click another player's line: Hide that player (all their lines), kept in db.hidden.
+local function hideMenu(db, e)
+  local name = playerName(e)
+  return function(_, row)
+    UI.OpenMenu(row, name, { { text = "Hide " .. name, pick = function()
+      ns.Share.Hide(db, e.peer, name)
+      if ns.Options and ns.Options.RefreshPanel then ns.Options.RefreshPanel() end
+    end } })
+  end
+end
+
+local function rankedLine(db, now, n, row)
   local e = row.entry
   local text = n .. ". " .. colored(e.name, e.class)
   if e.level then text = text .. "  lvl " .. e.level end
-  text = text .. "  " .. UI.ZoneName(row.zone)
-  if e.you then text = text .. "  (you)" end
+  text = text .. "  " .. UI.ZoneName(row.zone, e.names)
+  if e.you then
+    text = text .. "  (you)"
+  else
+    if e.mark == "test" then text = text .. "  (test)" end
+    text = text .. ago(e.heard, now)
+  end
   return { kind = "row", text = text, right = UI.Coin(row.perHour) .. "/h · " .. UI.Duration(row.sec),
-           tip = zoneTip(row) }
+           tip = zoneTip(row), menu = (not e.you and e.peer) and hideMenu(db, e) or nil }
+end
+
+local TRIAL = "Trial and Veteran accounts can't send addon messages, so this account can't share."
+local OFF = "Sharing is off: nobody sees your rates. Click to share."
+local OFF_TIP = "Coffer sends nothing while sharing is off. Your guild's updates still reach you; "
+  .. "your friends' reach you once you share."
+local NOBODY = "Sharing is on, but no one is ticked in settings, so nothing goes out. Click to stop."
+local ROUTES = { { "guild", "your guildmates" }, { "friends", "your friends" }, { "bnet", "your Battle.net friends" } }
+
+-- The line at the foot: whether your rates go out, to whom, and a click that switches it.
+local function sharingLine()
+  local Comm = ns.Comm
+  if not Comm.CanShare() then return { text = TRIAL } end
+  local function toggle() Comm.SetSharing(not Comm.Sharing()) end
+  if not Comm.Sharing() then
+    return { kind = "row", text = OFF, click = toggle, tip = function(tooltip)
+      tooltip:SetText(OFF)
+      tooltip:AddLine(OFF_TIP, 0.8, 0.8, 0.8, true)
+    end }
+  end
+  local who = {}
+  for _, r in ipairs(ROUTES) do
+    if Comm.Route(r[1]) then who[#who + 1] = r[2] end
+  end
+  local text
+  if #who == 0 then
+    text = NOBODY
+  elseif #who == 3 then
+    text = "Sharing your rates with your guild and friends who use Coffer. Click to stop."
+  else
+    text = "Sharing your rates with " .. table.concat(who, " and ") .. " who use Coffer. Click to stop."
+  end
+  return { kind = "row", text = text, click = toggle }
 end
 
 -- The down arrow the game's own dropdown button shows, at the font's height.
@@ -88,8 +156,10 @@ local function lines(ctx)
   local o = activity(db)
   local out = { pickerLine(db, o) }
   local entries = Board.Own(db, now, ns.state and ns.state.charKey)
+  local extra = ns.Comm and ns.Comm.Extra and ns.Comm.Extra() or {}
+  for _, e in ipairs(Board.Peers(db, extra)) do entries[#entries + 1] = e end
   local ranked, under = Board.Rows(entries, o)
-  for i, row in ipairs(ranked) do out[#out + 1] = rankedLine(i, row) end
+  for i, row in ipairs(ranked) do out[#out + 1] = rankedLine(db, now, i, row) end
   for _, row in ipairs(under) do
     out[#out + 1] = { text = row.entry.name .. "  " .. UI.ZoneName(row.zone) .. "  under 30 min",
                       tip = zoneTip(row) }
@@ -105,6 +175,7 @@ local function lines(ctx)
     end
     out[#out + 1] = { text = anyone and ("No one on the board for " .. Labels.origins[o] .. " yet.") or EMPTY }
   end
+  out[#out + 1] = sharingLine()
   return out
 end
 

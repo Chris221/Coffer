@@ -591,9 +591,11 @@ local function makeList(parent, name, x, y, right, bottom)
     r.label:SetJustifyH("LEFT")
     r.label:SetWordWrap(false)
     r.cols = {}  -- History's columns, made when a line first has them
-    r:SetScript("OnMouseUp", function(row)
+    r:SetScript("OnMouseUp", function(row, button)
       local line = row.line
-      if line and line.kind == "history" then
+      if line and button == "RightButton" and line.menu then
+        line.menu(line, row)
+      elseif line and line.kind == "history" then
         UI.OpenSession(line.id, "history")
       elseif line and (line.kind == "origin" or line.kind == "spent") and line.hasItems then
         cur.expanded[line.key] = not cur.expanded[line.key] or nil
@@ -901,9 +903,16 @@ function UI.OpenDates(range, now, label, from)
 end
 
 -- A zone's name from the game: an instance's saved name for a negative zone (E.Zone), else the
--- map's; Unknown zone for zone 0 or a place it can't name.
-function UI.ZoneName(z)
-  if type(z) == "number" and z < 0 then return ns.Events.InstanceName(-z) or "Unknown zone" end
+-- map's; Unknown zone for zone 0 or a place it can't name. `names` is another player's { [instance] = name }:
+-- the name that player sent, when this save has none.
+function UI.ZoneName(z, names)
+  if type(z) == "number" and z < 0 then
+    local own = ns.Events.InstanceName(-z)
+    if own then return own end
+    local theirs = type(names) == "table" and names[-z]
+    if type(theirs) == "string" and theirs ~= "" then return theirs end
+    return "Unknown zone"
+  end
   local cmap = ns.Events.api.C_Map
   if z == 0 or type(cmap) ~= "table" then return "Unknown zone" end
   local info = ns.Events.ask(cmap.GetMapInfo, z)
