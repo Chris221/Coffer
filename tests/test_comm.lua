@@ -1355,7 +1355,7 @@ test("comm: turning a route off tells those players and resends to the rest", fu
   local n = #A.sent
   Comm.SetRoute("guild", false)
   bus:wait(5)
-  eq(sentRoutes(A, n), { "GUILD nil S" })
+  eq(sentRoutes(A, n), { "GUILD nil S", "WHISPER Bbb-Realm H" }, "and a hello to the friend the guild no longer reaches")
   eq(have(), { false, false, true, true })
   eq(Comm.state.lastPayload, nil)
   eq(Comm.state.owed, true, "a resend is owed")
@@ -1368,7 +1368,7 @@ test("comm: turning a route off tells those players and resends to the rest", fu
   n = #A.sent
   Comm.SetRoute("friends", false)
   bus:wait(5)
-  eq(sentRoutes(A, n), { "WHISPER Ccc-Realm S" })
+  eq(sentRoutes(A, n), { "WHISPER Ccc-Realm S", "bn 13 H" })
   eq(have(), { true, false, false, true }, "Mmm has nothing since the guild stop: a hello isn't an update")
   eq(resend(), { "GUILD nil U", "bn 13 U", "bn 21 U" })
   eq(have(), { true, true, true, true })
@@ -1565,4 +1565,51 @@ test("comm: the offline line after Coffer's whisper is hidden", function()
   local hide, msg, extra = filter(SOLD:format("Silverleaf"), "x")
   eq({ hide, msg, extra }, { false, SOLD:format("Silverleaf") .. " (listed at 42s each)", "x" })
   eq(select("#", filter("You pet Orange Tabby.")), 1)
+end)
+
+test("comm: a route turned on gets your update at the next one", function()
+  local bus = social_bus()
+  local A = player(bus, "Aaa", { guild = "G" })
+  local M = player(bus, "Mmm", { guild = "G" })
+  farmed(A, "Aaa-Realm", "herbing", 1448, 3600, 200000)
+  A.ns.Comm.SetRoute("guild", false)
+  A.ns.Comm.SetSharing(true)
+  for _ = 1, 3 do
+    bus:wait(30)
+    A.ns.Events.Tick()
+  end
+  truthy(A.ns.Comm.state.lastPayload, "the first update to everyone went, to nobody")
+  eq(#A.sent, 0)
+  A.ns.Comm.SetRoute("guild", true)
+  eq(A.ns.Comm.state.owed, false, "no resend owed: it waits for the next update")
+  for _ = 1, 11 do
+    bus:wait(30)
+    A.ns.Events.Tick()
+  end
+  truthy(M:db().peers[A:db().shareID], "the guild has your lines within five minutes, with nothing new farmed")
+  eq(types(A.sent), "HU")
+end)
+
+test("comm: with the guild route off, a guildmate on Battle.net is said hello to", function()
+  local bus = social_bus()
+  local A = player(bus, "Aaa", { guild = "G", id = 10, project = 2,
+    bnet = { { id = 12, name = "Bbb", realm = "Realm", project = 2 } } })
+  local B = player(bus, "Bbb", { guild = "G", id = 12, project = 2,
+    bnet = { { id = 10, name = "Aaa", realm = "Realm", project = 2 } } })
+  B.ns.Comm.SetSharing(true)
+  A.ns.Comm.SetSharing(true)
+  bus:wait(10)
+  bus:wait(10)
+  eq(A.ns.Comm.state.known, {}, "the guild reaches each: no Battle.net message either way")
+  local n = #A.sent
+  A.ns.Comm.SetRoute("guild", false)
+  bus:wait(10)
+  bus:wait(10)
+  eq(sentRoutes(A, n), { "GUILD nil S", "bn 12 H" })
+  eq(A.ns.Comm.state.known["b:12"], { kind = "bn", id = 12 }, "B answered by Battle.net")
+  n = #A.sent
+  A.ns.Events.Tick()
+  bus:wait(10)
+  eq(sentRoutes(A, n), { "bn 12 U" })
+  truthy(B:db().peers[A:db().shareID], "and has A's lines again")
 end)

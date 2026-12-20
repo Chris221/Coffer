@@ -571,53 +571,6 @@ function Comm.SetSharing(on)
   return true
 end
 
--- The kind of recipient each route reaches, but the guild channel.
-local ROUTE_KIND = { friends = "whisper", bnet = "bn" }
-
--- A route turned off with sharing on: a stop to the players on it whom no route still on reaches (the
--- guild channel; or each known character friend; or each known Battle.net account), then the update
--- to everyone is owed again, so the next tick sends it to the routes still on.
-local function routeOff(d, kind)
-  local text = ns.Share.Message("stop", client(), shareID(d))
-  if kind == "guild" then
-    if ask(E.api.IsInGuild) == true then Comm.Send({ kind = "guild" }, text, { stop = true }) end
-  else
-    local r = routes()
-    r[kind] = true
-    for _, to in ipairs(knownList(r)) do
-      if to.kind == ROUTE_KIND[kind] then Comm.Send(to, text, { stop = true }) end
-    end
-  end
-  state.lastPayload = nil
-  state.owed = true
-end
-
--- Turn one route ("guild", "friends" or "bnet") on or off. With sharing on, turning it off tells its
--- players to drop your lines and resends to the rest; turning it on says hello on it. With sharing off,
--- only the setting changes.
-function Comm.SetRoute(kind, on)
-  local field, d = ROUTE_FIELD[kind], db()
-  if not (field and d) then return end
-  d.settings = d.settings or {}
-  on = on and true or false
-  local was = Comm.Route(kind)
-  d.settings[field] = on
-  if was ~= on and Comm.Sharing() then
-    if on then
-      local list = Comm.Recipients()
-      local text = ns.Share.Message("hello", client(), shareID(d))
-      for _, to in ipairs(list) do
-        if to.kind == (ROUTE_KIND[kind] or "guild") then Comm.Send(to, text) end
-      end
-      state.online = friendKeys(list)
-    else
-      routeOff(d, kind)
-      state.online = friendKeys(Comm.Recipients())
-    end
-  end
-  refresh()
-end
-
 -- Friends coming online ---------------------------------------------------------------------------------------
 
 -- A hello to each friend a hello reaches now who wasn't reached at the last look.
@@ -649,6 +602,59 @@ function Comm.FriendsChanged()
     end
   end)
   lookAtFriends()
+end
+
+-- Choosing who gets it ---------------------------------------------------------------------------------------
+
+-- The kind of recipient each route reaches, but the guild channel.
+local ROUTE_KIND = { friends = "whisper", bnet = "bn" }
+
+-- A route turned off with sharing on: a stop to the players on it whom no route still on reaches (the
+-- guild channel; or each known character friend; or each known Battle.net account), then the update
+-- to everyone is owed again, so the next tick sends it to the routes still on.
+local function routeOff(d, kind)
+  local text = ns.Share.Message("stop", client(), shareID(d))
+  if kind == "guild" then
+    if ask(E.api.IsInGuild) == true then Comm.Send({ kind = "guild" }, text, { stop = true }) end
+  else
+    local r = routes()
+    r[kind] = true
+    for _, to in ipairs(knownList(r)) do
+      if to.kind == ROUTE_KIND[kind] then Comm.Send(to, text, { stop = true }) end
+    end
+  end
+  state.lastPayload = nil
+  state.owed = true
+end
+
+-- Turn one route ("guild", "friends" or "bnet") on or off. With sharing on:
+-- * off: its players are told to drop your lines, your update is resent to the rest, and a hello goes to
+--   each friend a route still on reaches now and didn't before (a guildmate on Battle.net, say);
+-- * on: a hello on that route, and the next update to everyone goes out even if it didn't change, so its
+--   players get your lines within UPDATE_GAP.
+-- With sharing off, only the setting changes.
+function Comm.SetRoute(kind, on)
+  local field, d = ROUTE_FIELD[kind], db()
+  if not (field and d) then return end
+  d.settings = d.settings or {}
+  on = on and true or false
+  local was = Comm.Route(kind)
+  d.settings[field] = on
+  if was ~= on and Comm.Sharing() then
+    if on then
+      local list = Comm.Recipients()
+      local text = ns.Share.Message("hello", client(), shareID(d))
+      for _, to in ipairs(list) do
+        if to.kind == (ROUTE_KIND[kind] or "guild") then Comm.Send(to, text) end
+      end
+      state.online = friendKeys(list)
+      state.lastPayload = nil
+    else
+      routeOff(d, kind)
+      lookAtFriends()
+    end
+  end
+  refresh()
 end
 
 -- Receiving -----------------------------------------------------------------------------------------------------
