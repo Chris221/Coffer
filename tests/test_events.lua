@@ -3599,10 +3599,32 @@ test("events: skinning, a secret GUID and a player's GUID record no drop", funct
   loot(w2, { { n = 0, guid = G1 }, { id = 2589, n = 1, guid = G1 } })
   eq(next(w2:db().drops), nil, "secret")
   eq(next(w2:db().mobs), nil)
+  w2:pay(37)
+  w2:fire("LOOT_CLOSED")
+  eq(#w2:events("loot"), 1, "the gold is still credited")
 
   local w3 = dropWorld()
   loot(w3, { { id = 2589, n = 1, guid = "Player-4412-0A1B2C3D" } })
   eq(next(w3:db().drops), nil, "player")
   eq(next(w3:db().mobs), nil)
   eq(w3.ns.state.pendingLoot[2589].m, nil)
+end)
+
+test("events: a name comes from the mouseover when the target is someone else", function()
+  local w = dropWorld()
+  w.units.target = { guid = GB, name = "Wrong Mob" }
+  w.units.mouseover = { guid = G1, name = "Defias Pillager" }
+  loot(w, { { n = 0, guid = G1 } })
+  eq(w:db().mobs[116].name, "Defias Pillager")
+end)
+
+test("events: a reopened window on a counted corpse reads no place", function()
+  local w = dropWorld()
+  local slots = { { id = 2589, n = 1, guid = G1 } }
+  loot(w, slots)
+  w:fire("LOOT_CLOSED")
+  local asked = 0
+  w.api.GetSubZoneText = function() asked = asked + 1; return "" end
+  loot(w, slots)
+  eq(asked, 0)
 end)

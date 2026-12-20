@@ -319,7 +319,7 @@ local function noteCorpse(d, guid, npc)
 end
 
 -- Records one mob loot slot (itemID nil for coin) in the drop record: each creature source is one
--- corpse, once, and its item once. win holds the window's place (read once) and each item's mob.
+-- corpse, once, and its item once. win holds the window's place (read once, only when an item is written) and each item's mob.
 -- Returns the npc id every source of the item in this window shares, false when they differ, nil
 -- when no source is a creature.
 local function recordDrop(win, itemID, src)
@@ -330,14 +330,14 @@ local function recordDrop(win, itemID, src)
     local guid = src[i]
     local npc = type(guid) == "string" and ns.Drops.NpcOf(guid) or nil
     if npc then
-      if not win.place then
-        win.place = ns.Drops.Place((E.Zone()), ask(E.api.GetSubZoneText) or "")
-      end
       noteCorpse(d, guid, npc)
       if itemID then
         local seen = state.corpses.seen[guid]
         if seen and not seen[itemID] then
           seen[itemID] = true
+          if not win.place then
+            win.place = ns.Drops.Place((E.Zone()), ask(E.api.GetSubZoneText) or "")
+          end
           ns.Drops.Item(d, itemID, npc, tonumber(src[i + 1]) or 1, win.place, epoch())
         end
         if m == nil then m = npc elseif m ~= npc then m = false end
@@ -394,7 +394,7 @@ local function handleLoot()
     probe(string.format("loot slot %d: guid=%s spell=%s age=%s fishing=%s -> %s%s  %s %s %s",
       slot, tostring(kind or "unreadable"), tostring(spell or "none"),
       age and string.format("%.1fs", age) or "n/a", tostring(fishing),
-      origin, est and " (est)" or "", link or "(coin)", cast, lootMobText(src)))
+      origin, est and " (est)" or "", link or "(coin)", cast, state.probe and lootMobText(src) or ""))
   end
   if n == 0 then probe("loot window: no slots readable") end
 end
@@ -972,6 +972,7 @@ local function learnName(unit)
   local npc = type(guid) == "string" and ns.Drops.NpcOf(guid) or nil
   local name = npc and ask(E.api.UnitName, unit)
   if type(name) ~= "string" or name == "" then return end
+  if state.mobNames[npc] == name then return end
   state.mobNames[npc] = name
   ns.Drops.Name(d, npc, name)
 end
