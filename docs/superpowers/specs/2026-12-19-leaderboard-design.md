@@ -520,8 +520,9 @@ no Lua errors.
   sharing off a box change sends nothing), and hiding the game's "player not found" line after Coffer's
   own whisper, within 5 seconds (see "Settings").
 - **Check's result words:** the line reads "Coffer board check (client name): guild message came back: yes,
-  no, not in a guild or not sent (result N). Whisper to yourself came back: yes, no or not sent (result N)."
-  It is said 10 seconds after the test goes out.
+  no, not in a guild, not sent yet or not sent (result N). Whisper to yourself came back: yes, no, not sent
+  yet or not sent (result N)." It is said 10 seconds after the test goes out. The test goes ahead of anything
+  else queued; "not sent yet" means it is still waiting, for example held by Retail's encounter lockdown.
 - **Limits and timings:**
   - Wire: prefix `CofferBoard`, format version `1`, messages at most 255 bytes, a player id of 10
     characters, parts of 220 characters, at most 20 parts, level 1-200, seconds at most 2592000 (30 days),

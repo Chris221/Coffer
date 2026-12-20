@@ -1935,6 +1935,96 @@ test("comm: board check reports each path", function()
   end
 end)
 
+test("comm: only your own guild message or whisper counts for check and echo", function()
+  local HEAD = "Coffer board check (Classic Era): "
+  local bus = social_bus()
+  -- Your guild messages don't come back, and your whisper to yourself is refused, so nothing of yours
+  -- comes back: only what others send could say yes.
+  local A = player(bus, "Mainy", { guild = "G", id = 10, project = 2,
+    result = function(chatType) return chatType == "WHISPER" and 10 or 0 end,
+    bnet = { { id = 21, name = "Bee", realm = "Realm", project = 2 } } })
+  player(bus, "Bbb", { guild = "G" })
+  A.ns.Events.state.probe = true
+  local said = chat(A)
+  A.ns.Events.Slash("board check")
+  local text = A.sent[1].text
+  truthy(text:find("^1Ce%d+$"), text)
+  local function fire(channel, sender) A:fire("CHAT_MSG_ADDON", "CofferBoard", text, channel, sender) end
+  fire("WHISPER", "Bbb-Realm")
+  fire("GUILD", "Bbb-Realm")
+  for _, ch in ipairs({ "PARTY", "RAID", "INSTANCE_CHAT", "CHANNEL" }) do fire(ch, "Mainy-Realm") end
+  A:fire("BN_CHAT_MSG_ADDON", "CofferBoard", text, "WHISPER", 21)
+  A:wait(10)
+  eq(said[#said], HEAD .. "guild message came back: no. Whisper to yourself came back: not sent (result 10).")
+  for _, line in ipairs({ "board drop whisper check", "board drop guild check", "board drop party check",
+                          "board drop raid check", "board drop instance_chat check", "board drop channel check",
+                          "board drop bn check" }) do
+    truthy(probed(A, line), line)
+  end
+  -- Your own guild message and whisper still count.
+  A.social.result = nil
+  A.ns.Events.Slash("board check")
+  text = A.sent[#A.sent].text
+  fire("GUILD", "Mainy-Realm")
+  A:wait(10)
+  eq(said[#said], HEAD .. "guild message came back: yes. Whisper to yourself came back: yes.")
+
+  -- A part carrying your id from anyone else never reaches the echo player.
+  local d = A:db()
+  d.shareID = "Mine000001"
+  A.ns.Events.Slash("board echo")
+  local part = A.ns.Share.Parts("N,/h600:10", "e", d.shareID, 7)[1]
+  local function forge(channel, sender) A:fire("CHAT_MSG_ADDON", "CofferBoard", part, channel, sender) end
+  forge("GUILD", "Bbb-Realm")
+  forge("WHISPER", "Bbb-Realm")
+  forge("PARTY", "Mainy-Realm")
+  A:fire("BN_CHAT_MSG_ADDON", "CofferBoard", part, "WHISPER", 21)
+  eq(A.ns.Comm.state.echoPlayer, nil)
+  eq(d.peers, {}, "and it isn't saved either")
+  truthy(probed(A, "board drop guild own") and probed(A, "board drop whisper own") and probed(A, "board drop bn own"))
+  forge("WHISPER", "Mainy-Realm")
+  truthy(A.ns.Comm.state.echoPlayer, "your own whisper is")
+  A.ns.Comm.state.echoPlayer = nil
+  forge("GUILD", "Mainy-Realm")
+  truthy(A.ns.Comm.state.echoPlayer, "and your own guild message")
+end)
+
+test("comm: a check goes ahead of an update, and one still held says not sent yet", function()
+  local HEAD = "Coffer board check (Classic Era): "
+  local function result(g, w) return HEAD .. "guild message came back: " .. g .. ". Whisper to yourself came back: " .. w .. "." end
+  local bus = social_bus()
+  bus.guildEcho = true
+  local friends = { "Faa-Realm", "Fbb-Realm", "Fcc-Realm", "Fdd-Realm" }
+  local A = sharer(bus, "Mainy", { guild = "G", friends = friends, lockdown = false })
+  for _, f in ipairs(friends) do player(bus, f:match("^[^-]+"), { friends = { "Mainy-Realm" } }) end
+  A:wait(10)
+  bigUpdate(A)
+  for _, f in ipairs(friends) do A.ns.Comm.state.known["w:" .. f] = { kind = "whisper", name = f } end
+  A.ns.Comm.Broadcast()
+  eq(#A.ns.Comm.state.queue, 14, "an update of three parts to the guild and four friends, one part gone")
+  local said = chat(A)
+  A.ns.Events.Slash("board check")
+  A:wait(10)
+  eq(said[2], result("yes", "yes"), "the check went first")
+  A:wait(20)
+  eq(#A.ns.Comm.state.queue, 0, "and the update after it")
+  local parts = 0
+  for _, m in ipairs(A.sent) do if m.text:find("^1Ue") then parts = parts + 1 end end
+  eq(parts, 15, "every part went")
+  -- A second check while the first is still queued goes behind it, not in front.
+  A.social.lockdown = true
+  A.ns.Events.Slash("board check")
+  A.ns.Comm.Send(GUILD, "1C1", { test = true })
+  local q = A.ns.Comm.state.queue
+  eq({ q[1].to.kind, q[2].to.kind, q[3].text }, { "guild", "whisper", "1C1" })
+  -- Held by a lockdown for the whole 10 s: not sent yet, on both paths.
+  A:wait(10)
+  eq(said[#said], result("not sent yet", "not sent yet"))
+  A.social.lockdown = false
+  A:wait(5)
+  eq(#A.ns.Comm.state.queue, 0)
+end)
+
 test("comm: board echo shows your lines as another player would see them", function()
   local ON = 'Coffer: board echo on until /reload; your own shared lines show as "Mainy (echo)".'
   for _, guild in ipairs({ "G", false }) do

@@ -317,8 +317,10 @@ function pump()
 end
 
 -- Queues one message to one recipient: only while sharing, or for the player's own check (opts.test) and a
--- stop (opts.stop). opts.group ties the parts of one update together; opts.echo marks a whisper to yourself
--- (board echo), which no route reaches or drops. opts.result is the game's answer to the last try.
+-- stop (opts.stop). A check goes to the front, behind any check already there, so an update queued
+-- before it can't hold it past its report. opts.group ties the parts of one update together; opts.echo
+-- marks a whisper to yourself (board echo), which no route reaches or drops. opts.result is the game's
+-- answer to the last try.
 local function enqueue(to, text, opts)
   opts = opts or {}
   if type(to) ~= "table" or not ROUTE[to.kind] then return false end
@@ -326,7 +328,14 @@ local function enqueue(to, text, opts)
     E.probe("board drop " .. tostring(ROUTE[to.kind]) .. " off")
     return false
   end
-  state.queue[#state.queue + 1] = { to = to, text = text, opts = opts, group = opts.group }
+  local q, e = state.queue, { to = to, text = text, opts = opts, group = opts.group }
+  if opts.test then
+    local i = 1
+    while q[i] and q[i].opts.test do i = i + 1 end
+    table.insert(q, i, e)
+  else
+    q[#q + 1] = e
+  end
   return true
 end
 
@@ -805,8 +814,9 @@ local function handle(route, m, sender, to, name, learn, via, from)
   end
 end
 
--- A board check came back. It counts only while it is pending and carries its nonce, on any channel: the
--- guild channel answers for the guild message, any other for the whisper. Never saved or answered.
+-- A board check came back (readable has made sure you sent it, on the guild channel or by whisper). It
+-- counts only while it is pending and carries its nonce: the guild channel answers for the guild message,
+-- a whisper for the whisper. Never saved or answered.
 local function checked(route, m, sender)
   local c = state.check
   if not (c and m.nonce == c.nonce) then return drop(route, "check") end
@@ -827,18 +837,30 @@ local function echoed(route, m, sender)
   showNew()
 end
 
+-- Sent by the character being played: the sender's name is yours (Forever's realm-less names match by the
+-- base name).
+local function fromMe(sender)
+  local me = myName()
+  return me ~= nil and type(sender) == "string" and Comm.SameName(sender, me, home())
+end
+
 -- The checks every message passes first: a line of ours, for this game version. Then the player's own
--- tests, which go no further: a board check, and with board echo on, a part of your own update. Anything
--- else of the player's own is dropped. The message, or nil when dropped or taken.
-local function readable(route, text, sender)
+-- tests, which go no further: a board check, and with board echo on, a part of your own update, each
+-- only when you sent it on the guild channel or by whisper (chat: the message came as one of those).
+-- Any other check, and anything else carrying your id, is dropped. The message, or nil when dropped or
+-- taken.
+local function readable(route, text, sender, chat)
   local d = db()
   if not (d and type(d.peers) == "table") then return nil end
   local m = ns.Share.Parse(text)
   if not m then return drop(route, "parse") end
   if m.client ~= client() then return drop(route, "client") end
-  if m.kind == "check" then return checked(route, m, sender) end
+  if m.kind == "check" then
+    if chat and fromMe(sender) then return checked(route, m, sender) end
+    return drop(route, "check")
+  end
   if m.id == d.shareID then
-    if m.kind == "part" and state.echo then return echoed(route, m, sender) end
+    if m.kind == "part" and state.echo and chat and fromMe(sender) then return echoed(route, m, sender) end
     return drop(route, "own")
   end
   return m
@@ -891,7 +913,7 @@ local function fromAddon(prefix, text, channel, sender)
   prefix, text, channel, sender = plain(prefix), plain(text), plain(channel), plain(sender)
   if prefix ~= Comm.PREFIX then return end
   local route = CHANNEL_ROUTE[channel] or (type(channel) == "string" and channel:lower()) or "?"
-  local m = readable(route, text, sender)
+  local m = readable(route, text, sender, CHANNEL_ROUTE[channel] ~= nil)
   if not m then return end
   if not CHANNEL_ROUTE[channel] then return drop(route, "channel") end
   if type(sender) ~= "string" or sender == "" then return drop(route, "sender") end
@@ -908,7 +930,7 @@ end
 local function fromBattleNet(prefix, text, _, senderID)
   prefix, text, senderID = plain(prefix), plain(text), plain(senderID)
   if prefix ~= Comm.PREFIX then return end
-  local m = readable("bn", text, senderID)
+  local m = readable("bn", text, senderID, false)
   if not m then return end
   if type(senderID) ~= "number" then return drop("bn", "sender") end
   local api = E.api
@@ -1038,10 +1060,19 @@ local function clientName()
   return CLIENT_NAMES[ns.Report.Client(interface)] or "unknown client"
 end
 
--- What a check heard on one path ("guild" or "whisper"): yes when it came back, else the game's refusal
--- of its last try, else no.
+-- Is the message sent with these opts still queued (waiting, retrying or held by a lockdown)?
+local function queued(opts)
+  for _, e in ipairs(state.queue) do
+    if e.opts == opts then return true end
+  end
+  return false
+end
+
+-- What a check heard on one path ("guild" or "whisper"): yes when it came back, not sent yet while it is
+-- still queued, else the game's refusal of its last try, else no.
 local function cameBack(c, path)
   if c.back[path] then return "yes" end
+  if c.sent[path] and queued(c.sent[path]) then return "not sent yet" end
   local r = c.sent[path] and c.sent[path].result
   if type(r) == "number" and r ~= 0 then return "not sent (result " .. tostring(r) .. ")" end
   return "no"
