@@ -158,6 +158,10 @@ function new_world(opts)
   api.GetSubZoneText = function() return w.subzone or "" end
   api.GetRealmName = function() return w.realm end
   api.UnitIsAFK = function() return false end
+  api.UnitIsDead = function(unit)
+    local u = w.units[unit]
+    if u then return u.dead end
+  end
   api.UnitClass = function() return "Druid", w.class or "DRUID", 11 end
   api.UnitLevel = function() return w.level or 60 end
   api.C_Map = {

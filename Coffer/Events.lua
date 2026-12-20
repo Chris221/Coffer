@@ -27,6 +27,9 @@ local LEGACY_POST_WINDOW = 5  -- s: a legacy AH post owes a deposit this long af
 E.BUY_WINDOW = 10          -- s: an AH purchase call -> the money it takes
 E.CANCEL_WINDOW = 10       -- s: an auction cancelled -> its item back in the bags
 local TICK = 30
+local PICK_POCKET = 921   -- spell id: its loot window is not a drop
+-- s: Pick Pocket is instant, so its loot window opens only after the server answers.
+local PICK_WINDOW = 2
 local CORPSES = 200        -- corpse GUIDs remembered per session (Drops: each counts once)
 
 local state = {
@@ -290,22 +293,41 @@ end
 
 E.isAlt = isAlt
 
+local function pack(...) return { n = select("#", ...), ... } end
+
 -- Every (guid, quantity) pair a loot slot's sources give; secret values are nil holes.
 local function lootSources(slot)
-  local function pack(...) return { n = select("#", ...), ... } end
   return pack(ask(E.api.GetLootSourceInfo, slot))
 end
+
+local NAME_UNITS = { "target", "mouseover", "softinteract" }
 
 -- A creature's name: from the target, mouseover or soft-interact unit when it is that very creature,
 -- else the last name seen for its kind.
 local function mobName(guid, npc)
-  for _, unit in ipairs({ "target", "mouseover", "softinteract" }) do
+  for _, unit in ipairs(NAME_UNITS) do
     if ask(E.api.UnitGUID, unit) == guid then
       local name = ask(E.api.UnitName, unit)
       if type(name) == "string" and name ~= "" then return name end
     end
   end
   return state.mobNames[npc]
+end
+
+-- True when this slot's window is a pickpocket (the player just cast Pick Pocket) or one of its
+-- sources is a mob that is still alive; neither is a drop.
+local function pocketed(src)
+  local c = state.lastCast
+  if c and c.id == PICK_POCKET and now() - c.at <= PICK_WINDOW then return true end
+  for i = 1, src.n, 2 do
+    local guid = src[i]
+    if type(guid) == "string" then
+      for _, unit in ipairs(NAME_UNITS) do
+        if ask(E.api.UnitGUID, unit) == guid and ask(E.api.UnitIsDead, unit) == false then return true end
+      end
+    end
+  end
+  return false
 end
 
 -- Counts a mob corpse the first time it is looted this session; past CORPSES the oldest is forgotten.
@@ -389,7 +411,7 @@ local function handleLoot()
     })
     if not state.lootOrigin then state.lootOrigin, state.lootEst = origin, est or nil end
     local m
-    if origin == "mob" and not est then m = recordDrop(win, itemID, src) end
+    if origin == "mob" and not est and not pocketed(src) then m = recordDrop(win, itemID, src) end
     if itemID then state.pendingLoot[itemID] = { o = origin, est = est, at = now(), m = m } end
     probe(string.format("loot slot %d: guid=%s spell=%s age=%s fishing=%s -> %s%s  %s %s %s",
       slot, tostring(kind or "unreadable"), tostring(spell or "none"),
