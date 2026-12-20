@@ -642,6 +642,12 @@ test("ui: the item tooltip lists the mobs an item drops from", function()
   eq({ lines[1].r, lines[1].g, lines[1].b }, { 1, 0.82, 0 })
 end)
 
+test("ui: the item tooltip adds nothing for an item with no drop record", function()
+  local db = { mobs = {}, drops = { [765] = {} } }
+  eq(#UI.ItemTip({ kind = "item", itemID = 2589, n = 3 }, db, nil, function() end, function() return "Westfall" end), 0)
+  eq(#UI.ItemTip({ kind = "item", itemID = 2589, n = 3 }, { mobs = {}, drops = {} }, nil, function() end), 0)
+end)
+
 test("ui: the item tooltip lists prices, the last craft and what is still listed", function()
   local line = { kind = "item", itemID = 4313, n = 5, listed = 3, prices = { [2375] = 2, [2180] = 3 },
                  costed = 5, cost = 8680, costGross = 11005, costEst = true }
