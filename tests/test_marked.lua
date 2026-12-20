@@ -11,7 +11,7 @@ local marked = require("marked")
 local ALLOW = {
   "Mainy-Realm", "Mainy", "Realm",
   "Silverleaf", "Linen Cloth", "Refreshing Spring Water", "Simple Wood", "Light Leather", "Ruined Pelt",
-  "WoW Token", "Bloodpike", "Coarse Thread", "Wool Cloth", "Bolt of Woolen Cloth", "Red Woolen Boots",
+  "Bloodpike", "Coarse Thread", "Wool Cloth", "Bolt of Woolen Cloth", "Red Woolen Boots",
   "Blue Dye", "Fine Thread",
   "Westfall", "Felwood", "Ashenvale", "The Molsen Farm", "Jangolode Mine", "Shadow Hold",
   "Defias Pillager", "Murloc Tidehunter", "Gnoll Brute", "Harvest Golem", "Flightmaster", "Herb loop",
@@ -323,7 +323,7 @@ local TAB_FILES = { "Query", "UI", "LogTab", "SalesTab", "WealthTab", "Records",
 
 local TAB_ALLOW = {
   "Mainy-Realm", "Mainy", "Realm", "Bob-Realm", "Bob", "Bobalt", "Zed", "Me", "Altie", "Carl",
-  "Silverleaf", "Linen Cloth", "Red Woolen Boots", "Ruined Pelt", "WoW Token",
+  "Silverleaf", "Linen Cloth", "Red Woolen Boots", "Ruined Pelt",
   "Defias Pillager", "Westfall", "Felwood", "Wailing Caverns", "Silk run", "Flightmaster", "Herb loop",
 }
 

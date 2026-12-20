@@ -77,7 +77,7 @@ function M.leftover(texts, allow)
     s = s:gsub("|c%x%x%x%x%x%x%x%x", " ")
     s = s:gsub("|r", " ")
     s = stripCommands(s)
-    for _, a in ipairs(allow or {}) do s = s:gsub(plain(a), " ") end
+    for _, a in ipairs(allow or {}) do s = s:gsub("%f[%w]" .. plain(a) .. "%f[%W]", " ") end
     s = s:gsub("Coffer", " ")
     s = s:gsub("item:%d+", " ")
     for word in s:gmatch("%a%a+") do found[#found + 1] = word end
