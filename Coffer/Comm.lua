@@ -609,27 +609,70 @@ end
 -- The kind of recipient each route reaches, but the guild channel.
 local ROUTE_KIND = { friends = "whisper", bnet = "bn" }
 
--- A route turned off with sharing on: a stop to the players on it whom no route still on reaches (the
--- guild channel; or each known character friend; or each known Battle.net account), then the update
--- to everyone is owed again, so the next tick sends it to the routes still on.
+-- With route `kind` just turned off: what's queued on it that no route still on reaches goes, a whole
+-- update at a time, so no half update follows. That's the guild channel, or a whisper to someone who is
+-- neither a friend (friends route on) nor on the roster (guild route on), or Battle.net. Stops and the
+-- player's own checks stay.
+local function dropQueued(kind)
+  local r, h = routes(), home()
+  local guild = r.guild and guildNames() or {}
+  local friends = r.friends and friendNames() or {}
+  local function gone(to)
+    if to.kind == "guild" then return kind == "guild" end
+    if to.kind == "bn" then return kind == "bnet" end
+    return kind ~= "bnet" and not (anyName(guild, to.name, h) or anyName(friends, to.name, h))
+  end
+  local i = 1
+  while state.queue[i] do
+    local e = state.queue[i]
+    if not (e.opts.stop or e.opts.test) and gone(e.to) then
+      if e.group then dropGroup(e, "off", false) else
+        table.remove(state.queue, i)
+        E.probe("board drop " .. ROUTE[e.to.kind] .. " off")
+      end
+    else
+      i = i + 1
+    end
+  end
+end
+
+-- A route turned off with sharing on: what's still queued on it goes; a stop to the players on it whom no
+-- route still on reaches (the guild channel; or each known character friend, but one whose known
+-- Battle.net account the Battle.net route reaches; or each known Battle.net account). Then, once an
+-- update to everyone has gone, it is owed again, so the next tick sends it to the routes still on;
+-- before that, the first update (FIRST_UPDATE) does.
 local function routeOff(d, kind)
+  local sent = state.lastPayload ~= nil
+  dropQueued(kind)
   local text = ns.Share.Message("stop", client(), shareID(d))
   if kind == "guild" then
     if ask(E.api.IsInGuild) == true then Comm.Send({ kind = "guild" }, text, { stop = true }) end
   else
-    local r = routes()
+    local r, h, played = routes(), home(), {}
     r[kind] = true
+    if kind == "friends" and r.bnet then
+      for _, to in pairs(state.known) do
+        local info = to.kind == "bn" and bnOnline(to.id)
+        local char = info and bnChar(info)
+        if char then played[#played + 1] = char end
+      end
+    end
     for _, to in ipairs(knownList(r)) do
-      if to.kind == ROUTE_KIND[kind] then Comm.Send(to, text, { stop = true }) end
+      if to.kind == ROUTE_KIND[kind] and not (to.kind == "whisper" and anyName(played, to.name, h)) then
+        Comm.Send(to, text, { stop = true })
+      end
     end
   end
-  state.lastPayload = nil
-  state.owed = true
+  if sent then
+    state.lastPayload = nil
+    state.owed = true
+  end
 end
 
 -- Turn one route ("guild", "friends" or "bnet") on or off. With sharing on:
--- * off: its players are told to drop your lines, your update is resent to the rest, and a hello goes to
---   each friend a route still on reaches now and didn't before (a guildmate on Battle.net, say);
+-- * off: what's queued on it goes, its players are told to drop your lines, your update is resent to the
+--   rest (once one has gone to everyone), and a hello goes to each friend a route still on reaches now
+--   and didn't before (a guildmate on Battle.net, say);
 -- * on: a hello on that route, and the next update to everyone goes out even if it didn't change, so its
 --   players get your lines within UPDATE_GAP.
 -- With sharing off, only the setting changes.

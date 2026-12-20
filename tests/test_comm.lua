@@ -1362,19 +1362,31 @@ test("comm: turning a route off tells those players and resends to the rest", fu
   eq(resend(), { "WHISPER Bbb-Realm U", "WHISPER Ccc-Realm U", "bn 21 U" })
   eq(have(), { true, false, true, true })
   eq(resend(), {}, "sent once")
+  -- The guild route on: a hello, then the next update to everyone goes though nothing changed.
+  n = #A.sent
   Comm.SetRoute("guild", true)
-  bus:wait(5)
-  -- The friends route off: no whisper stop to the friend the guild still reaches; Ccc's account gets it now.
+  for _ = 1, 10 do
+    bus:wait(30)
+    A.ns.Events.Tick()
+  end
+  bus:wait(10)
+  eq(sentRoutes(A, n), { "GUILD nil H", "GUILD nil U", "WHISPER Ccc-Realm U", "bn 21 U" })
+  eq(have(), { true, true, true, true })
+  -- The friends route off: no whisper stop to the friend the guild still reaches, nor to Ccc, whose
+  -- account the Battle.net route still reaches; that account gets the resend now.
   n = #A.sent
   Comm.SetRoute("friends", false)
   bus:wait(5)
-  eq(sentRoutes(A, n), { "WHISPER Ccc-Realm S", "bn 13 H" })
-  eq(have(), { true, false, false, true }, "Mmm has nothing since the guild stop: a hello isn't an update")
+  eq(sentRoutes(A, n), { "bn 13 H" })
+  eq(have(), { true, true, true, true })
   eq(resend(), { "GUILD nil U", "bn 13 U", "bn 21 U" })
   eq(have(), { true, true, true, true })
   Comm.SetRoute("friends", true)
   bus:wait(5)
-  -- The Battle.net route off: no stop to an account the guild or a friend's whisper reaches.
+  -- An update to everyone (turning the route on cleared the last one), then the Battle.net route off:
+  -- no stop to an account the guild or a friend's whisper reaches.
+  Comm.Broadcast()
+  bus:wait(10)
   n = #A.sent
   Comm.SetRoute("bnet", false)
   bus:wait(5)
@@ -1582,9 +1594,11 @@ test("comm: a route turned on gets your update at the next one", function()
   eq(#A.sent, 0)
   A.ns.Comm.SetRoute("guild", true)
   eq(A.ns.Comm.state.owed, false, "no resend owed: it waits for the next update")
+  local due = A.ns.Comm.state.nextUpdate
   for _ = 1, 11 do
     bus:wait(30)
     A.ns.Events.Tick()
+    if A.clock < due then eq(types(A.sent), "H", "nothing to everyone before the next update") end
   end
   truthy(M:db().peers[A:db().shareID], "the guild has your lines within five minutes, with nothing new farmed")
   eq(types(A.sent), "HU")
@@ -1608,8 +1622,98 @@ test("comm: with the guild route off, a guildmate on Battle.net is said hello to
   eq(sentRoutes(A, n), { "GUILD nil S", "bn 12 H" })
   eq(A.ns.Comm.state.known["b:12"], { kind = "bn", id = 12 }, "B answered by Battle.net")
   n = #A.sent
+  bus:wait(30)
   A.ns.Events.Tick()
   bus:wait(10)
-  eq(sentRoutes(A, n), { "bn 12 U" })
-  truthy(B:db().peers[A:db().shareID], "and has A's lines again")
+  eq(sentRoutes(A, n), { "bn 12 U" }, "the first update to everyone reaches B by Battle.net")
+  truthy(B:db().peers[A:db().shareID], "and B has A's lines")
+end)
+
+test("comm: a route turned off before your first update leaves it on time", function()
+  local bus = social_bus()
+  local A = player(bus, "Aaa", { guild = "G", friends = { "Ccc-Realm" } })
+  local C = player(bus, "Ccc", { friends = { "Aaa-Realm" } })
+  farmed(A, "Aaa-Realm", "herbing", 1448, 3600, 200000)
+  C.ns.Comm.SetSharing(true)
+  A.ns.Comm.SetSharing(true)
+  local t0 = A.clock
+  bus:wait(1)
+  A.ns.Comm.SetRoute("guild", false)
+  eq(A.ns.Comm.state.owed, false, "nothing has gone to everyone yet, so nothing is owed")
+  A.ns.Events.Tick()
+  eq(A.ns.Comm.state.lastPayload, nil, "no update to everyone at the first tick")
+  local function updates()
+    local out = {}
+    for _, m in ipairs(A.sent) do
+      if m.text:sub(2, 2) == "U" then out[#out + 1] = routeOf(m) end
+    end
+    return out
+  end
+  for _ = 1, 5 do
+    bus:wait(10)
+    A.ns.Events.Tick()
+    if A.clock < t0 + 60 then eq(updates(), {}, "nothing to everyone before FIRST_UPDATE") end
+  end
+  truthy(A.ns.Comm.state.known["w:Ccc-Realm"], "Ccc answered the hello and is known")
+  bus:wait(10)
+  A.ns.Events.Tick()
+  bus:wait(5)
+  eq(updates(), { "WHISPER Ccc-Realm" }, "the first update, at FIRST_UPDATE")
+  truthy(C:db().peers[A:db().shareID], "Ccc has your lines")
+end)
+
+test("comm: what's queued on a route turned off doesn't go", function()
+  local bus = social_bus()
+  local A = player(bus, "Aaa", { guild = "G", id = 10, project = 2, friends = { "Ccc-Realm" },
+    bnet = { { id = 21, name = "Eee", realm = "Realm", project = 2 } } })
+  local M = player(bus, "Mmm", { guild = "G" })
+  local C = player(bus, "Ccc", { friends = { "Aaa-Realm" } })
+  local E = player(bus, "Eee", { id = 21, project = 2, bnet = { { id = 10, name = "Aaa", realm = "Realm", project = 2 } } })
+  -- An update of three parts that decodes: two characters with 30 zones each.
+  local recs = {}
+  for c = 1, 2 do
+    local fields = { (c == 1 and "N" or "A") .. ",/h3000:1" }
+    for z = 1, 30 do fields[#fields + 1] = z .. ":10:" .. z end
+    recs[c] = table.concat(fields, ",")
+  end
+  local payload = table.concat(recs, ";")
+  truthy(A.ns.Share.Decode(payload), "the control decodes")
+  eq(#A.ns.Share.Parts(payload, "e", "AbCdEfGh12", 1), 3)
+  A.ns.Share.Encode = function() return payload end
+  local Comm = A.ns.Comm
+  Comm.SetSharing(true)
+  bus:wait(5)
+  Comm.state.known["w:Ccc-Realm"] = { kind = "whisper", name = "Ccc-Realm" }
+  Comm.state.known["b:21"] = { kind = "bn", id = 21 }
+  local id = A:db().shareID
+  local function have() return { M:db().peers[id] ~= nil, C:db().peers[id] ~= nil, E:db().peers[id] ~= nil } end
+  -- Each update has three parts; the first part to the guild goes at once, the rest wait their turn.
+  local function queued(turnOff)
+    Comm.Broadcast()
+    local n = #A.sent
+    eq(routeOf(A.sent[n]), "GUILD nil")
+    turnOff()
+    bus:wait(20)
+    return sentRoutes(A, n)
+  end
+  -- The guild route off: only the stop goes to the guild, and the player's own check still goes.
+  eq(queued(function()
+    Comm.Send(GUILD, "1C123", { test = true })
+    Comm.SetRoute("guild", false)
+  end), { "GUILD nil C", "GUILD nil S", "WHISPER Ccc-Realm U", "WHISPER Ccc-Realm U", "WHISPER Ccc-Realm U",
+    "bn 21 U", "bn 21 U", "bn 21 U" })
+  eq(have(), { false, true, true }, "Mmm never had a whole update")
+  Comm.SetRoute("guild", true)
+  bus:wait(5)
+  -- The friends route off: the whisper parts go too.
+  eq(queued(function() Comm.SetRoute("friends", false) end),
+    { "GUILD nil U", "GUILD nil U", "WHISPER Ccc-Realm S", "bn 21 U", "bn 21 U", "bn 21 U" })
+  eq(have(), { true, false, true })
+  Comm.SetRoute("friends", true)
+  bus:wait(5)
+  -- The Battle.net route off: and the Battle.net parts.
+  eq(queued(function() Comm.SetRoute("bnet", false) end),
+    { "GUILD nil U", "GUILD nil U", "WHISPER Ccc-Realm U", "WHISPER Ccc-Realm U", "WHISPER Ccc-Realm U", "bn 21 S" })
+  eq(have(), { true, true, false }, "the routes still on got whole updates")
+  eq(#Comm.state.queue, 0)
 end)
