@@ -72,7 +72,7 @@ Checked and fine:
    - "Coffer" is never translated.
    - The addon's name is never written in the plural, in any language.
 6. **No cut text.** Buttons, tabs and column headers size to their text, never smaller than today, and the window's minimum width grows to fit.
-   - Today some buttons have fixed widths: Save name 104, Back 72, Report a problem 110, the range buttons 90.
+   - Today some buttons have fixed widths: Save name 104, Back 72, Report a problem 110, the range buttons 78.
    - It is a code rule: width = the larger of today's width and the text's width plus padding (Claude's call).
    - A test gives the stub a long label and checks the button grew. The real check is the in-game preview.
 7. **Letters, not bytes.** Translated text is never cut, padded or re-cased by bytes (`:sub`, `#`, `:upper`, `:lower`).

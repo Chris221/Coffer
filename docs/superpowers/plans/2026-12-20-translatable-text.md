@@ -26,7 +26,7 @@
   - the bug report's contents;
   - `/coffer board check | echo | fake` and their output;
   - slash command words.
-- Buttons, tabs and column headers size to their text, never smaller than today: Save name 104, Back 72, Report a problem 110, range buttons 90. The window's minimum width grows to fit.
+- Buttons, tabs and column headers size to their text, never smaller than today: Save name 104, Back 72, Report a problem 110, range buttons 78. The window's minimum width grows to fit.
 - Never name the addons ideas came from, anywhere. Commit by path with a single-line `-m`. No attribution lines.
 - Run tests from the repo root:
   - Lua 5.4: `lua tests/run.lua`
@@ -169,7 +169,7 @@
   - `Labels.Origin(key, est)`, `Labels.Spent(key)`, `Labels.Channel(key)` and the transfer labels look up when called. The tables keep English keys only, as data.
   - `UI.FitWidth(button, minWidth)`: `button:SetWidth(math.max(minWidth, (button:GetTextWidth() or 0) + 24))`. It is used for:
     - Save name (104), Back (72), Report a problem (110);
-    - the range buttons (90);
+    - the range buttons (78);
     - any other fixed-width button in UI.lua.
   - The window's minimum width counts those widths.
 
