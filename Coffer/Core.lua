@@ -70,9 +70,13 @@ function ns.Date(fmt, t)
   if fmt:find("%b", 1, true) then
     fmt = fmt:gsub("%%(.)", function(c)
       if c ~= "b" then return nil end
-      local months = { ns.L("Jan"), ns.L("Feb"), ns.L("Mar"), ns.L("Apr"), ns.L("May"), ns.L("Jun"),
-                       ns.L("Jul"), ns.L("Aug"), ns.L("Sep"), ns.L("Oct"), ns.L("Nov"), ns.L("Dec") }
-      return plain(months[tonumber(d("%m", t))] or d("%b", t))
+      local months = {
+        function() return ns.L("Jan") end, function() return ns.L("Feb") end, function() return ns.L("Mar") end,
+        function() return ns.L("Apr") end, function() return ns.L("May") end, function() return ns.L("Jun") end,
+        function() return ns.L("Jul") end, function() return ns.L("Aug") end, function() return ns.L("Sep") end,
+        function() return ns.L("Oct") end, function() return ns.L("Nov") end, function() return ns.L("Dec") end }
+      local month = months[tonumber(d("%m", t))]
+      return plain(month and month() or d("%b", t))
     end)
   end
   return d(fmt, t)

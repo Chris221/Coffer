@@ -3689,15 +3689,27 @@ test("events: only the last 200 corpses are remembered", function()
 end)
 
 test("AH mail: the client's own name for the Auction House", function()
-  local w = new_world({ money = 0 })
+  local w = new_world({ money = 1000 })
   w:login()
+  w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 2366)
+  loot(w, { { id = 765, n = 5, guid = "GameObject-0-1-2-3-4-5" } })
+  w:add(765, 5)
+  w:fire("LOOT_CLOSED")
+  w:wait(11)
+  w:fire("AUCTION_HOUSE_SHOW")
+  w.hooks.PostItem({ id = 765 }, 1, 5)
+  w:fire("AUCTION_HOUSE_AUCTION_CREATED", 1)
+  w:remove(765, 5)
+  w:fire("AUCTION_HOUSE_CLOSED")
   w.api.BUTTON_LAG_AUCTIONHOUSE = "Auktionshaus"
-  w.inbox[1] = { sender = "Auktionshaus", subject = "Etwas", items = { { id = 765, n = 5 } } }
+  w.inbox[1] = { sender = "Auktionshaus", subject = "Etwas anderes", items = { { id = 765, n = 5 } } }
   w:fire("MAIL_SHOW")
   w.hooks.TakeInboxItem(1, 1)
   w:add(765, 5)
   w:fire("MAIL_CLOSED")
-  eq(#w:events("mail"), 0)
+  eq(w:char().tally.listed[765], nil)
+  eq(w:char().tally.bags[765][1].o, "herbing")
+  eq(w:char().tally.bags[765][1].n, 5)
 end)
 
 test("AH mail: the client's own name for the Auction House refund", function()
@@ -3723,6 +3735,7 @@ test("AH mail: English sender still recognised", function()
   eq(#w:events("ahbuy"), 1)
 end)
 
+-- Guards existing behaviour: the subject pattern already handles numbered blanks.
 test("AH mail: a numbered-blank subject", function()
   local w = new_world({ money = 0 })
   w:login()
