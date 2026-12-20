@@ -102,16 +102,17 @@ local OFF_TIP = "Coffer sends nothing while sharing is off. Your guild's updates
 local NOBODY = "Sharing is on, but no one is ticked in settings, so nothing goes out. Click to stop."
 local ROUTES = { { "guild", "your guildmates" }, { "friends", "your friends" }, { "bnet", "your Battle.net friends" } }
 
+-- A hover that starts with a line's full text: rows don't wrap, so a narrow window cuts a long one.
+local function tipOf(text, more)
+  return function(tooltip)
+    tooltip:SetText(text)
+    if more then tooltip:AddLine(more, 0.8, 0.8, 0.8, true) end
+  end
+end
+
 -- The line at the foot: whether your rates go out, to whom, and a click that switches it.
 local function sharingLine()
   local Comm = ns.Comm
-  -- The row doesn't wrap, so every state's hover starts with its full text.
-  local function tipOf(text, more)
-    return function(tooltip)
-      tooltip:SetText(text)
-      if more then tooltip:AddLine(more, 0.8, 0.8, 0.8, true) end
-    end
-  end
   if not Comm.CanShare() then return { text = TRIAL, tip = tipOf(TRIAL) } end
   local function toggle() Comm.SetSharing(not Comm.Sharing()) end
   if not Comm.Sharing() then
@@ -178,7 +179,8 @@ local function lines(ctx)
         break
       end
     end
-    out[#out + 1] = { text = anyone and ("No one on the board for " .. Labels.origins[o] .. " yet.") or EMPTY }
+    local text = anyone and ("No one on the board for " .. Labels.origins[o] .. " yet.") or EMPTY
+    out[#out + 1] = { text = text, tip = tipOf(text) }
   end
   out[#out + 1] = sharingLine()
   return out

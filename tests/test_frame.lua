@@ -1597,6 +1597,7 @@ test("frame: the activity picker switches the board", function()
     eq(visibleText(rows[1].line), "Activity: Mining")
     eq(rows[2].line.kind, nil)
     eq(rows[2].line.text, "No one on the board for Mining yet.")
+    eq(tipText(rows[2].line), "No one on the board for Mining yet.")
     -- Reopened, Mining is the one marked; an unknown saved activity falls back to Herbing.
     rows[1].scripts.OnMouseUp(rows[1])
     truthy(pickButton(UI, "Mining"):GetText():find("|cffffd100", 1, true), "Mining marked current")
@@ -1888,6 +1889,8 @@ test("frame: an empty board says how to get on it", function()
     eq(visibleText(rows[1].line), "Activity: Herbing")
     eq(rows[2].line.kind, nil)
     eq(rows[2].line.text, "No one on the board yet. Farm herbs, ore, leather, fish or mobs for 30 minutes to get on it.")
+    -- The row doesn't wrap and a narrow window cuts it, so the hover shows it whole.
+    eq(tipText(rows[2].line), rows[2].line.text)
   end, { empty = true })
 end)
 
