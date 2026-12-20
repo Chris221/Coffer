@@ -3735,14 +3735,34 @@ test("AH mail: English sender still recognised", function()
   eq(#w:events("ahbuy"), 1)
 end)
 
--- Guards existing behaviour: the subject pattern already handles numbered blanks.
-test("AH mail: a numbered-blank subject", function()
-  local w = new_world({ money = 0 })
-  w:login()
-  w.api.AUCTION_EXPIRED_MAIL_SUBJECT = "Auktion abgelaufen: %1$s"
-  w.inbox[1] = { sender = "Jemand", subject = "Auktion abgelaufen: Leinenstoff", money = 500 }
-  w:fire("MAIL_SHOW")
-  w.hooks.TakeInboxMoney(1); w:pay(500)
-  w:fire("MAIL_CLOSED")
-  eq(#w:events("mail"), 1)
+-- The sender is not the Auction House's name, so only the subject format can mark this as an AH
+-- return: the client's numbered blank (%1$s) must match for the listing to be cleared.
+test("AH mail: a numbered-blank subject marks an item return", function()
+  local function run(format)
+    local w = new_world({ money = 1000 })
+    w:login()
+    w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 2366)
+    loot(w, { { id = 765, n = 5, guid = "GameObject-0-1-2-3-4-5" } })
+    w:add(765, 5)
+    w:fire("LOOT_CLOSED")
+    w:wait(11)
+    w:fire("AUCTION_HOUSE_SHOW")
+    w.hooks.PostItem({ id = 765 }, 1, 5)
+    w:fire("AUCTION_HOUSE_AUCTION_CREATED", 1)
+    w:remove(765, 5)
+    w:fire("AUCTION_HOUSE_CLOSED")
+    w.api.AUCTION_EXPIRED_MAIL_SUBJECT = format
+    w.inbox[1] = { sender = "Jemand", subject = "Auktion abgelaufen: Leinenstoff", items = { { id = 765, n = 5 } } }
+    w:fire("MAIL_SHOW")
+    w.hooks.TakeInboxItem(1, 1)
+    w:add(765, 5)
+    w:fire("MAIL_CLOSED")
+    return w
+  end
+  local w = run("Auktion abgelaufen: %1$s")
+  eq(w:char().tally.listed[765], nil)
+  eq(w:char().tally.bags[765][1].o, "herbing")
+  local other = run("Etwas ganz anderes: %1$s")
+  truthy(other:char().tally.listed[765], "a format that does not match leaves the listing")
+  eq(other:char().tally.bags[765][1].o, "mail")
 end)
