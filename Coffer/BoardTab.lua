@@ -105,13 +105,17 @@ local ROUTES = { { "guild", "your guildmates" }, { "friends", "your friends" }, 
 -- The line at the foot: whether your rates go out, to whom, and a click that switches it.
 local function sharingLine()
   local Comm = ns.Comm
-  if not Comm.CanShare() then return { text = TRIAL } end
+  -- The row doesn't wrap, so every state's hover starts with its full text.
+  local function tipOf(text, more)
+    return function(tooltip)
+      tooltip:SetText(text)
+      if more then tooltip:AddLine(more, 0.8, 0.8, 0.8, true) end
+    end
+  end
+  if not Comm.CanShare() then return { text = TRIAL, tip = tipOf(TRIAL) } end
   local function toggle() Comm.SetSharing(not Comm.Sharing()) end
   if not Comm.Sharing() then
-    return { kind = "row", text = OFF, click = toggle, tip = function(tooltip)
-      tooltip:SetText(OFF)
-      tooltip:AddLine(OFF_TIP, 0.8, 0.8, 0.8, true)
-    end }
+    return { kind = "row", text = OFF, click = toggle, menu = function() end, tip = tipOf(OFF, OFF_TIP) }
   end
   local who = {}
   for _, r in ipairs(ROUTES) do
@@ -125,7 +129,8 @@ local function sharingLine()
   else
     text = "Sharing your rates with " .. table.concat(who, " and ") .. " who use Coffer. Click to stop."
   end
-  return { kind = "row", text = text, click = toggle }
+  -- menu: a right-click does nothing (it would otherwise fall through to click).
+  return { kind = "row", text = text, click = toggle, menu = function() end, tip = tipOf(text) }
 end
 
 -- The down arrow the game's own dropdown button shows, at the font's height.

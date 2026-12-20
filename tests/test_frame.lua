@@ -2082,6 +2082,48 @@ test("frame: on a trial account the sharing line says so and a click does nothin
   end, { empty = true, before = function(w) w.api.IsTrialAccount = function() return true end end })
 end)
 
+test("frame: every state of the sharing line has a hover that starts with its full text", function()
+  boardWorld(function(w, UI, d)
+    local function check()
+      local text, row = shareText(UI)
+      local tip = tipText(row.line)
+      eq(tip:sub(1, #text), text)
+    end
+    check()
+    d.settings.share = true
+    UI.Refresh()
+    check()
+    d.settings.shareGuild = false
+    UI.Refresh()
+    check()
+    d.settings.shareFriends, d.settings.shareBnet = false, false
+    UI.Refresh()
+    check()
+    w.api.IsTrialAccount = function() return true end
+    UI.Refresh()
+    check()
+  end, { empty = true })
+end)
+
+test("frame: a right-click on the sharing line changes nothing", function()
+  local hellos = 0
+  boardWorld(function(w, UI, d)
+    local _, row = shareText(UI)
+    row.scripts.OnMouseUp(row, "RightButton")
+    eq(d.settings.share, nil)
+    eq(hellos, 0)
+    row.scripts.OnMouseUp(row, "LeftButton")
+    eq(d.settings.share, true)
+    _, row = shareText(UI)
+    row.scripts.OnMouseUp(row, "RightButton")
+    eq(d.settings.share, true, "a right-click doesn't turn it off either")
+    eq(hellos, 1)
+  end, { empty = true, before = function(w)
+    local real = w.ns.Comm.Hello
+    w.ns.Comm.Hello = function(...) hellos = hellos + 1; return real(...) end
+  end })
+end)
+
 test("frame: the sharing line is last, after the empty text too", function()
   boardWorld(function(w, UI)
     local rows = logRows(UI)
@@ -2119,7 +2161,14 @@ test("frame: the board draws a player at the limits the receiver accepts", funct
     local top = lineLike(UI, "^%d+%. Zed  lvl 60")
     local tip = tipText(top)
     truthy(tip:find("\nDead Peak  ", 1, true), "a named dungeon: " .. tip)
-    truthy(tip:find("\nUnknown zone  ", 1, true), "an unnamed dungeon, zone 0 or a map the game doesn't know: " .. tip)
+    local unknown, zoneLines = 0, 0
+    for l in (tip .. "\n"):gmatch("([^\n]*)\n") do
+      if l:find("^Unknown zone  ") then unknown = unknown + 1 end
+      if l:find("/h  ", 1, true) then zoneLines = zoneLines + 1 end
+    end
+    eq(zoneLines, 30, tip)
+    eq(unknown, 27, "25 unnamed dungeons, zone 0 and a map the game doesn't know")
+    truthy(tip:find("\n" .. string.rep("x", 64) .. "  ", 1, true), "the longest name shows whole")
     truthy(tip:find("\nFelwood  ", 1, true), tip)
     truthy(not tip:find("?", 1, true), "no question marks: " .. tip)
   end, { setup = function(w)

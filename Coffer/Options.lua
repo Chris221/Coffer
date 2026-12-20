@@ -265,7 +265,8 @@ local function buildSharing(panel)
     above, indent = box, 0
   end
   Options.hiddenLabel = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-  Options.hiddenLabel:SetPoint("TOPLEFT", above, "BOTTOMLEFT", 4, -10)
+  -- the route boxes sit 24 px in; back out so this and everything below keep the old left edge
+  Options.hiddenLabel:SetPoint("TOPLEFT", above, "BOTTOMLEFT", -20, -10)
   Options.hiddenButton = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
   Options.hiddenButton:SetSize(130, 22)
   Options.hiddenButton:SetPoint("LEFT", Options.hiddenLabel, "RIGHT", 12, 0)

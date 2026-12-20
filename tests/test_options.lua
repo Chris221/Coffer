@@ -663,3 +663,15 @@ test("options: hidden players are counted and shown again", function()
     eq(O.hiddenButton.enabled, false)
   end)
 end)
+
+test("options: the new controls leave the reset button where it was, below the realm-time box", function()
+  pageWorld({}, function(w)
+    local O = w.ns.Options
+    O.panel:Show()
+    -- x offsets down the chain: the box under realm time, its line, the first route box, the rest, hidden players
+    local x = O.shareCheck.anchor.x + O.shareLine.anchor.x + O.routeChecks.guild.anchor.x
+      + O.routeChecks.friends.anchor.x + O.routeChecks.bnet.anchor.x + O.hiddenLabel.anchor.x
+    eq(x, 4, "Hidden players sits where the reset button did, 4 right of the realm-time box")
+    eq(O.resetButton.anchor.x, 0)
+  end)
+end)
