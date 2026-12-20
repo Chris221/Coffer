@@ -50,6 +50,22 @@ local function stripMarks(s)
   return table.concat(out)
 end
 
+-- A /coffer command removed: from "/coffer" to the first ":" or " - " (a help line's description
+-- follows it), or the end of the line.
+local function stripCommands(s)
+  local out, i = {}, 1
+  while true do
+    local a = s:find("/coffer", i, true)
+    if not a then out[#out + 1] = s:sub(i); break end
+    out[#out + 1] = s:sub(i, a - 1) .. " "
+    local colon, dash = s:find(":", a, true), s:find(" - ", a, true)
+    local stop = colon and dash and math.min(colon, dash) or colon or dash
+    if not stop then break end
+    i = (stop == colon) and stop + 1 or stop + 3
+  end
+  return table.concat(out)
+end
+
 -- The English words left once marks, codes, links and allowed text are removed.
 function M.leftover(texts, allow)
   local found = {}
@@ -60,7 +76,7 @@ function M.leftover(texts, allow)
     s = s:gsub("|T.-|t", " ")
     s = s:gsub("|c%x%x%x%x%x%x%x%x", " ")
     s = s:gsub("|r", " ")
-    s = s:gsub("/coffer[^:]*:?", " ")
+    s = stripCommands(s)
     for _, a in ipairs(allow or {}) do s = s:gsub(plain(a), " ") end
     s = s:gsub("Coffer", " ")
     s = s:gsub("item:%d+", " ")

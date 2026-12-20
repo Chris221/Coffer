@@ -816,6 +816,8 @@ local CHAT_ALLOW = { "Mainy-Realm", "Mainy", "Twinky-Realm", "Twinky", "Realm", 
 local function chatWorld()
   local w = new_world({ money = 1000 })
   w:login()
+  load_addon(w.ns, "Coffer/Query.lua")
+  load_addon(w.ns, "Coffer/UI.lua")
   local said = {}
   w.api.DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) said[#said + 1] = m end }
   marked.on(w.ns)
@@ -824,7 +826,7 @@ end
 
 test("marked: chat", function()
   local w, said = chatWorld()
-  local E = w.ns.Events
+  local E, realUI = w.ns.Events, w.ns.UI
   for _, cmd in ipairs({ "help", "bogus", "alt add twinky", "alt add", "alt remove Twinky", "alt remove",
                          "alt remove Nobody", "alt add Foo-Argent Dawn", "alt list", "reset", "reset ui",
                          "minimap", "bug", "settings" }) do
@@ -849,7 +851,36 @@ test("marked: chat", function()
   end
   truthy(text:find("«Coffer: usage {cmd}", 1, true) == nil, "no blank left unfilled")
   truthy(text:find("{", 1, true) == nil, "no blank left unfilled in " .. text)
-  marked.check(said, CHAT_ALLOW)
+  -- every help line but the board's three test lines is looked up
+  local help = 0
+  for _, line in ipairs(said) do
+    if line:find("^  «/coffer") or line:find("commands:", 1, true) then
+      if not line:find("/coffer board ", 1, true) then
+        help = help + 1
+        truthy(line:find("«", 1, true), "help line is marked: " .. line)
+      end
+    end
+  end
+  eq(help, 33)  -- eleven lines, shown by help, bogus and reset
+  -- the probe's on and off lines are looked up; its own lines and its zone fallback stay English
+  w.ns.UI = realUI
+  local from = #said
+  E.Slash("probe")
+  E.Slash("probe")
+  eq({ said[from + 1], said[#said] }, { "«Coffer probe: on»", "«Coffer probe: off»" })
+  w:db().probe = {}
+  E.Slash("probe")
+  E.ProbeClock("mining", 5, "x", 99999)
+  local last = w:db().probe[#w:db().probe]
+  truthy(last:find("zone 99999 Unknown zone ", 1, true), last)
+  truthy(not last:find("«", 1, true), last)
+  E.Slash("probe")
+  -- everything said, but the board's test lines and the probe's own lines (both stay English)
+  local checked = {}
+  for i, line in ipairs(said) do
+    if i <= from and not line:find("/coffer board ", 1, true) then checked[#checked + 1] = line end
+  end
+  marked.check(checked, CHAT_ALLOW)
   -- the settings page's own chat lines
   settingsWorld({ InCombatLockdown = function() return true end }, function(sw)
     local lines = {}

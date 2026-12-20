@@ -58,6 +58,8 @@ test("marked.leftover", function()
   eq(marked.leftover({ "Mainy" }, { "Mainy" }), {})
   eq(marked.leftover({ "item:123", "/coffer alt add <Name>: «adds»" }), {})
   eq(marked.leftover({ "Coffer |Hitem:5|hSword|h |T123:0|t" }), {})
+  eq(marked.leftover({ "  /coffer alt add <Name[-Realm]> - adds an alt" }), { "adds", "an", "alt" })
+  eq(marked.leftover({ "  /coffer alt add <Name[-Realm]> - «adds an alt»" }), {})
 end)
 
 test("marked.tooltip records lines", function()
