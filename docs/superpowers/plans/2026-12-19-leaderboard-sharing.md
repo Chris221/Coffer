@@ -16,7 +16,7 @@ and hidden players. Tests drive two or more fake worlds joined by a fake message
 **Tech Stack:** Lua 5.1 WoW addon (five clients); tests on Lua 5.4 and Lua 5.1.
 
 **Spec:** `docs/superpowers/specs/2026-12-19-leaderboard-design.md`: "Addon messages on the five clients",
-"Sharing", "Settings", "Testing alone", "Testing" (PR 2) and "Docs". Task 7 writes this plan's calls into it.
+"Sharing", "Settings", "Testing alone", "Testing" (PR 2) and "Docs". Task 8 writes this plan's calls into it.
 
 ## Global Constraints
 
@@ -128,7 +128,8 @@ name    := "I" digits "=" escaped                  -- the name of the instance w
 ### Saved and in memory
 
 - **Saved:**
-  - `db.settings.share` is true while sharing is on.
+  - `db.settings.share` is true while sharing is on. `db.settings.shareGuild`, `shareFriends` and
+    `shareBnet` say who gets it (Task 5); each is on unless it is `false`.
   - `db.shareID` is the player id, made the first time sharing is turned on: `ID_LEN` random `[A-Za-z0-9]`.
   - `db.peers[id] = { name, heard, chars, names }`:
     - `name` is the display name of the character that sent it;
@@ -448,9 +449,9 @@ would leave receivers with half an update, so the rest of it is dropped and sent
     `BN_FRIEND_INFO_CHANGED` and `BN_FRIEND_ACCOUNT_ONLINE`, which call `Comm.FriendsChanged()`.
   - **What's accepted.**
     - The prefix is `PREFIX`; `Share.Parse` works; the client letter is your own.
-    - Your own id (`db.shareID`) is dropped. The one exception is echo (Task 6), which reads
+    - Your own id (`db.shareID`) is dropped. The one exception is echo (Task 7), which reads
       `Comm.state.echo`.
-    - A check is handled only by Task 6.
+    - A check is handled only by Task 7.
     - `GUILD`: accepted.
     - `WHISPER`: only from a guild member (roster) or a character friend.
     - Battle.net: only when `GetGameAccountInfoByID(senderID)` shows `"WoW"` on your game version (where
@@ -529,15 +530,86 @@ would leave receivers with half an update, so the rest of it is dropped and sent
 - [ ] **Step 4: Both suites pass.**
 - [ ] **Step 5: Commit** `"Share leaderboard lines with your guild and friends"` by path.
 
-### Task 5: The Board tab and settings
+### Task 5: Who to share with, and the offline line
+
+Added on 2026-12-19 at Chris's request, after the plan was approved: three choices for who gets your
+rates, and hiding the game's "player not found" line when it follows one of Coffer's own whispers.
+
+**Files:**
+- Modify: `Coffer/Comm.lua`, `Coffer/Events.lua` (`E.SystemFilter`)
+- Test: `tests/test_comm.lua`
+
+**Interfaces:**
+- Consumes: Tasks 3-4's recipients, answers, known friends, `Comm.SameName`, `lastPayload` and the owed
+  resend.
+- Produces:
+  - **Routes.** `Comm.Route(kind) -> bool` and `Comm.SetRoute(kind, on)`, where kind is `"guild"`,
+    `"friends"` or `"bnet"`. They read and write `db.settings.shareGuild`, `shareFriends` and
+    `shareBnet`. Each route is on unless its field is `false`, so every save starts with all three on.
+  - **Who gets what.** Recipients, answers to a hello, and `Comm.Broadcast` follow the routes:
+    - the guild channel only with the guild route on;
+    - a character friend by whisper only with the friends route on, and then also when they're in your
+      guild if the guild route is off;
+    - a Battle.net friend only with the Battle.net route on, and only when no route that's on already
+      reaches their character (the guild, or a character friend);
+    - a hello is answered only when a route that's on reaches its sender: a guild member with the guild
+      route, a character friend with the friends route, a Battle.net friend with the Battle.net route.
+  - **Turning a route off** (with sharing on):
+    - queues `stop` to that route's players: the guild channel, or each known character friend, or
+      each known Battle.net friend;
+    - then clears `lastPayload` and owes a resend, so the next `Comm.Tick` sends your update again to
+      the routes still on (a guild stop also reaches guildmates who are your friends).
+  - **Turning a route on** (with sharing on) sends a hello to that route's players.
+  - With sharing off, a route change sends nothing. Receiving doesn't change: what reaches you still
+    shows, whatever the routes say.
+  - **Known friends who went offline.** `Comm.Broadcast` and the stops skip a known character friend
+    who isn't `connected` now, and a known Battle.net account that isn't online now.
+  - **The offline line.** Comm remembers each name it whispers, with the time.
+    - `Comm.HideSystem(msg) -> bool` is true when `msg` is the game's "player not found" line for a
+      name Coffer whispered in the last 5 seconds (names compared with `Comm.SameName`).
+    - The line's format is the game's `ERR_CHAT_PLAYER_NOT_FOUND_S` (a `%s` format), else
+      `"No player named '%s' is currently playing."`. Magic characters in it are escaped before it's
+      turned into a pattern.
+    - A match doesn't forget the name, because the filter runs once per chat frame. The name also leaves
+      the known friends.
+    - `E.SystemFilter` calls it inside its existing `xpcall`, before the sale note, and returns `true`
+      (hide the line) when it answers true.
+
+- [ ] **Step 1: Write the failing tests.**
+  - `comm: each route can be turned off`.
+    - With all three on, a hello reaches the guild, a character friend and a Battle.net friend.
+    - With the guild route off, no guild message goes out, and a character friend who's in the guild
+      now gets a whisper.
+    - With the friends route off, no whisper; with the Battle.net route off, no Battle.net message.
+    - A save without the fields starts with all three on.
+  - `comm: a hello is answered only on a route that's on`. With the guild route off, a guild member's
+    hello gets no answer; a friend's still does.
+  - `comm: turning a route off tells those players and resends to the rest`. Turning the guild route off
+    sends a `1S` to the guild, and the next tick sends your update by whisper to a guildmate who is also
+    your friend.
+  - `comm: turning a route on says hello there`. With sharing off, route changes send nothing.
+  - `comm: offline known friends aren't whispered`. A known friend logs off (`bus.online[name] = false`);
+    the next `Comm.Broadcast` and the stops skip them.
+  - `comm: the offline line after Coffer's whisper is hidden`.
+    - After Coffer whispers Bob, `E.SystemFilter(nil, "CHAT_MSG_SYSTEM", "No player named 'Bob' is currently playing.")`
+      returns true, and Bob leaves the known friends.
+    - The same line for a name Coffer didn't whisper, or 6 seconds after the whisper, returns false.
+    - With `ERR_CHAT_PLAYER_NOT_FOUND_S` set to another language's format, that format is matched.
+    - A sale line still gets its note, as before.
+- [ ] **Step 2: Run; the new tests fail.**
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Both suites pass.**
+- [ ] **Step 5: Commit** `"Choose who to share with, and hide Coffer's offline-whisper line"` by path.
+
+### Task 6: The Board tab and settings
 
 **Files:**
 - Modify: `Coffer/BoardTab.lua`, `Coffer/UI.lua`, `Coffer/Options.lua`
 - Test: `tests/test_frame.lua`, `tests/test_options.lua`
 
 **Interfaces:**
-- Consumes: `Board.Peers`, `Share.Hide / ShowHidden / HiddenCount`, `Comm.Sharing / CanShare / SetSharing`
-  and `Comm.Extra()`. `Comm.Extra()` gives the echo and made-up players (Task 6) as `Board.Peers`'s
+- Consumes: `Board.Peers`, `Share.Hide / ShowHidden / HiddenCount`, `Comm.Sharing / CanShare / SetSharing`,
+  `Comm.Route / SetRoute` and `Comm.Extra()`. `Comm.Extra()` gives the echo and made-up players (Task 7) as `Board.Peers`'s
   `extra`, and `{}` until then. It is looked up through `ns.Comm`.
 - Produces:
   - **`UI.ZoneName(z, names)`.** For a negative `z`: `ns.Events.InstanceName(-z)`, else `names[-z]`,
@@ -555,7 +627,11 @@ would leave receivers with half an update, so the rest of it is dropped and sent
   - **The sharing line**, always the tab's last line (after the empty text too). Exact text:
     - off: `Sharing is off: nobody sees your rates. Click to share.` Its hover:
       `Coffer sends nothing while sharing is off. Your guild's updates still reach you; your friends' reach you once you share.`
-    - on: `Sharing your rates with your guild and friends who use Coffer. Click to stop.`
+    - on, with all three routes on: `Sharing your rates with your guild and friends who use Coffer. Click to stop.`
+    - on, with some routes off: `Sharing your rates with <who> who use Coffer. Click to stop.` Here
+      `<who>` lists the routes that are on, in this order: `your guildmates`, `your friends`,
+      `your Battle.net friends`. Two are joined with ` and `; three never occur here.
+    - on, with every route off: `Sharing is on, but no one is ticked in settings, so nothing goes out. Click to stop.`
     - Trial or Veteran: `Trial and Veteran accounts can't send addon messages, so this account can't share.`
       This line has no click.
 
@@ -563,6 +639,9 @@ would leave receivers with half an update, so the rest of it is dropped and sent
   - **Settings**, after the realm-time box:
     - **Sharing box:** `Share my farming rates on the leaderboard` (`Options.shareCheck`).
     - **The line under it:** `Sends your characters' class, level and 30-day time and gold for each farming activity and zone to your guild and online friends who use Coffer. Never your gold, your items or your alts' names.`
+    - **Who gets it:** three boxes under it, indented: `With my guild`, `With my friends` and
+      `With my Battle.net friends` (`Options.routeChecks`). Each shows `Comm.Route` and calls
+      `Comm.SetRoute`. They are greyed while sharing is off or can't be turned on.
     - **On a Trial or Veteran account:** the box is disabled and greyed, and the line under it reads the
       Trial text.
     - **Hidden players:** `Hidden players: N`, and a `Show them again` button (`Share.ShowHidden`),
@@ -586,9 +665,13 @@ would leave receivers with half an update, so the rest of it is dropped and sent
     - Off text → click → on: `db.settings.share` is true and a hello is queued.
     - Click again → off.
     - On a Trial account, the line has the Trial text and a click does nothing.
+    - With the guild route off, the on-text reads `Sharing your rates with your friends and your Battle.net friends who use Coffer. Click to stop.`
+      With every route off, it reads the "no one is ticked" text.
   - `options: the sharing box and hidden players`.
     - The box shows `db.settings.share`, and clicking it toggles sharing through `Comm.SetSharing`.
     - A Trial account disables it and shows the Trial text.
+    - The three route boxes show `Comm.Route`, clicking one calls `Comm.SetRoute`, and they're greyed
+      while sharing is off.
     - `"Hidden players: 2"`; Show them again clears it and greys the button.
   - The existing test that all eight tabs fit at the smallest width still passes.
 - [ ] **Step 2: Run; the new tests fail.**
@@ -596,7 +679,7 @@ would leave receivers with half an update, so the rest of it is dropped and sent
 - [ ] **Step 4: Both suites pass.**
 - [ ] **Step 5: Commit** `"Show other players and the sharing switch on the Board tab"` by path.
 
-### Task 6: The test commands
+### Task 7: The test commands
 
 **Files:**
 - Modify: `Coffer/Comm.lua`, `Coffer/Events.lua` (HELP)
@@ -659,7 +742,7 @@ would leave receivers with half an update, so the rest of it is dropped and sent
 - [ ] **Step 4: Both suites pass.**
 - [ ] **Step 5: Commit** `"Add the board check, echo and fake commands"` by path.
 
-### Task 7: Docs and the spec
+### Task 8: Docs and the spec
 
 **Files:** Modify `README.md`, `CHANGELOG.md` and `docs/superpowers/specs/2026-12-19-leaderboard-design.md`.
 
@@ -669,6 +752,7 @@ would leave receivers with half an update, so the rest of it is dropped and sent
     - what's sent and to whom, and when (at login, in answer to a hello, at most every 5 minutes when
       it changes);
     - off by default; turning it off tells everyone online to drop your lines;
+    - the three boxes for who gets it (guild, friends, Battle.net friends);
     - Hide;
     - "among friends, not cheat-proof".
   - **Commands:** the three board commands.
@@ -689,6 +773,8 @@ would leave receivers with half an update, so the rest of it is dropped and sent
     - a lockdown that splits an update drops the rest and sends it again later;
     - echo also whispers yourself, since your own guild messages may not come back;
     - Hide works on echo and made-up lines too;
+    - Chris's additions: the three route boxes, and hiding the game's "player not found" line after
+      Coffer's own whisper (also in "Settings");
     - check's result words;
     - the exact limits and timings.
   - In "Constraints": PR 2 works in `Coffer-sharing` on `feat/leaderboard-sharing`.
