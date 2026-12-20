@@ -3,7 +3,8 @@ local _, ns = ...
 -- Drops: which mobs each looted item dropped from, how often, and where. Pure: no frames, no game
 -- API. The saved tables are db.mobs[npcID] = { n = corpses looted, name } and
 -- db.drops[itemID][npcID] = { k = corpses that dropped it, n = how many came, t = when last,
--- w = { ["<zone>:<area>"] = corpses } }.
+-- w = { ["<zone>:<area>"] = { k = corpses, t = when last } } }. A full list makes room for a new
+-- entry by dropping one last seen over GRACE ago (fewest corpses), else the oldest.
 
 local Drops = {}
 ns.Drops = Drops
@@ -11,6 +12,7 @@ ns.Drops = Drops
 Drops.MAX_MOBS = 10   -- mobs kept per item
 Drops.MAX_PLACES = 5  -- places kept per mob per item
 Drops.TIP_MOBS = 3    -- mob lines in the hover
+Drops.GRACE = 3600    -- s: an entry newer than this is not evicted while an older one exists
 
 local UNKNOWN = "Unknown mob"
 
@@ -42,49 +44,60 @@ function Drops.Place(zone, area)
   return zone .. ":" .. (area or "")
 end
 
--- Drops the entry of t with the lowest rank (worse(a, b) true when a should go before b).
-local function evict(t, worse)
-  local victim
-  for key, v in pairs(t) do
-    if victim == nil or worse(key, v, victim, t[victim]) then victim = key end
+-- True when entry a (key ka) should go before entry b (key kb): fewest corpses first, then the
+-- oldest, then the key that sorts first. oldFirst puts the oldest ahead of the fewest corpses.
+local function goesFirst(ka, a, kb, b, oldFirst)
+  if oldFirst then
+    if a.t ~= b.t then return a.t < b.t end
+    if a.k ~= b.k then return a.k < b.k end
+  else
+    if a.k ~= b.k then return a.k < b.k end
+    if a.t ~= b.t then return a.t < b.t end
   end
+  return ka < kb
+end
+
+-- Drops one entry of t ({ k, t } each) to make room for a new one at epoch. Entries last seen more
+-- than GRACE before epoch are the victims first (fewest corpses), so two new kinds farmed together
+-- don't evict each other; with none that old, the oldest goes.
+local function evict(t, epoch)
+  local old, any
+  for key, v in pairs(t) do
+    if epoch - v.t > Drops.GRACE and (old == nil or goesFirst(key, v, old, t[old])) then old = key end
+    if any == nil or goesFirst(key, v, any, t[any], true) then any = key end
+  end
+  local victim = old
+  if victim == nil then victim = any end
   if victim ~= nil then t[victim] = nil end
 end
 
--- Fewest corpses goes first, the oldest drop on a tie.
-local function mobWorse(ka, a, kb, b)
-  if a.k ~= b.k then return a.k < b.k end
-  if a.t ~= b.t then return a.t < b.t end
-  return ka < kb
-end
-
--- Fewest corpses goes first, the key that sorts first on a tie.
-local function placeWorse(ka, a, kb, b)
-  if a ~= b then return a < b end
-  return ka < kb
-end
-
-local function count(t)
+local function size(t)
   local n = 0
   for _ in pairs(t) do n = n + 1 end
   return n
 end
 
--- Records one corpse of npcID that dropped count of itemID at place, at epoch, within the caps.
-function Drops.Item(db, itemID, npcID, count_, place, epoch)
+-- Records one corpse of npcID that dropped qty of itemID at place, at epoch, within the caps.
+function Drops.Item(db, itemID, npcID, qty, place, epoch)
   local item = db.drops[itemID]
   if not item then item = {}; db.drops[itemID] = item end
   local d = item[npcID]
   if not d then
-    if count(item) >= Drops.MAX_MOBS then evict(item, mobWorse) end
+    if size(item) >= Drops.MAX_MOBS then evict(item, epoch) end
     d = { k = 0, n = 0, w = {} }
     item[npcID] = d
   end
   d.k = d.k + 1
-  d.n = d.n + count_
+  d.n = d.n + qty
   d.t = epoch
-  if d.w[place] == nil and count(d.w) >= Drops.MAX_PLACES then evict(d.w, placeWorse) end
-  d.w[place] = (d.w[place] or 0) + 1
+  local p = d.w[place]
+  if not p then
+    if size(d.w) >= Drops.MAX_PLACES then evict(d.w, epoch) end
+    p = { k = 0 }
+    d.w[place] = p
+  end
+  p.k = p.k + 1
+  p.t = epoch
 end
 
 -- The drop rate of k in n corpses: one decimal under 10%, whole from 10%.
@@ -102,7 +115,8 @@ end
 -- zone's own name).
 local function placeText(w, zoneName)
   local bestKey, bestN
-  for key, c in pairs(w) do
+  for key, p in pairs(w) do
+    local c = p.k
     if bestKey == nil or c > bestN or (c == bestN and key < bestKey) then bestKey, bestN = key, c end
   end
   if bestKey == nil then return "" end

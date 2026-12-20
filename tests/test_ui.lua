@@ -633,7 +633,7 @@ end)
 
 test("ui: the item tooltip lists the mobs an item drops from", function()
   local db = { mobs = { [116] = { name = "Defias Pillager", n = 80 } },
-    drops = { [2589] = { [116] = { k = 12, n = 15, t = 1, w = { ["1436:The Molsen Farm"] = 12 } } } } }
+    drops = { [2589] = { [116] = { k = 12, n = 15, t = 1, w = { ["1436:The Molsen Farm"] = { k = 12, t = 1 } } } } } }
   local lines = UI.ItemTip({ kind = "item", itemID = 2589, n = 3 }, db, nil, function() end,
     function() return "Westfall" end)
   local texts = {}

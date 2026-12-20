@@ -3544,7 +3544,7 @@ test("events: a mob corpse counts once, with its items, name and place", functio
   local d = db.drops[2589][116]
   eq(d.k, 1)
   eq(d.n, 2)
-  eq(d.w, { ["1436:The Molsen Farm"] = 1 })
+  eq(d.w, { ["1436:The Molsen Farm"] = { k = 1, t = d.t } })
 end)
 
 test("events: a coin-only corpse counts with no item", function()
