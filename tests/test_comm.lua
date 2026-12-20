@@ -1,5 +1,6 @@
--- Comm: the sender. Worlds on a fake message bus (fake_social): who gets a message, the send queue and
--- its timing, the sharing gate, and the lockdown rules.
+-- Comm: sending and receiving. Worlds on a fake message bus (fake_social): who gets a message, the send
+-- queue and its timing, the sharing gate, the lockdown rules, who is listened to, and the hello / answer /
+-- update / stop conversation.
 require("fake_wow")
 require("fake_social")
 
@@ -12,6 +13,49 @@ local function player(bus, name, social, wopts)
   w.api.DEFAULT_CHAT_FRAME = { AddMessage = function() end }
   w:login()
   return w
+end
+
+-- A world whose save already has sharing on, so its login hello is the one that goes out.
+local function sharer(bus, name, social, wopts)
+  wopts = wopts or {}
+  wopts.db = wopts.db or { settings = { share = true } }
+  return player(bus, name, social, wopts)
+end
+
+-- Farmed lines for one character, written straight into the save: sec seconds and cu copper of activity
+-- o in zone z today. char, when given, is the character's saved class and level.
+local function farmed(w, key, o, z, sec, cu, char)
+  local d = w:db()
+  local day = w.ns.DayKey(w.api.time())
+  d.farm[key] = d.farm[key] or {}
+  d.farm[key][day] = d.farm[key][day] or {}
+  d.farm[key][day][o] = { [z] = { sec, cu } }
+  if char then d.chars[key] = char end
+end
+
+-- The names other players' lines show under on w's board, sorted.
+local function boardNames(w)
+  local out = {}
+  for _, e in ipairs(w.ns.Board.Peers(w:db())) do out[#out + 1] = e.name end
+  table.sort(out)
+  return out
+end
+
+local function probed(w, text)
+  for _, line in ipairs(w:db().probe or {}) do
+    if line:find(text, 1, true) then return true end
+  end
+  return false
+end
+
+local function routeOf(m)
+  return m.via == "bn" and ("bn " .. tostring(m.target)) or (m.chatType .. " " .. tostring(m.target))
+end
+
+local function count(t)
+  local n = 0
+  for _ in pairs(t) do n = n + 1 end
+  return n
 end
 
 local GUILD = { kind = "guild" }
@@ -38,13 +82,14 @@ local function kill(w, coin)
   w:fire("LOOT_CLOSED")
 end
 
-test("comm: nothing is sent with sharing off", function()
+test("comm: with sharing off you still get guild updates and send nothing", function()
   local bus = social_bus()
   local A = player(bus, "Aaa", { guild = "G", friends = { "Ccc-Realm" }, id = 10, project = 2,
     bnet = { { id = 11, name = "Dee", realm = "Realm", project = 2 } } }, { money = 10 })
-  player(bus, "Bbb", { guild = "G", id = 12, project = 2 })
-  player(bus, "Ccc", { id = 13, project = 2 })
-  player(bus, "Dee", { id = 11, project = 2 })
+  local B = player(bus, "Bbb", { guild = "G", id = 12, project = 2 })
+  local C = player(bus, "Ccc", { id = 13, project = 2, friends = { "Aaa-Realm" } })
+  local D = player(bus, "Dee", { id = 11, project = 2,
+    bnet = { { id = 10, name = "Aaa", realm = "Realm", project = 2 } } })
   A:login()
   A:fire("PLAYER_ENTERING_WORLD", false, false)
   A:fire("PLAYER_ENTERING_WORLD", false, true)
@@ -64,6 +109,21 @@ test("comm: nothing is sent with sharing off", function()
   A.ns.Comm.SendUpdate(GUILD)
   bus:wait(60)
   eq(#A.sent, 0)
+  -- The others share: a hello reaches A by each route, and B's update to the guild shows.
+  kill(B, 50)
+  for _, w in ipairs({ B, C, D }) do w.ns.Comm.SetSharing(true) end
+  bus:wait(10)
+  eq(#B.sent + #C.sent + #D.sent, 3, "three hellos")
+  B.ns.Comm.Broadcast()
+  for _ = 1, 4 do
+    bus:wait(30)
+    A.ns.Events.Tick()
+  end
+  eq(#A.sent, 0, "no answer and no update")
+  local peer = A:db().peers[B:db().shareID]
+  truthy(peer, "B's update reached A")
+  eq(peer.name, "Bbb")
+  eq(#peer.chars, 1)
   truthy(not A.ns.Comm.Sharing())
 end)
 
@@ -477,4 +537,574 @@ test("comm: a part that keeps failing drops its whole update and sends it again 
   A.ns.Events.Tick()
   A:wait(10)
   eq(#after(A, n2), 1, "no resend")
+end)
+
+-- Receiving, and the conversation --------------------------------------------------------------------------
+
+test("comm: a hello gets an answer, and it shows", function()
+  local bus = social_bus()
+  local B = player(bus, "Bob", { guild = "G" })
+  farmed(B, "Bob-Realm", "herbing", 1448, 3600, 200000)
+  farmed(B, "Zyx-Realm", "mining", 1440, 2400, 90000, { class = "MAGE", level = 30 })
+  B.ns.Comm.SetSharing(true)
+  local A = sharer(bus, "Ann", { guild = "G" })
+  local nB = #B.sent
+  A:wait(4.9)
+  eq(#A.sent, 0, "the hello waits 5 s")
+  A:wait(0.1)
+  eq(types(A.sent), "H")
+  eq(A.sent[1].chatType, "GUILD")
+  eq(A.sent[1].text, "1He" .. A:db().shareID)
+  B:wait(1.9)
+  eq(#after(B, nB), 0, "the answer waits at least 2 s")
+  B:wait(6.1)
+  local answer = after(B, nB)
+  eq(#answer, 1, "answered within 8 s")
+  eq(answer[1].chatType, "WHISPER")
+  eq(answer[1].target, "Ann-Realm")
+  eq(answer[1].text:sub(1, 3), "1Ue")
+  local peer = A:db().peers[B:db().shareID]
+  truthy(peer, "B's lines are saved")
+  eq(peer.name, "Bob")
+  eq(peer.heard, A.api.time())
+  eq(#peer.chars, 2)
+  eq(peer.chars[2].class, "MAGE")
+  eq(peer.chars[2].level, 30)
+  eq(boardNames(A), { "Bob", "alt of Bob" })
+  -- A guildmate's answer comes by whisper, but the guild already reaches them: not a known friend.
+  eq(A.ns.Comm.state.known, {})
+end)
+
+test("comm: each hello is answered on its own route", function()
+  local bus = social_bus()
+  local A = player(bus, "Aaa", { guild = "G", id = 10, project = 2, friends = { "Ccc-Realm" },
+    bnet = { { id = 14, name = "Ddd", realm = "Realm", project = 2 } } })
+  local B = player(bus, "Bbb", { guild = "G", id = 12, project = 2 })
+  local C = player(bus, "Ccc", { id = 13, project = 2, friends = { "Aaa-Realm" } })
+  local D = player(bus, "Ddd", { id = 14, project = 2,
+    bnet = { { id = 10, name = "Aaa", realm = "Realm", project = 2 } } })
+  A.ns.Comm.SetSharing(true)
+  bus:wait(10)
+  local n0 = #A.sent
+  eq(n0, 3, "A's own hellos, unanswered while the others don't share")
+  for _, w in ipairs({ B, C, D }) do w.ns.Comm.SetSharing(true) end
+  bus:wait(10)
+  bus:wait(10)
+  local routes = {}
+  for _, m in ipairs(after(A, n0)) do
+    eq(m.text:sub(1, 3), "1Ue")
+    routes[#routes + 1] = routeOf(m)
+  end
+  table.sort(routes)
+  eq(routes, { "WHISPER Bbb-Realm", "WHISPER Ccc-Realm", "bn 14" })
+  local keys = {}
+  for k in pairs(A.ns.Comm.state.known) do keys[#keys + 1] = k end
+  table.sort(keys)
+  eq(keys, { "b:14", "w:Ccc-Realm" }, "the friends are known now, the guildmate isn't")
+  for _, w in ipairs({ B, C, D }) do truthy(w:db().peers[A:db().shareID], "A's answer reached " .. w.name) end
+  -- Two hellos while an answer is pending get one answer.
+  local n1 = #A.sent
+  B.ns.Comm.Hello()
+  B:wait(1)
+  B.ns.Comm.Hello()
+  B:wait(1)
+  A:wait(10)
+  local toB = 0
+  for _, m in ipairs(after(A, n1)) do
+    if m.target == "Bbb-Realm" then toB = toB + 1 end
+  end
+  eq(toB, 1, "one answer for two hellos")
+end)
+
+test("comm: hellos go out at login and reload, not after a loading screen", function()
+  local bus = social_bus()
+  local A = sharer(bus, "Aaa", { guild = "G" })
+  A:wait(10)
+  eq(types(A.sent), "H", "at login")
+  A:fire("PLAYER_ENTERING_WORLD", false, false)
+  A:wait(60)
+  eq(types(A.sent), "H", "a loading screen says nothing")
+  A:fire("PLAYER_ENTERING_WORLD", false, true)
+  A:wait(4.9)
+  eq(types(A.sent), "H")
+  A:wait(0.2)
+  eq(types(A.sent), "HH", "a reload says hello again")
+  eq(A.rosterRequests, 3, "the roster is asked for each time")
+  -- Outside a guild there's no roster to wait for.
+  local S = sharer(bus, "Sss", { friends = { "Aaa-Realm" } })
+  S:wait(4.9)
+  eq(#S.sent, 0)
+  S:wait(0.2)
+  eq(types(S.sent), "H")
+  eq(S.sent[1].target, "Aaa-Realm")
+  -- With sharing off at login, nothing.
+  local O = player(bus, "Ooo", { guild = "G" })
+  O:wait(60)
+  eq(#O.sent, 0)
+end)
+
+test("comm: answers that come before the guild roster still count", function()
+  local bus = social_bus()
+  local B = player(bus, "Bbb", { guild = "G" })
+  farmed(B, "Bbb-Realm", "herbing", 1448, 3600, 200000)
+  B.ns.Comm.SetSharing(true)
+  local A = sharer(bus, "Aaa", { guild = "G", rosterDelay = 12 })
+  A:wait(11.9)
+  eq(#A.sent, 0, "the hello waits for the roster")
+  A:wait(0.1)
+  eq(types(A.sent), "H")
+  -- The roster is held back again, and B's whispered answer comes before it.
+  A.rosterOn = false
+  A.api.C_GuildInfo.GuildRoster()
+  B:wait(10)
+  local id = B:db().shareID
+  eq(A:db().peers[id], nil, "B isn't on the roster yet")
+  eq(#A.ns.Comm.state.unknown, 1, "the whisper is kept")
+  A:wait(12)
+  truthy(A:db().peers[id], "saved once the roster came")
+  eq(A:db().peers[id].name, "Bbb")
+  eq(#A.ns.Comm.state.unknown, 0)
+  -- A stranger's whisper is still dropped after 60 s.
+  A.ns.Events.state.probe = true
+  local update = A.ns.Share.Parts("N,/h600:10", "e", "Zed0000001", 5)[1]
+  A:fire("CHAT_MSG_ADDON", "CofferBoard", update, "WHISPER", "Zed-Realm")
+  eq(#A.ns.Comm.state.unknown, 1)
+  A:fire("GUILD_ROSTER_UPDATE")
+  A:fire("FRIENDLIST_UPDATE")
+  eq(#A.ns.Comm.state.unknown, 1, "still a stranger")
+  A:wait(59)
+  eq(#A.ns.Comm.state.unknown, 1)
+  truthy(not probed(A, "board drop whisper stranger"))
+  A:wait(1.1)
+  eq(#A.ns.Comm.state.unknown, 0)
+  eq(A:db().peers["Zed0000001"], nil)
+  truthy(probed(A, "board drop whisper stranger"))
+  -- At most MAX_UNKNOWN are kept.
+  for i = 1, 55 do A:fire("CHAT_MSG_ADDON", "CofferBoard", update, "WHISPER", "Zed" .. i .. "-Realm") end
+  eq(#A.ns.Comm.state.unknown, 50)
+  truthy(probed(A, "board drop whisper full"))
+  A:wait(61)
+  eq(#A.ns.Comm.state.unknown, 0)
+  eq(A:db().peers["Zed0000001"], nil)
+  -- A roster that never comes holds the hello for 30 s at most.
+  local L = sharer(social_bus(), "Lll", { guild = "G", rosterDelay = 100 })
+  L:wait(29.9)
+  eq(#L.sent, 0)
+  L:wait(0.2)
+  eq(types(L.sent), "H")
+end)
+
+test("comm: a friend coming online gets a hello", function()
+  local bus = social_bus()
+  player(bus, "Ccc", { id = 13, project = 2 })
+  player(bus, "Eee", { id = 21, project = 2 })
+  bus.online["Ccc-Realm"] = false
+  bus.online["Eee"] = false
+  local A = sharer(bus, "Aaa", { friends = { "Ccc-Realm" }, id = 10, project = 2,
+    bnet = { { id = 21, name = "Eee", realm = "Realm", project = 2 } } })
+  A:wait(2)
+  bus.online["Ccc-Realm"] = nil
+  A:fire("FRIENDLIST_UPDATE")
+  eq(#A.sent, 0, "nothing before the login hello")
+  A:wait(4)
+  eq(#A.sent, 1)
+  eq(routeOf(A.sent[1]), "WHISPER Ccc-Realm", "the login hello")
+  A:fire("FRIENDLIST_UPDATE")
+  A:wait(2)
+  eq(#A.sent, 1, "no second hello to a friend already online")
+  bus.online["Ccc-Realm"] = false
+  A:fire("FRIENDLIST_UPDATE")
+  bus.online["Ccc-Realm"] = nil
+  A:fire("FRIENDLIST_UPDATE")
+  A:wait(2)
+  eq(#A.sent, 2)
+  eq(routeOf(A.sent[2]), "WHISPER Ccc-Realm", "back online")
+  bus.online["Eee"] = nil
+  A:fire("BN_FRIEND_ACCOUNT_ONLINE", 5)
+  A:wait(2)
+  eq(#A.sent, 3)
+  eq(routeOf(A.sent[3]), "bn 21")
+  A:fire("BN_FRIEND_INFO_CHANGED", 5)
+  A:wait(2)
+  eq(#A.sent, 3)
+  eq(types(A.sent), "HHH")
+  -- With sharing off, nothing.
+  A.ns.Comm.SetSharing(false)
+  local n = #A.sent
+  bus.online["Ccc-Realm"] = false
+  A:fire("FRIENDLIST_UPDATE")
+  bus.online["Ccc-Realm"] = nil
+  A:fire("FRIENDLIST_UPDATE")
+  A:wait(5)
+  eq(#A.sent, n)
+  -- Turned on again, it looks afresh: the hello reaches both, and a friend list change adds nothing.
+  A.ns.Comm.SetSharing(true)
+  A:wait(3)
+  eq(#A.sent, n + 2)
+  A:fire("FRIENDLIST_UPDATE")
+  A:fire("BN_FRIEND_INFO_CHANGED", 5)
+  A:wait(3)
+  eq(#A.sent, n + 2)
+end)
+
+test("comm: your update goes out a minute after login, then at most every 5 minutes when it changes", function()
+  local bus = social_bus()
+  local B = player(bus, "Bbb", { guild = "G" })
+  B.ns.Comm.SetSharing(true)
+  local A = sharer(bus, "Aaa", { guild = "G" })
+  local t0 = A.clock
+  local farming = { [30] = true, [210] = true, [420] = true, [1000] = true }
+  local at, answers = {}, 0
+  for s = 1, 1200 do
+    local n = #A.sent
+    bus:wait(1)
+    if farming[s] then kill(A, 50 + s) end
+    -- B says hello after the first kill: A's answer to B must not hold back the update to the guild.
+    if s == 40 then B.ns.Comm.Hello() end
+    if s % 30 == 0 then A.ns.Events.Tick() end
+    for i = n + 1, #A.sent do
+      local m = A.sent[i]
+      if m.text:find("^1Ue%w+,%d+,1,") then
+        if m.chatType == "GUILD" then at[#at + 1] = A.clock - t0 else answers = answers + 1 end
+      end
+    end
+  end
+  eq(answers, 1, "B's hello got its answer")
+  truthy(at[1] and at[1] >= 60, "the first update comes a minute or more after login")
+  for i = 2, #at do truthy(at[i] - at[i - 1] >= 300, "five minutes or more between updates") end
+  -- Kills at 30, 210 and 420 s; the 990 s tick has nothing new, and the kill at 1000 s waits for 1290 s.
+  eq(at, { 90, 390, 690 })
+end)
+
+test("comm: stop removes your lines on other clients", function()
+  local bus = social_bus()
+  local A = player(bus, "Aaa", { guild = "G", friends = { "Ccc-Realm" } })
+  farmed(A, "Aaa-Realm", "herbing", 1448, 3600, 200000)
+  local B = player(bus, "Bbb", { guild = "G" })
+  local C = player(bus, "Ccc", { friends = { "Aaa-Realm" } })
+  B.ns.Comm.SetSharing(true)
+  C.ns.Comm.SetSharing(true)
+  A.ns.Comm.SetSharing(true)
+  bus:wait(10)
+  bus:wait(10)
+  A.ns.Comm.Broadcast()
+  bus:wait(10)
+  local id = A:db().shareID
+  truthy(B:db().peers[id], "the guild has A's lines")
+  truthy(C:db().peers[id], "the friend has A's lines")
+  eq(boardNames(B), { "Aaa" })
+  A.ns.Comm.SetSharing(false)
+  bus:wait(10)
+  eq(B:db().peers[id], nil)
+  eq(C:db().peers[id], nil)
+  eq(boardNames(C), {})
+end)
+
+test("comm: who is listened to", function()
+  local bus = social_bus()
+  local A = player(bus, "Aaa", { guild = "G", friends = { "Fri-Realm" }, roster = { "Mem-Realm" }, id = 10,
+    project = 2, bnet = {
+      { id = 21, name = "Bee", realm = "Realm", project = 2 },
+      { id = 22, name = "Pro", realm = "Realm", project = 5 },
+      { id = 23, name = "Dia", realm = "Realm", client = "D4" },
+      { id = 24, project = 2 },
+    } })
+  A.ns.Events.state.probe = true
+  local Share = A.ns.Share
+  local function update(id, letter) return Share.Parts("N,/h600:10", letter or "e", id, 3)[1] end
+  local function addon(id, channel, sender, prefix, letter)
+    A:fire("CHAT_MSG_ADDON", prefix or "CofferBoard", update(id, letter), channel, sender)
+  end
+  local function bn(id, sender) A:fire("BN_CHAT_MSG_ADDON", "CofferBoard", update(id), "WHISPER", sender) end
+  -- Accepted.
+  addon("Gld0000001", "GUILD", "Ggg-Other")
+  addon("Frd0000001", "WHISPER", "Fri-Realm")
+  addon("Mem0000001", "WHISPER", "Mem-Realm")
+  bn("Bnt0000001", 21)
+  -- Dropped.
+  addon("Str0000001", "WHISPER", "Str-Realm")
+  bn("Pro0000001", 22)
+  bn("Dia0000001", 23)
+  bn("Nam0000001", 24)
+  bn("Unk0000001", 25)
+  for _, ch in ipairs({ "PARTY", "RAID", "INSTANCE_CHAT", "CHANNEL" }) do addon("Pty0000001", ch, "Mem-Realm") end
+  addon("Ltr0000001", "GUILD", "Ggg-Other", nil, "r")
+  -- Ignored.
+  local lines = #A:db().probe
+  addon("Pfx0000001", "GUILD", "Ggg-Other", "OtherAddon")
+  eq(#A:db().probe, lines, "another prefix writes nothing")
+  A:wait(61)
+  local saved = {}
+  for id, p in pairs(A:db().peers) do saved[id] = p.name end
+  eq(saved, { Gld0000001 = "Ggg (*)", Frd0000001 = "Fri", Mem0000001 = "Mem", Bnt0000001 = "Bee" })
+  eq(A.ns.Comm.state.known["w:Fri-Realm"], { kind = "whisper", name = "Fri-Realm" })
+  eq(A.ns.Comm.state.known["b:21"], { kind = "bn", id = 21 })
+  eq(A.ns.Comm.state.known["w:Mem-Realm"], nil, "a guild member is reached through the guild")
+  for _, line in ipairs({
+    "board got guild U from Ggg-Other", "board got whisper U from Fri-Realm", "board got whisper U from Mem-Realm",
+    "board got bn U from 21", "board drop whisper stranger", "board drop bn game", "board drop bn stranger",
+    "board drop party channel", "board drop raid channel", "board drop instance_chat channel",
+    "board drop channel channel", "board drop guild client",
+  }) do
+    truthy(probed(A, line), line)
+  end
+end)
+
+test("comm: your own messages are dropped", function()
+  local bus = social_bus()
+  bus.guildEcho = true
+  local A = sharer(bus, "Aaa", { guild = "G" })
+  A.ns.Events.state.probe = true
+  kill(A, 50)
+  A:wait(10)
+  A.ns.Comm.Broadcast()
+  A:wait(10)
+  eq(A:db().peers, {})
+  eq(types(A.sent), "HU", "no answer to its own hello")
+  truthy(probed(A, "board drop guild own"))
+end)
+
+test("comm: interleaved updates from several players join separately", function()
+  local bus = social_bus()
+  local A = player(bus, "Aaa", { guild = "G" })
+  local Share = A.ns.Share
+  -- A payload of several parts that decodes: three characters with 30 zones each.
+  local function big(cu)
+    local recs = {}
+    for c = 1, 3 do
+      local fields = { (c == 1 and "N" or "A") .. ",/h3000:" .. cu }
+      for z = 1, 30 do fields[#fields + 1] = z .. ":10:" .. z end
+      recs[c] = table.concat(fields, ",")
+    end
+    return table.concat(recs, ";")
+  end
+  truthy(Share.Decode(big(1)), "the control decodes")
+  local senders = {
+    { name = "Bbb-Realm", parts = Share.Parts(big(1), "e", "Bbb0000001", 7) },
+    { name = "Ccc-Realm", parts = Share.Parts(big(2), "e", "Ccc0000001", 7), skip = 2 },
+    { name = "Ddd-Realm", parts = Share.Parts(big(3), "e", "Ddd0000001", 7), reverse = true },
+  }
+  local n = #senders[1].parts
+  truthy(n >= 3, "several parts")
+  local function send(text, sender) A:fire("CHAT_MSG_ADDON", "CofferBoard", text, "GUILD", sender) end
+  for i = 1, n do
+    for _, s in ipairs(senders) do
+      local k = s.reverse and (n + 1 - i) or i
+      if k ~= s.skip then send(s.parts[k], s.name) end
+    end
+  end
+  local peers = A:db().peers
+  truthy(peers["Bbb0000001"], "B's lines are saved")
+  eq(peers["Bbb0000001"].name, "Bbb")
+  eq(#peers["Bbb0000001"].chars, 3)
+  eq(peers["Bbb0000001"].chars[1].acts.herbing.cu, 1)
+  eq(peers["Ddd0000001"].chars[1].acts.herbing.cu, 3, "D's, sent in reverse, too")
+  eq(peers["Ccc0000001"], nil, "C's is missing a part")
+  eq(count(A.ns.Comm.state.partials), 1)
+  A:wait(59)
+  A.ns.Events.Tick()
+  eq(count(A.ns.Comm.state.partials), 1)
+  A:wait(1)
+  A.ns.Events.Tick()
+  eq(count(A.ns.Comm.state.partials), 0, "C's buffer is gone after 60 s")
+  send(senders[2].parts[2], "Ccc-Realm")
+  eq(peers["Ccc0000001"], nil, "a late part doesn't finish it")
+end)
+
+test("comm: Forever names match", function()
+  -- Both realm functions give "", and senders read Name-CAMWOWUS1Realm2PvP.
+  local bus = social_bus()
+  local B = player(bus, "Bob", { home = "", friends = { "Aaa" } })
+  B.realm = "CAMWOWUS1Realm2PvP"
+  B.api.GetRealmName = function() return "" end
+  farmed(B, B.ns.Events.state.charKey, "herbing", 1448, 3600, 200000)
+  B.ns.Comm.SetSharing(true)
+  local A = player(bus, "Aaa", { home = "", friends = { "Bob" } })
+  A.api.GetRealmName = function() return "" end
+  A.ns.Comm.SetSharing(true)
+  A:wait(2)
+  B:wait(10)
+  local peer = A:db().peers[B:db().shareID]
+  truthy(peer, "the friend's whisper is accepted")
+  eq(peer.name, "Bob")
+  truthy(A.ns.Comm.state.known["w:Bob-CAMWOWUS1Realm2PvP"])
+  -- With your own realm known, a guildmate from another realm is marked.
+  local bus2 = social_bus()
+  local A2 = player(bus2, "Aaa", { guild = "G" })
+  local B2 = player(bus2, "Bob", { guild = "G" })
+  B2.realm = "Other"
+  farmed(B2, B2.ns.Events.state.charKey, "herbing", 1448, 3600, 200000)
+  B2.ns.Comm.SetSharing(true)
+  B2.ns.Comm.Broadcast()
+  B2:wait(5)
+  local id = B2:db().shareID
+  eq(A2:db().peers[id].name, "Bob (*)")
+  A2.api.FOREIGN_SERVER_LABEL = " (other realm)"
+  B2.ns.Comm.Broadcast()
+  B2:wait(5)
+  eq(A2:db().peers[id].name, "Bob (other realm)")
+  local name = A2.ns.Comm.DisplayName
+  eq(name("Bob-Other", "Realm"), "Bob (other realm)")
+  A2.api.FOREIGN_SERVER_LABEL = nil
+  eq(name("Bob-Other", "Realm"), "Bob (*)")
+  eq(name("Bob-Realm", "Realm"), "Bob")
+  eq(name("Bob", "Realm"), "Bob")
+  eq(name("Bob-Other", nil), "Bob", "no mark while your realm is unknown")
+  eq(name("Bob-Other", ""), "Bob")
+  eq(name("Bob-Burning Blades", "BurningBlades"), "Bob")
+  eq(name("Bob-", "Realm"), "Bob")
+end)
+
+test("comm: hostile text through the event raises no error", function()
+  local bus = social_bus()
+  local A = player(bus, "Aaa", { guild = "G", friends = { "Fri-Realm" } }, { interface = 16000 })
+  local B = player(bus, "Bbb", { guild = "G" }, { interface = 16000 })
+  farmed(B, "Bbb-Realm", "herbing", 1448, 3600, 200000)
+  B.ns.Comm.SetSharing(true)
+  B.ns.Comm.Broadcast()
+  B:wait(5)
+  local Share = A.ns.Share
+  local before = deepcopy(A:db().peers)
+  truthy(before[B:db().shareID], "the control: B's update is saved")
+  local function fire(...)
+    local ok, err = pcall(A.fire, A, ...)
+    truthy(ok, "the event raised: " .. tostring(err))
+  end
+  local ID = "AbCdEfGh12"
+  -- Task 1's bad messages and bad updates, and Review Focus 1's own.
+  local hostile = {
+    "2HfAbCdEfGh12", "1XfAbCdEfGh12", "", "1", "1H", "1Hf",
+    "1HfAbCdEfGh1", "1HfAbCdEfGh123", "1HfAbCdEfGh-2", "1UfAbCdEfG-12,7,1,2:x",
+    "1UfAbCdEfGh12,7,0,2:x", "1UfAbCdEfGh12,7,3,2:x", "1UfAbCdEfGh12,7,1,21:x",
+    "1UfAbCdEfGh12,7,1,2", "1UfAbCdEfGh12,,1,2:x", "1UfAbCdEfGh12,12345,1,2:x",
+    "1UfAbCdEfGh12,7,001,2:x", "1UfAbCdEfGh12,7,1,2x:x", "1UfAbCdEfGh12,0x7,1,2:x",
+    "1Cf", "1Cf1234567890", "1Cfabc", "1Cf-1", "1Cf1e5", "1CfAbCdEfGh12", "1H1AbCdEfGh12",
+    "1UfAbCdEfGh12,7,1,2:" .. string.rep("x", 236),
+    "1HfAbCdEfGh12 ", "1SfAbCdEfGh12x", "1Sf" .. B:db().shareID .. "x",
+    "1UfAbCdEfGh12,7,0,0:x", "1UfAbCdEfGh12,7,99,99:x", "1UfAbCdEfGh12,1e3,1,1:x",
+    string.rep("1", 300), "1UfAbCdEfGh12,7,1,1:" .. string.rep("N", 280),
+    Share.Parts(string.rep("N,/h60:1;", 40), "f", ID, 8)[1], -- part 1 of 2, and the rest never comes
+  }
+  local badUpdates = {
+    "X", "N", "N,/x60:1", "N,/h60:1;", ";N,/h60:1", "A,/h60:1,1448:61:0", "A,201/h60:1", "A,0/h60:1",
+    "AKNIGHT,70/h60:1", "Adruid,70", "A,/h-1:1", "A,/h1.5:1", "A,/h0x1F:1", "A,/h1e999:1", "A,/h2592001:1",
+    "A,/h 5:1", "A,/h60:1234567890123", "A,/h1234567890123:1", "A,/h60:1,1:1:1234567890123",
+    "A,/h60:1,-12345678:1:0", "A,/h60:1,1.5:1:0", "A,/h60:1,0x1:1:0", "A,/h60:1,1:1", "A,/h60:1,1:1:0:0",
+    "N,/h60:1;N,/h60:1", "A,/h60:1/h60:1", "A,/h60:1/z60:1", "A,/h60:1/", "A,/h60", "A,/h:1",
+    "A,;I1", "A,;I=x", "A,;Ix=y", "A,;I5=a;I5=b",
+  }
+  local zones = { "A,/h9999:1" }
+  for z = 1, 31 do zones[#zones + 1] = z .. ":1:0" end
+  badUpdates[#badUpdates + 1] = table.concat(zones, ",")
+  for _, s in ipairs(badUpdates) do hostile[#hostile + 1] = "1UfAbCdEfGh12,7,1,1:" .. s end
+  math.randomseed(2)
+  for _ = 1, 300 do
+    local t = {}
+    for i = 1, math.random(0, 300) do t[i] = string.char(math.random(0, 255)) end
+    hostile[#hostile + 1] = table.concat(t)
+  end
+  for _, s in ipairs(hostile) do
+    fire("CHAT_MSG_ADDON", "CofferBoard", s, "GUILD", "Evil-Realm")
+    fire("CHAT_MSG_ADDON", "CofferBoard", s, "WHISPER", "Fri-Realm")
+    fire("CHAT_MSG_ADDON", "CofferBoard", s, "WHISPER", "Stranger-Realm")
+    fire("BN_CHAT_MSG_ADDON", "CofferBoard", s, "WHISPER", 99)
+  end
+  -- Arguments of the wrong kind, or none.
+  local hello = "1Hf" .. ID
+  for _, args in ipairs({
+    {}, { "CofferBoard" }, { "CofferBoard", 12, "GUILD", "Evil-Realm" }, { "CofferBoard", {}, "GUILD", "Evil-Realm" },
+    { "CofferBoard", hello, "GUILD" }, { "CofferBoard", hello, "GUILD", 12 }, { "CofferBoard", hello, "GUILD", {} },
+    { "CofferBoard", hello, "GUILD", "" }, { "CofferBoard", hello, nil, "Evil-Realm" },
+    { "CofferBoard", hello, {}, "Evil-Realm" },
+    { "CofferBoard", hello, "WHISPER", {} }, { {}, hello, "GUILD", "Evil-Realm" }, { 12, hello, "GUILD", "Evil-Realm" },
+  }) do
+    fire("CHAT_MSG_ADDON", args[1], args[2], args[3], args[4])
+    fire("BN_CHAT_MSG_ADDON", args[1], args[2], args[3], args[4])
+  end
+  fire("BN_CHAT_MSG_ADDON", "CofferBoard", hello, "WHISPER", "21")
+  fire("GUILD_ROSTER_UPDATE")
+  fire("FRIENDLIST_UPDATE")
+  A:wait(61)
+  A.ns.Events.Tick()
+  eq(A:db().peers, before, "nothing saved, nothing removed")
+  eq(count(A.ns.Comm.state.partials), 0)
+  eq(#A.ns.Comm.state.unknown, 0)
+  eq(#A.sent, 0)
+  -- Task 1's fuzz, with the receiver's own client letter, so it gets as far as joining and reading. A
+  -- cut or changed seed can still be a good update, so here only: no error, and B's lines untouched.
+  math.randomseed(1)
+  local function randomBytes(n)
+    local t = {}
+    for i = 1, n do t[i] = string.char(math.random(0, 255)) end
+    return table.concat(t)
+  end
+  local seeds = {
+    Share.Message("hello", "f", ID), Share.Message("stop", "f", ID), Share.Message("check", "f", 42),
+    Share.Parts("N,/h600:10,1448:600:10;A,/b300:5,-36:300:5;I36=The Deadmines", "f", ID, 3)[1],
+    "N" .. "DRUID,70/h600:10,1448:600:10/m60:1", "A,/h1:1;I9=%41%4",
+  }
+  local inputs = {}
+  for _ = 1, 2000 do inputs[#inputs + 1] = randomBytes(math.random(0, 300)) end
+  for _, s in ipairs(seeds) do
+    for _ = 1, 60 do
+      local c = { s:byte(1, -1) }
+      for _ = 1, math.random(1, 4) do
+        if #c > 0 then c[math.random(1, #c)] = math.random(0, 255) end
+      end
+      local m = {}
+      for i, b in ipairs(c) do m[i] = string.char(b) end
+      local mutated = table.concat(m)
+      inputs[#inputs + 1] = mutated
+      inputs[#inputs + 1] = s:sub(1, math.random(0, #s))
+      inputs[#inputs + 1] = s:sub(math.random(1, #s))
+      inputs[#inputs + 1] = s .. s
+      inputs[#inputs + 1] = (mutated .. ";"):rep(math.random(1, 8))
+    end
+  end
+  for _, s in ipairs(inputs) do fire("CHAT_MSG_ADDON", "CofferBoard", s, "GUILD", "Fuzz-Realm") end
+  A:wait(61)
+  A.ns.Events.Tick()
+  eq(count(A.ns.Comm.state.partials), 0)
+  eq(A:db().peers[B:db().shareID], before[B:db().shareID])
+  for id, p in pairs(A:db().peers) do
+    truthy(type(id) == "string" and #id == 10, "a saved id")
+    truthy(type(p.name) == "string" and type(p.chars) == "table" and #p.chars <= 20, "a saved peer")
+  end
+end)
+
+test("comm: alt names never travel", function()
+  local bus = social_bus()
+  local A = player(bus, "Aaa", { guild = "G", friends = { "Ccc-Realm" }, id = 10, project = 2,
+    bnet = { { id = 14, name = "Ddd", realm = "Realm", project = 2 } } })
+  farmed(A, "Aaa-Realm", "herbing", 1448, 3600, 200000)
+  farmed(A, "Zyxwalt-Realm", "mining", 1440, 2400, 90000, { class = "MAGE", level = 30 })
+  farmed(A, "Qopalt-Elsewhere", "fishing", 1436, 1200, 5000, { class = "PRIEST", level = 12 })
+  local B = player(bus, "Bbb", { guild = "G" })
+  local C = player(bus, "Ccc", { friends = { "Aaa-Realm" } })
+  local D = player(bus, "Ddd", { id = 14, project = 2,
+    bnet = { { id = 10, name = "Aaa", realm = "Realm", project = 2 } } })
+  for _, w in ipairs({ B, C, D }) do w.ns.Comm.SetSharing(true) end
+  A.ns.Comm.SetSharing(true)
+  for _ = 1, 12 do
+    bus:wait(30)
+    A.ns.Events.Tick()
+  end
+  kill(A, 50)
+  B.ns.Comm.Hello()
+  for _ = 1, 12 do
+    bus:wait(30)
+    A.ns.Events.Tick()
+  end
+  local id = A:db().shareID
+  for _, w in ipairs({ B, C, D }) do
+    eq(#w:db().peers[id].chars, 3, w.name .. " has all three of A's characters")
+  end
+  A.ns.Comm.SetSharing(false)
+  bus:wait(30)
+  truthy(types(A.sent):find("H") and types(A.sent):find("U") and types(A.sent):find("S"), types(A.sent))
+  for _, m in ipairs(A.sent) do
+    for _, word in ipairs({ "Zyxwalt", "Qopalt", "Elsewhere" }) do
+      truthy(not m.text:find(word, 1, true), word .. " travelled in " .. m.text)
+    end
+  end
 end)

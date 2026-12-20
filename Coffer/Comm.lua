@@ -1,31 +1,46 @@
 local _, ns = ...
 
--- Comm: the game glue of leaderboard sharing. This part sends: the addon message prefix, the sharing
--- switch, who gets a message and the send queue. With sharing off nothing is sent, but the player's own
--- check and the stop that goes out as sharing is turned off. The routes are the guild, whispers and
--- Battle.net game data, never party, raid, instance or a channel. Every game call goes through ask.
+-- Comm: the game glue of leaderboard sharing: the addon message prefix, the sharing switch, who gets a
+-- message, the send queue, what is listened to, and the hello / answer / update / stop conversation.
+-- With sharing off nothing is sent, but the player's own check and the stop that goes out as sharing is
+-- turned off; what arrives is still read. The routes are the guild, whispers and Battle.net game data,
+-- never party, raid, instance or a channel. Every game call goes through ask, every event argument
+-- through plain, and nothing that arrives can raise an error.
 
 local Comm = {}
 ns.Comm = Comm
 
 local E = ns.Events
-local ask = E.ask
+local ask, plain = E.ask, E.plain
 
 Comm.PREFIX = "CofferBoard"
 Comm.SEND_GAP = 1      -- seconds between two messages
 Comm.BACKOFF = 2       -- the first wait after a throttled send; doubles up to MAX_BACKOFF
 Comm.MAX_BACKOFF = 30
 Comm.MAX_TRIES = 5
+Comm.HELLO_DELAY = 5   -- the login hello waits this long at least
+Comm.ROSTER_WAIT = 30  -- and, in a guild, for the roster, but no longer than this
+Comm.FIRST_UPDATE = 60 -- the first update to everyone, after the hello
+Comm.UPDATE_GAP = 300  -- then at most one this often, and only when it changed
+Comm.MAX_UNKNOWN = 50  -- whispers kept from senders not known yet
+Comm.UNKNOWN_WAIT = 60 -- each for this long at most
 
 -- In memory only. queue: { { to, text, opts, group, tries, held } } sent oldest first. known: the
--- friends known to use Coffer this login, { ["w:" .. name] or ["b:" .. id] = recipient }.
+-- friends known to use Coffer this login, { ["w:" .. name] or ["b:" .. id] = recipient }. partials:
+-- updates still missing parts (Share.Join). unknown: whispers from senders not on the roster or the
+-- friends list yet, { { m, sender, at } } oldest first. answers: the hellos waiting for an answer, by
+-- recipient key. online: the friends online at the last hello, by recipient key. hello: the login hello
+-- waiting, { at, by }. lastPayload: the update last sent to everyone.
 local state = {
   queue = {}, known = {}, nextAt = 0, backoff = Comm.BACKOFF, gen = 0, inPump = false,
   groups = 0, owed = false, lastPayload = nil, mid = nil,
+  partials = {}, unknown = {}, answers = {}, online = {}, hello = nil, helloGone = false,
+  rosterSeen = false, nextUpdate = nil,
 }
 Comm.state = state
 
 local function db() return E.db() end
+local function epoch() return tonumber((ask(E.api.time))) or 0 end
 
 local function home()
   local r = ask(E.api.GetNormalizedRealmName)
@@ -57,6 +72,19 @@ function Comm.SameName(a, b, home)
   local known = ar or br
   if type(home) ~= "string" or home == "" then return true end
   return realmKey(known) == realmKey(home)
+end
+
+-- The name a sender's lines show under: the base name, marked with the game's FOREIGN_SERVER_LABEL (else
+-- " (*)") when a realm is given, `home` is known and they differ.
+function Comm.DisplayName(full, home)
+  if type(full) ~= "string" then return "?" end
+  local base, realm = full:match("^([^%-]*)%-(.*)$")
+  if not base then return full end
+  if realm ~= "" and type(home) == "string" and home ~= "" and realmKey(realm) ~= realmKey(home) then
+    local label = E.api.FOREIGN_SERVER_LABEL
+    return base .. (type(label) == "string" and label or " (*)")
+  end
+  return base
 end
 
 -- Sharing -----------------------------------------------------------------------------------------------
@@ -265,6 +293,19 @@ local function anyName(list, name, h)
   return false
 end
 
+-- The character friends' names, online or not.
+local function friendNames()
+  local list, fl = {}, E.api.C_FriendList
+  if not fl then return list end
+  local n = tonumber((ask(fl.GetNumFriends))) or 0
+  for i = 1, n do
+    local info = ask(fl.GetFriendInfoByIndex, i)
+    local name = type(info) == "table" and plain(info.name)
+    if type(name) == "string" and name ~= "" then list[#list + 1] = name end
+  end
+  return list
+end
+
 function Comm.Recipients()
   local api, out, h = E.api, {}, home()
   local inGuild = ask(api.IsInGuild) == true
@@ -330,33 +371,73 @@ local function nextMid()
   return m
 end
 
--- The current update, in parts, to one recipient.
-function Comm.SendUpdate(to)
-  local d = db()
-  if not (d and Comm.Sharing()) then return end
-  local epoch = tonumber((ask(E.api.time))) or 0
-  local payload = ns.Share.Encode(ns.Share.Payload(d, epoch, E.state.charKey))
+local function currentPayload(d)
+  return ns.Share.Encode(ns.Share.Payload(d, epoch(), E.state.charKey))
+end
+
+-- One payload, in parts, to one recipient. Every part is queued before the first goes out, so a failure
+-- can drop the whole update.
+local function sendPayload(d, to, payload)
   state.groups = state.groups + 1
   local group = state.groups
-  state.lastPayload = payload
-  -- Every part is queued before the first goes out, so a failure can drop the whole update.
   for _, text in ipairs(ns.Share.Parts(payload, client(), shareID(d), nextMid())) do
     enqueue(to, text, { group = group })
   end
   pump()
 end
 
+-- The current update, in parts, to one recipient: the answer to a hello. lastPayload is what went to
+-- everyone, so an answer leaves it alone.
+function Comm.SendUpdate(to)
+  local d = db()
+  if not (d and Comm.Sharing()) then return end
+  sendPayload(d, to, currentPayload(d))
+end
+
+-- The known friends as a list, so a send can't change the table being walked.
+local function knownList()
+  local list = {}
+  for _, to in pairs(state.known) do list[#list + 1] = to end
+  return list
+end
+
+-- lastPayload is set before the sends, so a drop while sending clears it; a broadcast is the resend owed.
+local function broadcast(d, payload)
+  state.owed = false
+  state.lastPayload = payload
+  if ask(E.api.IsInGuild) == true then sendPayload(d, { kind = "guild" }, payload) end
+  for _, to in ipairs(knownList()) do sendPayload(d, to, payload) end
+end
+
 -- The update to the guild and to each known friend.
 function Comm.Broadcast()
-  if not Comm.Sharing() then return end
-  if ask(E.api.IsInGuild) == true then Comm.SendUpdate({ kind = "guild" }) end
-  for _, to in pairs(state.known) do Comm.SendUpdate(to) end
+  local d = db()
+  if not (d and Comm.Sharing()) then return end
+  broadcast(d, currentPayload(d))
 end
 
 local function stops(d)
   local text = ns.Share.Message("stop", client(), d.shareID)
   if ask(E.api.IsInGuild) == true then Comm.Send({ kind = "guild" }, text, { stop = true }) end
-  for _, to in pairs(state.known) do Comm.Send(to, text, { stop = true }) end
+  for _, to in ipairs(knownList()) do Comm.Send(to, text, { stop = true }) end
+end
+
+-- The friends a hello reaches now (Recipients without the guild), by recipient key.
+local function onlineFriends()
+  local set = {}
+  for _, to in ipairs(Comm.Recipients()) do
+    if to.kind ~= "guild" then set[keyOf(to)] = true end
+  end
+  return set
+end
+
+-- A hello to everyone, then the first update to everyone FIRST_UPDATE later.
+local function sayHello()
+  state.hello = nil
+  Comm.Hello()
+  state.online = onlineFriends()
+  state.helloGone = true
+  state.nextUpdate = E.now() + Comm.FIRST_UPDATE
 end
 
 -- Turn sharing on or off. On returns false, changing nothing, when this account can't share.
@@ -368,7 +449,7 @@ function Comm.SetSharing(on)
     if not Comm.CanShare() then return false end
     shareID(d)
     d.settings.share = true
-    Comm.Hello()
+    sayHello()
   else
     local was = d.settings.share == true
     d.settings.share = false
@@ -386,6 +467,179 @@ function Comm.SetSharing(on)
   return true
 end
 
+-- Friends coming online ---------------------------------------------------------------------------------------
+
+-- With sharing on, once the login hello has gone: a hello to each friend who wasn't online at the last
+-- look. Called on FRIENDLIST_UPDATE, BN_FRIEND_INFO_CHANGED and BN_FRIEND_ACCOUNT_ONLINE.
+function Comm.FriendsChanged()
+  if not (state.helloGone and Comm.Sharing()) then return end
+  local d = db()
+  local text = ns.Share.Message("hello", client(), shareID(d))
+  local now = {}
+  for _, to in ipairs(Comm.Recipients()) do
+    if to.kind ~= "guild" then
+      local k = keyOf(to)
+      now[k] = true
+      if not state.online[k] then Comm.Send(to, text) end
+    end
+  end
+  state.online = now
+end
+
+-- Receiving -----------------------------------------------------------------------------------------------------
+
+local KIND_LETTER = { hello = "H", part = "U", stop = "S", check = "C" }
+local CHANNEL_ROUTE = { GUILD = "guild", WHISPER = "whisper" }
+
+local function drop(route, why) E.probe("board drop " .. route .. " " .. why) end
+
+local function after(delay, fn)
+  local api = E.api
+  if not (api.C_Timer and type(api.C_Timer.After) == "function") then return false end
+  ask(api.C_Timer.After, delay, fn)
+  return true
+end
+
+-- One answer per recipient, a random few seconds after its hello, so a guild doesn't answer at once.
+local function answer(to)
+  if not Comm.Sharing() then return end
+  local k = keyOf(to)
+  if state.answers[k] then return end
+  state.answers[k] = true
+  local scheduled = after(math.random(2, 8), function()
+    state.answers[k] = nil
+    Comm.SendUpdate(to)
+  end)
+  if not scheduled then state.answers[k] = nil end
+end
+
+local function showNew()
+  if ns.UI and ns.UI.Refresh then ns.UI.Refresh() end
+end
+
+-- An accepted message. sender is what the event named (a name, or a Battle.net game account id); to is
+-- where an answer goes; name is the one its lines show under; learn: the sender becomes a known friend.
+local function handle(route, m, sender, to, name, learn)
+  E.probe(string.format("board got %s %s from %s", route, KIND_LETTER[m.kind], tostring(sender)))
+  local d = db()
+  if m.kind == "hello" then
+    if learn then state.known[keyOf(to)] = to end
+    answer(to)
+  elseif m.kind == "part" then
+    local payload = ns.Share.Join(state.partials, route:sub(1, 1) .. ":" .. tostring(sender), m, E.now())
+    if payload == nil then return end
+    local p = ns.Share.Decode(payload)
+    if not p then return drop(route, "limits") end
+    ns.Share.Apply(d, m.id, name, p, epoch())
+    if learn then state.known[keyOf(to)] = to end
+    showNew()
+  elseif m.kind == "stop" then
+    ns.Share.Stop(d, m.id)
+    showNew()
+  end
+end
+
+-- The checks every message passes first: a line of ours, for this game version, not a check (the
+-- player's own test) and not the player's own. The message, or nil when dropped.
+local function readable(route, text)
+  local d = db()
+  if not (d and type(d.peers) == "table") then return nil end
+  local m = ns.Share.Parse(text)
+  if not m then return drop(route, "parse") end
+  if m.client ~= client() then return drop(route, "client") end
+  if m.kind == "check" then return drop(route, "check") end
+  if m.id == d.shareID then return drop(route, "own") end
+  return m
+end
+
+-- A whisper is from a guild member (on the roster) or a character friend: a guild member is reached
+-- through the guild, so only a friend outside it becomes known.
+local function whisperFrom(m, sender, guild, friends, h)
+  local inGuild = anyName(guild, sender, h)
+  if not (inGuild or anyName(friends, sender, h)) then return false end
+  handle("whisper", m, sender, { kind = "whisper", name = sender }, Comm.DisplayName(sender, h), not inGuild)
+  return true
+end
+
+-- The whispers kept from senders not known yet, looked at again: one whose sender is known now is
+-- handled, one kept for UNKNOWN_WAIT is dropped. Oldest first.
+local function recheck()
+  local list = state.unknown
+  if #list == 0 then return end
+  state.unknown = {}
+  local h, guild, friends, t = home(), guildNames(), friendNames(), E.now()
+  for _, e in ipairs(list) do
+    local age = t - e.at
+    if age <= Comm.UNKNOWN_WAIT + 1e-6 and whisperFrom(e.m, e.sender, guild, friends, h) then
+      -- handled
+    elseif age >= Comm.UNKNOWN_WAIT - 1e-6 then
+      drop("whisper", "stranger")
+    else
+      state.unknown[#state.unknown + 1] = e
+    end
+  end
+end
+
+-- A whisper whose sender is neither on the roster nor a friend yet (the roster loads after login, so an
+-- answer can come first) is kept for a while.
+local function keep(m, sender)
+  if #state.unknown >= Comm.MAX_UNKNOWN then return drop("whisper", "full") end
+  state.unknown[#state.unknown + 1] = { m = m, sender = sender, at = E.now() }
+  after(Comm.UNKNOWN_WAIT, recheck)
+end
+
+-- CHAT_MSG_ADDON: the guild channel, or a whisper from a guild member or a friend. Another addon's
+-- prefix is no concern of Coffer's and writes nothing.
+local function fromAddon(prefix, text, channel, sender)
+  prefix, text, channel, sender = plain(prefix), plain(text), plain(channel), plain(sender)
+  if prefix ~= Comm.PREFIX then return end
+  local route = CHANNEL_ROUTE[channel] or (type(channel) == "string" and channel:lower()) or "?"
+  local m = readable(route, text)
+  if not m then return end
+  if not CHANNEL_ROUTE[channel] then return drop(route, "channel") end
+  if type(sender) ~= "string" or sender == "" then return drop(route, "sender") end
+  if route == "guild" then
+    return handle(route, m, sender, { kind = "whisper", name = sender }, Comm.DisplayName(sender, home()), false)
+  end
+  if not whisperFrom(m, sender, guildNames(), friendNames(), home()) then keep(m, sender) end
+end
+
+-- BN_CHAT_MSG_ADDON: a Battle.net friend whose game account is WoW on this game version.
+local function fromBattleNet(prefix, text, _, senderID)
+  prefix, text, senderID = plain(prefix), plain(text), plain(senderID)
+  if prefix ~= Comm.PREFIX then return end
+  local m = readable("bn", text)
+  if not m then return end
+  if type(senderID) ~= "number" then return drop("bn", "sender") end
+  local api = E.api
+  local info = api.C_BattleNet and ask(api.C_BattleNet.GetGameAccountInfoByID, senderID)
+  if type(info) ~= "table" then return drop("bn", "stranger") end
+  local wow = type(api.BNET_CLIENT_WOW) == "string" and api.BNET_CLIENT_WOW or "WoW"
+  local project = plain(info.wowProjectID)
+  if plain(info.clientProgram) ~= wow
+      or (project ~= nil and api.WOW_PROJECT_ID ~= nil and project ~= api.WOW_PROJECT_ID) then
+    return drop("bn", "game")
+  end
+  local char, realm = plain(info.characterName), plain(info.realmName)
+  if type(char) ~= "string" or char == "" then return drop("bn", "stranger") end
+  if type(realm) == "string" and realm ~= "" then char = char .. "-" .. realm end
+  handle("bn", m, senderID, { kind = "bn", id = senderID }, Comm.DisplayName(char, home()), true)
+end
+
+-- The login hello --------------------------------------------------------------------------------------------
+
+-- Goes once HELLO_DELAY has passed and, in a guild, the roster has come since it was asked for (or
+-- ROSTER_WAIT has passed), so guildmates' whispered answers find them on it.
+local function tryHello()
+  local w = state.hello
+  if not w then return end
+  local t = E.now()
+  if t < w.at - 1e-6 then return end
+  if ask(E.api.IsInGuild) == true and not state.rosterSeen and t < w.by - 1e-6 then return end
+  state.hello = nil
+  if Comm.Sharing() then sayHello() end
+end
+
 -- Hooks from Events.lua ------------------------------------------------------------------------------------
 
 -- ADDON_LOADED: the prefix is registered whatever the setting, so Coffer can hear a check or a hello.
@@ -398,21 +652,60 @@ function Comm.Loaded()
   end
 end
 
--- PLAYER_ENTERING_WORLD: for now it only asks for the guild roster; hello and update timing come later.
+-- PLAYER_ENTERING_WORLD: asks for the guild roster; at a login or reload, with sharing on, the hello
+-- waits for it (tryHello). After a loading screen nothing else happens.
 function Comm.Entered(isInitialLogin, isReloadingUi)
   local api = E.api
+  state.rosterSeen = false
   if api.C_GuildInfo and type(api.C_GuildInfo.GuildRoster) == "function" then
     ask(api.C_GuildInfo.GuildRoster)
   elseif type(api.GuildRoster) == "function" then
     ask(api.GuildRoster)
   end
+  if not (isInitialLogin or isReloadingUi) or not Comm.Sharing() then return end
+  local t = E.now()
+  state.hello = { at = t + Comm.HELLO_DELAY, by = t + Comm.ROSTER_WAIT }
+  after(Comm.HELLO_DELAY, tryHello)
+  after(Comm.ROSTER_WAIT, tryHello)
 end
 
--- The ticker: for now it only sends again an update a failed send cut short (lastPayload cleared and a
--- resend owed); the timed updates come later.
+-- The ticker (every 30 s):
+-- * incomplete updates and whispers kept too long go;
+-- * an update a failed send cut short (lastPayload cleared and a resend owed) goes again;
+-- * else, once nextUpdate has come, the update goes to everyone if it changed since it last did.
+-- Both wait while a lockdown lasts.
 function Comm.Tick()
-  if not state.owed or state.lastPayload ~= nil then return end
+  ns.Share.Expire(state.partials, E.now())
+  recheck()
+  tryHello()
   if not Comm.Sharing() or lockdown() then return end
-  state.owed = false
-  Comm.Broadcast()
+  local d, t = db(), E.now()
+  if state.owed and state.lastPayload == nil then
+    state.nextUpdate = t + Comm.UPDATE_GAP
+    broadcast(d, currentPayload(d))
+  elseif state.nextUpdate and t >= state.nextUpdate then
+    state.nextUpdate = t + Comm.UPDATE_GAP
+    local payload = currentPayload(d)
+    if payload ~= state.lastPayload then broadcast(d, payload) end
+  end
 end
+
+-- The events ----------------------------------------------------------------------------------------------------
+
+local handlers = E.handlers
+handlers.CHAT_MSG_ADDON = fromAddon
+handlers.BN_CHAT_MSG_ADDON = fromBattleNet
+
+function handlers.GUILD_ROSTER_UPDATE()
+  state.rosterSeen = true
+  recheck()
+  tryHello()
+end
+
+function handlers.FRIENDLIST_UPDATE()
+  recheck()
+  Comm.FriendsChanged()
+end
+
+function handlers.BN_FRIEND_INFO_CHANGED() Comm.FriendsChanged() end
+function handlers.BN_FRIEND_ACCOUNT_ONLINE() Comm.FriendsChanged() end
