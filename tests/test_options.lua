@@ -39,6 +39,25 @@ test("options: separator follows the game's own, a saved choice, or none", funct
   end)
 end)
 
+test("options: a client's own coin letters, one letter or several bytes, in money, the coloured coin and the example", function()
+  local keys = { "GOLD_AMOUNT_SYMBOL", "SILVER_AMOUNT_SYMBOL", "COPPER_AMOUNT_SYMBOL" }
+  local saved = {}
+  for _, k in ipairs(keys) do saved[k] = _G[k] end
+  optionsWorld({ LARGE_NUMBER_SEPARATOR = "," }, function(w)
+    local O, UI, F = w.ns.Options, w.ns.UI, w.ns.Format
+    _G.GOLD_AMOUNT_SYMBOL, _G.SILVER_AMOUNT_SYMBOL, _G.COPPER_AMOUNT_SYMBOL = "G", "S", "K"
+    eq(F.Money(1234567), "123G 45S 67K")
+    eq(UI.Coin(1234567), "123|cffffd700G|r 45|cffc7c7cfS|r 67|cffeda55fK|r")
+    eq(O.EntryText(O.SEPARATORS[3]), "Comma (12,345G)")
+    _G.GOLD_AMOUNT_SYMBOL, _G.SILVER_AMOUNT_SYMBOL, _G.COPPER_AMOUNT_SYMBOL = "金", "银", "铜"
+    eq(F.Money(1234567), "123金 45银 67铜")
+    eq(UI.Coin(1234567), "123|cffffd700金|r 45|cffc7c7cf银|r 67|cffeda55f铜|r")
+    eq(UI.Coin(-2500), "-25|cffc7c7cf银|r")
+    eq(O.EntryText(O.SEPARATORS[3]), "Comma (12,345金)")
+  end)
+  for _, k in ipairs(keys) do _G[k] = saved[k] end
+end)
+
 test("options: setup applies the saved separator; a change refreshes the window", function()
   optionsWorld({}, function(w)
     eq(w.ns.Format.Money(12340000), "1'234g")
