@@ -413,9 +413,11 @@ function Options.RefreshSharing(d)
   Options.shareCheck:SetChecked(on)
   setEnabled(Options.shareCheck, can)
   Options.shareLine:SetText(can and SHARE_TEXT or TRIAL_TEXT)
+  -- The route boxes can be set with sharing off too (it only saves them), so you can pick who gets it
+  -- before the first hello goes; greyed only where sharing can't be turned on.
   for kind, box in pairs(Options.routeChecks) do
     box:SetChecked(Comm.Route(kind))
-    setEnabled(box, on)
+    setEnabled(box, can)
   end
   local n = ns.Share and ns.Share.HiddenCount(d) or 0
   Options.hiddenLabel:SetText("Hidden players: " .. n)

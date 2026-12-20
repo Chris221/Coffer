@@ -594,7 +594,7 @@ local function click(box, state)
   box.scripts.OnClick(box)
 end
 
-test("options: the sharing box shows and toggles sharing, and the route boxes follow it", function()
+test("options: the sharing box shows and toggles sharing, and the route boxes can be set either way", function()
   pageWorld({ onFrame = enableRecording }, function(w)
     local O = w.ns.Options
     O.panel:Show()
@@ -607,23 +607,29 @@ test("options: the sharing box shows and toggles sharing, and the route boxes fo
       local box = O.routeChecks[kind]
       eq(box.Text.text, text)
       eq(box.checked, true, kind .. " shows Comm.Route")
-      eq(box.enabled, false, kind .. " is greyed while sharing is off")
+      eq(box.enabled, true, kind .. " can be changed while sharing is off")
     end
-    click(O.shareCheck, true)
-    eq(w:db().settings.share, true)
-    eq(O.shareCheck.checked, true)
-    for kind in pairs(want) do eq(O.routeChecks[kind].enabled, true) end
+    -- With sharing off, a box only saves the setting, so you can pick who gets it before sharing.
     click(O.routeChecks.friends, false)
     eq(w:db().settings.shareFriends, false)
     eq(O.routeChecks.friends.checked, false)
     eq(w.ns.Comm.Route("friends"), false)
+    eq(w:db().settings.share, nil, "sharing stays off")
+    click(O.shareCheck, true)
+    eq(w:db().settings.share, true)
+    eq(O.shareCheck.checked, true)
+    for kind in pairs(want) do eq(O.routeChecks[kind].enabled, true) end
+    eq(O.routeChecks.friends.checked, false, "turning sharing on keeps what you set")
     click(O.routeChecks.bnet, false)
     eq(w:db().settings.shareBnet, false)
     click(O.shareCheck, false)
     eq(w:db().settings.share, false)
     eq(O.shareCheck.checked, false)
     eq(O.routeChecks.friends.checked, false, "a route keeps its saved value while sharing is off")
-    eq(O.routeChecks.guild.enabled, false)
+    eq(O.routeChecks.guild.enabled, true)
+    click(O.routeChecks.friends, true)
+    eq(w:db().settings.shareFriends, true)
+    eq(O.routeChecks.friends.checked, true)
   end)
 end)
 
