@@ -35,6 +35,7 @@ Wealth.lua
 Records.lua
 Farm.lua
 Board.lua
+Share.lua
 UI.lua
 LogTab.lua
 SalesTab.lua
@@ -45,4 +46,5 @@ Options.lua
 Bags.lua
 Report.lua
 Events.lua
+Comm.lua
 Hooks.lua

@@ -193,6 +193,92 @@ local function clockCheck(panel, text, field)
   return check
 end
 
+-- A box with its own label and click.
+local function plainCheck(panel, text, onClick)
+  local check = _G.CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+  local label = check.Text or check.text
+  if not label then
+    label = check:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    label:SetPoint("LEFT", check, "RIGHT", 4, 0)
+  end
+  label:SetText(text)
+  -- The label's own colour, to put back when the box is enabled again after being greyed.
+  local r, g, b
+  if label.GetTextColor then r, g, b = label:GetTextColor() end
+  check.cofferLabel, check.cofferColor = label, r and { r, g, b } or LABEL_GOLD
+  check:SetScript("OnClick", onClick)
+  return check
+end
+
+-- Enable or grey a control; a label is greyed with its box, and gets its own colour back.
+local function setEnabled(control, on)
+  if control.SetEnabled then
+    control:SetEnabled(on)
+  elseif on then
+    control:Enable()
+  else
+    control:Disable()
+  end
+  local label = rawget(control, "cofferLabel")
+  if label and label.SetTextColor then
+    if on then
+      local c = rawget(control, "cofferColor") or LABEL_GOLD
+      label:SetTextColor(c[1], c[2], c[3])
+    else
+      label:SetTextColor(0.5, 0.5, 0.5)
+    end
+  end
+end
+
+local TRIAL_TEXT = "Trial and Veteran accounts can't send addon messages, so this account can't share."
+local SHARE_TEXT = "Sends your characters' class, level and 30-day time and gold for each farming activity and "
+  .. "zone to your guild and online friends who use Coffer. Never your gold, your items or your alts' names."
+local ROUTE_BOXES = {
+  { "guild", "With my guild" },
+  { "friends", "With my friends" },
+  { "bnet", "With my Battle.net friends" },
+}
+
+-- The sharing box, the line under it, who gets it, and hidden players.
+local function buildSharing(panel)
+  local CreateFrame = _G.CreateFrame
+  Options.shareCheck = plainCheck(panel, "Share my farming rates on the leaderboard", function(self)
+    -- SetSharing refreshes the window and this page; a refusal (Trial) changes nothing, so put the box back.
+    if ns.Comm then ns.Comm.SetSharing(self:GetChecked() and true or false) end
+    Options.RefreshPanel()
+  end)
+  Options.shareCheck:SetPoint("TOPLEFT", Options.realmTime, "BOTTOMLEFT", 0, -10)
+  Options.shareLine = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+  Options.shareLine:SetPoint("TOPLEFT", Options.shareCheck, "BOTTOMLEFT", 28, 0)
+  Options.shareLine:SetWidth(440)
+  Options.shareLine:SetJustifyH("LEFT")
+  Options.routeChecks = {}
+  local above, indent = Options.shareLine, -4
+  for _, r in ipairs(ROUTE_BOXES) do
+    local kind = r[1]
+    local box = plainCheck(panel, r[2], function(self)
+      if ns.Comm then ns.Comm.SetRoute(kind, self:GetChecked() and true or false) end
+      Options.RefreshPanel()
+    end)
+    box:SetPoint("TOPLEFT", above, "BOTTOMLEFT", indent, -2)
+    Options.routeChecks[kind] = box
+    above, indent = box, 0
+  end
+  Options.hiddenLabel = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+  -- the route boxes sit 24 px in; back out so this and everything below keep the old left edge
+  Options.hiddenLabel:SetPoint("TOPLEFT", above, "BOTTOMLEFT", -20, -10)
+  Options.hiddenButton = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+  Options.hiddenButton:SetSize(130, 22)
+  Options.hiddenButton:SetPoint("LEFT", Options.hiddenLabel, "RIGHT", 12, 0)
+  Options.hiddenButton:SetText("Show them again")
+  Options.hiddenButton:SetScript("OnClick", function()
+    local d = db()
+    if d and ns.Share then ns.Share.ShowHidden(d) end
+    Options.RefreshPanel()
+    if ns.UI and ns.UI.Refresh then ns.UI.Refresh() end
+  end)
+end
+
 -- The dropdown, of the best kind the client has: template, MenuUtil menu, or stepping button.
 local function buildDropdown(panel)
   local CreateFrame = _G.CreateFrame
@@ -252,7 +338,8 @@ function Options.Build()
 
   Options.resetButton = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
   Options.resetButton:SetSize(220, 24)
-  Options.resetButton:SetPoint("TOPLEFT", Options.realmTime, "BOTTOMLEFT", 4, -12)
+  buildSharing(panel)
+  Options.resetButton:SetPoint("TOPLEFT", Options.hiddenLabel, "BOTTOMLEFT", 0, -12)
   Options.resetButton:SetText("Reset window size and position")
   Options.resetButton:SetScript("OnClick", function() ns.Events.ResetWindow() end)
 
@@ -318,6 +405,25 @@ local function refreshRows(d)
   Options.content:SetHeight(math.max(#list, 1) * ROW_H)
 end
 
+-- The sharing box, its line, the route boxes and the hidden count, from the saved data.
+function Options.RefreshSharing(d)
+  local Comm = ns.Comm
+  if not (Comm and Options.shareCheck) then return end
+  local can, on = Comm.CanShare(), Comm.Sharing()
+  Options.shareCheck:SetChecked(on)
+  setEnabled(Options.shareCheck, can)
+  Options.shareLine:SetText(can and SHARE_TEXT or TRIAL_TEXT)
+  -- The route boxes can be set with sharing off too (it only saves them), so you can pick who gets it
+  -- before the first hello goes; greyed only where sharing can't be turned on.
+  for kind, box in pairs(Options.routeChecks) do
+    box:SetChecked(Comm.Route(kind))
+    setEnabled(box, can)
+  end
+  local n = ns.Share and ns.Share.HiddenCount(d) or 0
+  Options.hiddenLabel:SetText("Hidden players: " .. n)
+  setEnabled(Options.hiddenButton, n > 0)
+end
+
 -- Sync the widgets to the saved data: the minimap box, the dropdown's text, the character rows.
 function Options.RefreshPanel()
   if not Options.check then return end
@@ -344,6 +450,7 @@ function Options.RefreshPanel()
   Options.ApplyClock(d)  -- the game's own clock may have changed since login
   Options.clock12:SetChecked(Options.Clock12(d) and true or false)
   Options.realmTime:SetChecked(Options.RealmTime(d))
+  Options.RefreshSharing(d)
   local dd = Options.dropdown
   if dd.kind == "template" then
     if dd.GenerateMenu then dd:GenerateMenu() end

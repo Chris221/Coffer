@@ -268,6 +268,7 @@ local function tick()
     ns.Sessions.Tick(state.session, epoch(), ask(E.api.UnitIsAFK, "player") == true)
     if ns.UI and ns.UI.frame and ns.UI.frame:IsShown() then ns.UI.Refresh() end
   end
+  if ns.Comm then ns.Comm.Tick() end
 end
 E.Tick = tick
 
@@ -843,6 +844,7 @@ function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
   if isInitialLogin then
     ns.Sessions.Compact(d, t)
     ns.Farm.Prune(d, t)
+    ns.Share.PrunePeers(d, t)
     ns.Sessions.PruneLog(d, t)
     ns.Bags.PruneTransit(d, t)
     ns.Bags.PruneLots(char, t)
@@ -867,11 +869,14 @@ function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
   if not state.ticker and api.C_Timer and type(api.C_Timer.NewTicker) == "function" then
     state.ticker = api.C_Timer.NewTicker(TICK, tick)
   end
+  -- Sharing last, after the session and money code: the roster request and the login hello.
+  if ns.Comm then ns.Comm.Entered(isInitialLogin, isReloadingUi) end
 end
 
 function handlers.ADDON_LOADED(addon)
   if addon ~= "Coffer" then return end
   E.api.CofferDB = ns.InitDB(E.api.CofferDB or {})
+  if ns.Comm then ns.Comm.Loaded() end
   -- A probe left on stays on: it comes back at a login or reload, and says so once the character is
   -- known (PLAYER_ENTERING_WORLD).
   if E.api.CofferDB.probeOn == true then state.probe, state.probeAnnounce = true, true end
@@ -1042,6 +1047,14 @@ function commands.probe(rest)
   ns.Bags.ProbeContainers("probe on") -- the login one came before the probe could be on
 end
 
+-- The board's test commands (Comm.lua's commands.board); /coffer board alone lists them.
+local BOARD_HELP = {
+  "  /coffer board check - test whether your guild messages and a whisper to yourself come back",
+  "  /coffer board echo - show your own shared lines as others would see them (until /reload)",
+  "  /coffer board fake - fill the board with six made-up players (until /reload)",
+}
+E.BOARD_HELP = BOARD_HELP
+
 local HELP = {
   "|cffffd100Coffer|r commands:",
   "  /coffer - show or hide the window",
@@ -1053,6 +1066,7 @@ local HELP = {
   "  /coffer settings - open Coffer's settings (also options, config)",
   "  /coffer bug - report something Coffer got wrong (needs Snag)",
   "  /coffer probe [dump] - debug output for loot and money events (stays on until turned off)",
+  BOARD_HELP[1], BOARD_HELP[2], BOARD_HELP[3],
   "  /coffer help - this list",
 }
 
@@ -1152,12 +1166,18 @@ function E.RunHook(name, ...)
   xpcall(function() fn(unpack(args, 1, n)) end, handler)
 end
 
--- Chat filter on system lines: adds the listed price to an auction-sold line (E.SaleNote). Runs
--- once per chat frame; an error goes to the error handler and the line shows unchanged.
+-- Chat filter on system lines: hides the game's "player not found" line when it follows Coffer's own
+-- whisper (Comm.HideSystem), and adds the listed price to an auction-sold line (E.SaleNote). Runs once
+-- per chat frame; an error goes to the error handler and the line shows unchanged.
 function E.SystemFilter(_, _, msg, ...)
   local handler = E.api.geterrorhandler
   handler = type(handler) == "function" and handler() or function() end
-  local ok, note = xpcall(function() return E.SaleNote and E.SaleNote(msg) end, handler)
+  local ok, hide, note = xpcall(function()
+    local comm = ns.Comm
+    if comm and comm.HideSystem and comm.HideSystem(msg) then return true end
+    return false, E.SaleNote and E.SaleNote(msg)
+  end, handler)
+  if ok and hide then return true end
   if ok and note then return false, note, ... end
   return false
 end

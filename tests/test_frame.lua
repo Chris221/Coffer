@@ -1533,7 +1533,7 @@ test("frame: the Board tab ranks your characters", function()
     local Board = w.ns.Board
     eq(UI.frame.tabBar[8]:GetText(), "Board")
     local rows = logRows(UI)
-    eq(#rows, 3, "the picker, Mainy and Bob")
+    eq(#rows, 4, "the picker, Mainy, Bob and the sharing line")
     local picker = rows[1]
     eq(visibleText(picker.line), "Activity: Herbing")
     eq(picker.line.text, "Activity: Herbing " .. ARROW, "a dropdown's down arrow after the activity")
@@ -1567,7 +1567,7 @@ test("frame: the Board tab ranks your characters", function()
     -- The board ranks all your characters whatever the character picker says.
     UI.state.who = "all"
     UI.Refresh()
-    eq(#logRows(UI), 3)
+    eq(#logRows(UI), 4)
     UI.state.who = "Bob-Realm"
     UI.Refresh()
     eq(plainText(logRows(UI)[2].line), "1. Mainy  lvl 60  Felwood  (you)")
@@ -1593,10 +1593,11 @@ test("frame: the activity picker switches the board", function()
     eq(d.ui.boardActivity, "mining")
     eq(UI.FixMenu:IsShown(), false)
     local rows = logRows(UI)
-    eq(#rows, 2)
+    eq(#rows, 3)
     eq(visibleText(rows[1].line), "Activity: Mining")
     eq(rows[2].line.kind, nil)
     eq(rows[2].line.text, "No one on the board for Mining yet.")
+    eq(tipText(rows[2].line), "No one on the board for Mining yet.")
     -- Reopened, Mining is the one marked; an unknown saved activity falls back to Herbing.
     rows[1].scripts.OnMouseUp(rows[1])
     truthy(pickButton(UI, "Mining"):GetText():find("|cffffd100", 1, true), "Mining marked current")
@@ -1604,7 +1605,7 @@ test("frame: the activity picker switches the board", function()
     d.ui.boardActivity = "questing"
     UI.Refresh()
     eq(visibleText(logRows(UI)[1].line), "Activity: Herbing")
-    eq(#logRows(UI), 3)
+    eq(#logRows(UI), 4)
   end)
 end)
 
@@ -1884,10 +1885,12 @@ end)
 test("frame: an empty board says how to get on it", function()
   boardWorld(function(w, UI)
     local rows = logRows(UI)
-    eq(#rows, 2)
+    eq(#rows, 3)
     eq(visibleText(rows[1].line), "Activity: Herbing")
     eq(rows[2].line.kind, nil)
     eq(rows[2].line.text, "No one on the board yet. Farm herbs, ore, leather, fish or mobs for 30 minutes to get on it.")
+    -- The row doesn't wrap and a narrow window cuts it, so the hover shows it whole.
+    eq(tipText(rows[2].line), rows[2].line.text)
   end, { empty = true })
 end)
 
@@ -1931,4 +1934,249 @@ test("frame: a vendor sale's tooltip names the zone its herbs were picked in", f
     truthy(found, "a sale with a pickup line")
     truthy(found:find(" on Mainy-Realm, in Felwood", 1, true), found)
   end)
+end)
+
+-- Other players on the Board tab, and the sharing line at its foot.
+local function shareText(UI)
+  local rows = logRows(UI)
+  return plainText(rows[#rows].line), rows[#rows]
+end
+
+-- The shown line whose plain text matches the Lua pattern, and its row.
+local function lineLike(UI, pattern)
+  for _, r in ipairs(logRows(UI)) do
+    if plainText(r.line):find(pattern) then return r.line, r end
+  end
+end
+
+-- Bob: 18 herb nodes inside Wailing Caverns (instance 43) and an alt (Bobalt) in Felwood, from his own
+-- world, as his update reaches Mainy: encoded, decoded and applied, last heard `ago` seconds back.
+local function bobArrives(w, ago)
+  local bob = new_world({ name = "Bob" })
+  bob:login()
+  bob.instance = { name = "Wailing Caverns", type = "party", id = 43 }
+  herbRun(bob, 18, 3)
+  bob.instance = nil
+  local d = bob:db()
+  local day = bob.ns.DayKey(bob.api.time())
+  d.farm["Bobalt-Realm"] = { [day] = { herbing = { [1448] = { 3000, 500 } } } }
+  d.chars["Bobalt-Realm"] = { class = "MAGE", level = 40 }
+  local now = w.api.time()
+  local p = w.ns.Share.Decode(w.ns.Share.Encode(bob.ns.Share.Payload(d, now, bob:key())))
+  w.ns.Share.Apply(w:db(), "AbCdEfGh12", "Bob", p, now - (ago or 3 * 86400))
+  return now
+end
+
+local function plainWorld(fn, opts)
+  opts = opts or {}
+  opts.empty = true
+  opts.before = function(w) if opts.setup then opts.setup(w) end end
+  boardWorld(fn, opts)
+end
+
+test("frame: other players' lines on the board", function()
+  plainWorld(function(w, UI, d)
+    eq(d.instances and d.instances[43], nil, "your own save doesn't know the dungeon")
+    local bob, bobRow = lineLike(UI, "^%d+%. Bob  ")
+    local alt = lineLike(UI, "^%d+%. alt of Bob  ")
+    truthy(bob and alt, "both of Bob's lines")
+    truthy(plainText(bob):find("  lvl 60  Wailing Caverns  3 days ago", 1, true), plainText(bob))
+    truthy(plainText(alt):find("  lvl 40  Felwood  3 days ago", 1, true), plainText(alt))
+    eq(bob.kind, "row")
+    truthy(bobRow.money:GetText():find("/h", 1, true), "the right side is the rate and the time")
+    local tip = tipText(bob)
+    truthy(tip:find("Last heard " .. w.ns.Date("%b %d %H:%M", w.api.time() - 3 * 86400), 1, true), tip)
+    truthy(tip:find("\nWailing Caverns  ", 1, true), "named from Bob's own names: " .. tip)
+  end, { setup = function(w) bobArrives(w) end })
+end)
+
+test("frame: a player heard today or yesterday says so, and made-up players are marked", function()
+  plainWorld(function(w, UI)
+    truthy(plainText(lineLike(UI, "^%d+%. Bob  ")):find("Wailing Caverns$"), "heard today: no age")
+    w:db().peers.AbCdEfGh12.heard = w.api.time() - 86400
+    UI.Refresh()
+    truthy(plainText(lineLike(UI, "^%d+%. Bob  ")):find("Wailing Caverns  1 day ago$"), "one day")
+    w.ns.Comm.Extra = function()
+      local p = w:db().peers.AbCdEfGh12
+      return { { id = "Test000001", name = "Zed", heard = w.api.time(), chars = p.chars, names = p.names, mark = "test" } }
+    end
+    UI.Refresh()
+    truthy(lineLike(UI, "^%d+%. Zed  lvl 60  Wailing Caverns  %(test%)$"), "made-up")
+  end, { setup = function(w) bobArrives(w, 0) end })
+end)
+
+test("frame: right-click Hide hides a player's lines", function()
+  plainWorld(function(w, UI, d)
+    local _, bobRow = lineLike(UI, "^%d+%. Bob  ")
+    truthy(bobRow.line.menu, "a menu on another player's line")
+    bobRow.scripts.OnMouseUp(bobRow, "RightButton")
+    eq(UI.FixMenu.title.text, "Bob")
+    eq(shownButtons(UI), 1)
+    -- the alt's line offers the same player
+    local _, altRow = lineLike(UI, "^%d+%. alt of Bob  ")
+    altRow.scripts.OnMouseUp(altRow, "RightButton")
+    eq(UI.FixMenu.title.text, "Bob")
+    pickButton(UI, "Hide Bob").scripts.OnClick()
+    eq(d.hidden.AbCdEfGh12, "Bob")
+    eq(lineLike(UI, "Bob"), nil, "both lines are gone")
+    eq(w.ns.Share.HiddenCount(d), 1)
+  end, { setup = function(w) bobArrives(w) end })
+end)
+
+test("frame: right-clicking your own line opens nothing", function()
+  boardWorld(function(w, UI)
+    local line, row = boardLine(UI, "Mainy")
+    eq(line.menu, nil)
+    UI.FixMenu = nil
+    row.scripts.OnMouseUp(row, "RightButton")
+    eq(UI.FixMenu, nil, "no menu was built")
+  end)
+end)
+
+test("frame: the sharing line turns sharing on and off", function()
+  local hellos
+  boardWorld(function(w, UI, d)
+    local text, row = shareText(UI)
+    eq(text, "Sharing is off: nobody sees your rates. Click to share.")
+    eq(tipText(row.line), "Sharing is off: nobody sees your rates. Click to share.\n"
+      .. "Coffer sends nothing while sharing is off. Your guild's updates still reach you; your friends' reach you once you share.")
+    row.scripts.OnMouseUp(row, "LeftButton")
+    eq(d.settings.share, true)
+    text, row = shareText(UI)
+    eq(text, "Sharing your rates with your guild and friends who use Coffer. Click to stop.")
+    eq(hellos, 1, "a hello goes to everyone")
+    row.scripts.OnMouseUp(row, "LeftButton")
+    eq(d.settings.share, false)
+    eq(shareText(UI), "Sharing is off: nobody sees your rates. Click to share.")
+  end, { empty = true, before = function(w)
+    hellos = 0
+    local real = w.ns.Comm.Hello
+    w.ns.Comm.Hello = function(...) hellos = hellos + 1; return real(...) end
+  end })
+end)
+
+test("frame: the sharing line follows the routes that are on", function()
+  boardWorld(function(w, UI, d)
+    eq(shareText(UI), "Sharing your rates with your guild and friends who use Coffer. Click to stop.")
+    d.settings.shareGuild = false
+    UI.Refresh()
+    eq(shareText(UI), "Sharing your rates with your friends and your Battle.net friends who use Coffer. Click to stop.")
+    d.settings.shareGuild, d.settings.shareFriends = true, false
+    UI.Refresh()
+    eq(shareText(UI), "Sharing your rates with your guildmates and your Battle.net friends who use Coffer. Click to stop.")
+    d.settings.shareBnet = false
+    UI.Refresh()
+    eq(shareText(UI), "Sharing your rates with your guildmates who use Coffer. Click to stop.")
+    d.settings.shareGuild = false
+    UI.Refresh()
+    eq(shareText(UI), "Sharing is on, but no one is ticked in settings, so nothing goes out. Click to stop.")
+  end, { empty = true, extra = { IsTrialAccount = function() return false end },
+         before = function(w) w:db().settings.share = true end })
+end)
+
+test("frame: on a trial account the sharing line says so and a click does nothing", function()
+  boardWorld(function(w, UI, d)
+    local text, row = shareText(UI)
+    eq(text, "Trial and Veteran accounts can't send addon messages, so this account can't share.")
+    eq(row.line.click, nil)
+    row.scripts.OnMouseUp(row, "LeftButton")
+    eq(d.settings.share, nil)
+    eq(shareText(UI), "Trial and Veteran accounts can't send addon messages, so this account can't share.")
+  end, { empty = true, before = function(w) w.api.IsTrialAccount = function() return true end end })
+end)
+
+test("frame: every state of the sharing line has a hover that starts with its full text", function()
+  boardWorld(function(w, UI, d)
+    local function check()
+      local text, row = shareText(UI)
+      local tip = tipText(row.line)
+      eq(tip:sub(1, #text), text)
+    end
+    check()
+    d.settings.share = true
+    UI.Refresh()
+    check()
+    d.settings.shareGuild = false
+    UI.Refresh()
+    check()
+    d.settings.shareFriends, d.settings.shareBnet = false, false
+    UI.Refresh()
+    check()
+    w.api.IsTrialAccount = function() return true end
+    UI.Refresh()
+    check()
+  end, { empty = true })
+end)
+
+test("frame: a right-click on the sharing line changes nothing", function()
+  local hellos = 0
+  boardWorld(function(w, UI, d)
+    local _, row = shareText(UI)
+    row.scripts.OnMouseUp(row, "RightButton")
+    eq(d.settings.share, nil)
+    eq(hellos, 0)
+    row.scripts.OnMouseUp(row, "LeftButton")
+    eq(d.settings.share, true)
+    _, row = shareText(UI)
+    row.scripts.OnMouseUp(row, "RightButton")
+    eq(d.settings.share, true, "a right-click doesn't turn it off either")
+    eq(hellos, 1)
+  end, { empty = true, before = function(w)
+    local real = w.ns.Comm.Hello
+    w.ns.Comm.Hello = function(...) hellos = hellos + 1; return real(...) end
+  end })
+end)
+
+test("frame: the sharing line is last, after the empty text too", function()
+  boardWorld(function(w, UI)
+    local rows = logRows(UI)
+    eq(#rows, 3)
+    truthy(plainText(rows[2].line):find("No one on the board yet", 1, true))
+    truthy(plainText(rows[3].line):find("Sharing is off", 1, true))
+  end, { empty = true })
+end)
+
+test("frame: the board draws a player at the limits the receiver accepts", function()
+  local recs, zones = {}, { "0", "77777", "1448" }
+  for i = 1, 27 do zones[#zones + 1] = "-" .. i end
+  local parts = {}
+  for _, z in ipairs(zones) do parts[#parts + 1] = z .. ":3000:100" end
+  recs[1] = "NWARRIOR,60/h36000:900," .. table.concat(parts, ",")
+  for i = 2, 20 do recs[i] = "A,/h4000:100,-3:4000:100,77777:100:5" end
+  recs[21] = "I5=Dead Peak"
+  recs[22] = "I6=" .. string.rep("x", 64)
+  plainWorld(function(w, UI)
+    local d = w:db()
+    local peer = d.peers.LimitPeer01
+    eq(#peer.chars, 20)
+    eq(peer.chars[2].class, nil)
+    eq(peer.chars[2].level, nil)
+    local rows = 0
+    for _, r in ipairs(logRows(UI)) do
+      local text = plainText(r.line)
+      if text:find("^%d+%. Zed") or text:find("^%d+%. alt of Zed") then
+        rows = rows + 1
+        local tip = tipText(r.line)
+        truthy(tip:find("Last heard", 1, true), tip)
+      end
+    end
+    eq(rows, 20, "every character is drawn")
+    local top = lineLike(UI, "^%d+%. Zed  lvl 60")
+    local tip = tipText(top)
+    truthy(tip:find("\nDead Peak  ", 1, true), "a named dungeon: " .. tip)
+    local unknown, zoneLines = 0, 0
+    for l in (tip .. "\n"):gmatch("([^\n]*)\n") do
+      if l:find("^Unknown zone  ") then unknown = unknown + 1 end
+      if l:find("/h  ", 1, true) then zoneLines = zoneLines + 1 end
+    end
+    eq(zoneLines, 30, tip)
+    eq(unknown, 27, "25 unnamed dungeons, zone 0 and a map the game doesn't know")
+    truthy(tip:find("\n" .. string.rep("x", 64) .. "  ", 1, true), "the longest name shows whole")
+    truthy(tip:find("\nFelwood  ", 1, true), tip)
+    truthy(not tip:find("?", 1, true), "no question marks: " .. tip)
+  end, { setup = function(w)
+    local p = w.ns.Share.Decode(table.concat(recs, ";"))
+    truthy(p, "the receiver accepts it")
+    w.ns.Share.Apply(w:db(), "LimitPeer01", "Zed", p, w.api.time())
+  end })
 end)
