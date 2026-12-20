@@ -99,6 +99,8 @@ function ns.InitDB(saved)
   if saved.settings == nil then saved.settings = {} end
   if saved.crafts == nil then saved.crafts = {} end
   if saved.farm == nil then saved.farm = {} end
+  if saved.mobs == nil then saved.mobs = {} end
+  if saved.drops == nil then saved.drops = {} end
   if saved.peers == nil then saved.peers = {} end
   if saved.hidden == nil then saved.hidden = {} end
   if saved.nextSession == nil then saved.nextSession = 1 end

@@ -15,6 +15,7 @@ local FILES = {
   "test_wealth",
   "test_records",
   "test_farm",
+  "test_drops",
   "test_board",
   "test_share",
   "test_alts",

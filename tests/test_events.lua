@@ -3518,3 +3518,172 @@ test("events: help lists the board commands", function()
     eq(said, BOARD, msg)
   end
 end)
+
+-- Mob drops: the loot window fills db.mobs and db.drops.
+local G1 = "Creature-0-1-0-1-116-0000000001"
+local G2 = "Creature-0-1-0-1-116-0000000002"
+local GB = "Creature-0-1-0-1-117-00000000B1"
+
+local function dropWorld()
+  local w = new_world()
+  w:login()
+  w.map = 1436
+  w.subzone = "The Molsen Farm"
+  return w
+end
+
+test("events: a mob corpse counts once, with its items, name and place", function()
+  local w = dropWorld()
+  w.units.target = { guid = G1, name = "Defias Pillager" }
+  local slots = { { n = 0, guid = G1 }, { id = 2589, n = 2, guid = G1 } }
+  loot(w, slots)
+  w:fire("LOOT_CLOSED")
+  loot(w, slots)
+  local db = w:db()
+  eq(db.mobs[116], { name = "Defias Pillager", n = 1 })
+  local d = db.drops[2589][116]
+  eq(d.k, 1)
+  eq(d.n, 2)
+  eq(d.w, { ["1436:The Molsen Farm"] = { k = 1, t = d.t } })
+end)
+
+test("events: a coin-only corpse counts with no item", function()
+  local w = dropWorld()
+  loot(w, { { n = 0, guid = G2 } })
+  eq(w:db().mobs[116], { n = 1 })
+  eq(next(w:db().drops), nil)
+end)
+
+test("events: the name fills in when that kind of mob is targeted later", function()
+  local w = dropWorld()
+  loot(w, { { n = 0, guid = G2 } })
+  w.units.target = { guid = "Creature-0-1-0-1-116-0000000003", name = "Defias Pillager" }
+  w:fire("PLAYER_TARGET_CHANGED")
+  eq(w:db().mobs[116].name, "Defias Pillager")
+  w.units.mouseover = { guid = "Creature-0-1-0-1-999-0000000003", name = "Nobody" }
+  w:fire("UPDATE_MOUSEOVER_UNIT")
+  eq(w:db().mobs[999], nil, "a name never makes an entry")
+end)
+
+test("events: area loot counts each corpse for its own mob, and mixes the pickup's mob", function()
+  local w = dropWorld()
+  loot(w, { { id = 2589, n = 3, sources = { G1, 1, GB, 2 } } })
+  local db = w:db()
+  eq(db.drops[2589][116].n, 1)
+  eq(db.drops[2589][117].n, 2)
+  eq(db.mobs[116].n, 1)
+  eq(db.mobs[117].n, 1)
+  eq(w.ns.state.pendingLoot[2589].m, false)
+end)
+
+test("events: the same item in two slots from different mobs mixes the pickup's mob", function()
+  local w = dropWorld()
+  loot(w, { { id = 2589, n = 1, guid = G1 }, { id = 2589, n = 1, guid = GB } })
+  eq(w.ns.state.pendingLoot[2589].m, false)
+  local w2 = dropWorld()
+  loot(w2, { { id = 2589, n = 1, guid = G1 }, { id = 2589, n = 1, guid = G1 } })
+  eq(w2.ns.state.pendingLoot[2589].m, 116)
+  eq(w2:db().drops[2589][116].k, 1, "one corpse, one count")
+end)
+
+test("events: skinning, a secret GUID and a player's GUID record no drop", function()
+  local w = dropWorld()
+  w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 8613)
+  loot(w, { { id = 2589, n = 1, guid = G1 } })
+  eq(next(w:db().drops), nil, "skinning")
+  eq(next(w:db().mobs), nil)
+  w:fire("LOOT_CLOSED")
+
+  local w2 = dropWorld()
+  w2.api.issecretvalue = function(v) return v == G1 end
+  loot(w2, { { n = 0, guid = G1 }, { id = 2589, n = 1, guid = G1 } })
+  eq(next(w2:db().drops), nil, "secret")
+  eq(next(w2:db().mobs), nil)
+  w2:pay(37)
+  w2:fire("LOOT_CLOSED")
+  eq(#w2:events("loot"), 1, "the gold is still credited")
+
+  local w3 = dropWorld()
+  loot(w3, { { id = 2589, n = 1, guid = "Player-4412-0A1B2C3D" } })
+  eq(next(w3:db().drops), nil, "player")
+  eq(next(w3:db().mobs), nil)
+  eq(w3.ns.state.pendingLoot[2589].m, nil)
+end)
+
+test("events: a name comes from the mouseover when the target is someone else", function()
+  local w = dropWorld()
+  w.units.target = { guid = GB, name = "Wrong Mob" }
+  w.units.mouseover = { guid = G1, name = "Defias Pillager" }
+  loot(w, { { n = 0, guid = G1 } })
+  eq(w:db().mobs[116].name, "Defias Pillager")
+end)
+
+test("events: a reopened window on a counted corpse reads no place", function()
+  local w = dropWorld()
+  local slots = { { id = 2589, n = 1, guid = G1 } }
+  loot(w, slots)
+  w:fire("LOOT_CLOSED")
+  local asked = 0
+  w.api.GetSubZoneText = function() asked = asked + 1; return "" end
+  loot(w, slots)
+  eq(asked, 0)
+end)
+
+test("events: a mob drop's pickup keeps its mob", function()
+  local w = dropWorld()
+  loot(w, { { id = 2589, n = 2, guid = G1 } })
+  w:add(2589, 2)
+  eq(w:char().tally.bags[2589][1].m, 116)
+end)
+
+test("events: pickpocketing a mob records no drop, and its corpse still counts later", function()
+  local w = dropWorld()
+  w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 921)
+  loot(w, { { id = 4865, n = 1, guid = G1 } })
+  local db = w:db()
+  eq(next(db.drops), nil)
+  eq(db.mobs[116], nil)
+  w:fire("LOOT_CLOSED")
+  w:wait(5)
+  loot(w, { { id = 2589, n = 1, guid = G1 } })
+  eq(db.mobs[116].n, 1)
+  eq(db.drops[2589][116].k, 1)
+end)
+
+test("events: a living mob's loot records no drop", function()
+  local w = dropWorld()
+  w.units.target = { guid = G1, name = "Defias Pillager", dead = false }
+  loot(w, { { n = 0, guid = G1 }, { id = 2589, n = 1, guid = G1 } })
+  eq(next(w:db().drops), nil)
+  eq(next(w:db().mobs), nil)
+end)
+
+test("events: skinning a corpse after looting it counts nothing more", function()
+  local w = dropWorld()
+  loot(w, { { id = 2589, n = 2, guid = G1 } })
+  w:fire("LOOT_CLOSED")
+  w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 8613)
+  loot(w, { { id = 2318, n = 1, guid = G1 } })
+  local db = w:db()
+  eq(db.mobs[116].n, 1)
+  eq(db.drops[2589][116].k, 1)
+  eq(db.drops[2589][116].n, 2)
+  eq(db.drops[2318], nil)
+end)
+
+test("events: only the last 200 corpses are remembered", function()
+  local w = dropWorld()
+  local function guid(i) return string.format("Creature-0-1-0-1-116-%010d", i) end
+  for i = 1, 201 do
+    loot(w, { { n = 0, guid = guid(i) } })
+    w:fire("LOOT_CLOSED")
+  end
+  local db = w:db()
+  eq(db.mobs[116].n, 201)
+  loot(w, { { n = 0, guid = guid(1) } })
+  w:fire("LOOT_CLOSED")
+  eq(db.mobs[116].n, 202, "the first was forgotten, so it counts again")
+  loot(w, { { n = 0, guid = guid(201) } })
+  w:fire("LOOT_CLOSED")
+  eq(db.mobs[116].n, 202, "the 201st is still remembered")
+end)

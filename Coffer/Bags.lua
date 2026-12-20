@@ -711,6 +711,8 @@ function Bags.Pickup(char, itemID, n)
     -- so a sale later credits the zone it was picked in.
     if p.est then return add(p.o, n, extra) end
     if ns.Farm.BOARD[p.o] then extra.z = E.Zone() end
+    -- The mob it dropped from (a number), or false when the window mixed several (Events).
+    if p.m ~= nil then extra.m = p.m end
     add(p.o, n, extra)
     local epoch = tonumber(E.ask(E.api.time))
     if db and epoch then

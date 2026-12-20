@@ -6,7 +6,7 @@
 -- would call them via hooksecurefunc, i.e. right after the real function ran and before the
 -- server answered).
 
-local FILES = { "Core", "Origin", "Tally", "Craft", "Money", "Sessions", "Alts", "Chars", "Query", "Log", "Sales", "Wealth", "Records", "Farm", "Board", "Share", "Bags", "Report", "Events", "Comm", "Hooks" }
+local FILES = { "Core", "Origin", "Tally", "Craft", "Money", "Sessions", "Alts", "Chars", "Query", "Log", "Sales", "Wealth", "Records", "Farm", "Drops", "Board", "Share", "Bags", "Report", "Events", "Comm", "Hooks" }
 
 local ITEMS = {
   [765] = { name = "Silverleaf", class = 7, sub = 9, quality = 1, sell = 5 },
@@ -24,6 +24,8 @@ local ITEMS = {
   [6260] = { name = "Blue Dye", class = 7, sub = 11, quality = 1, sell = 12 },
   [2321] = { name = "Fine Thread", class = 7, sub = 5, quality = 1, sell = 25 },
 }
+
+local unpack = unpack or table.unpack
 
 -- The maps C_Map knows: the world, two continents, three zones, a cave in one and a cave below that, and a
 -- dungeon's two floors (one map group).
@@ -137,6 +139,7 @@ function new_world(opts)
   local hasWarband = opts.client == "retail" or opts.client == "forever"
   local WARBAND_TAB, WARBAND_SLOTS = 15, 98
 
+  w.units = {} -- unit -> { guid, name }, read by UnitGUID and UnitName
   local api = { CofferDB = opts.db }
   w.api = api
   api.GetTime = function() return w.clock end
@@ -145,9 +148,20 @@ function new_world(opts)
   api.UnitName = function(unit)
     if unit == "player" then return w.name end
     if unit == "NPC" then return w.tradePartner end
+    local u = w.units[unit]
+    return u and u.name
   end
+  api.UnitGUID = function(unit)
+    local u = w.units[unit]
+    return u and u.guid
+  end
+  api.GetSubZoneText = function() return w.subzone or "" end
   api.GetRealmName = function() return w.realm end
   api.UnitIsAFK = function() return false end
+  api.UnitIsDead = function(unit)
+    local u = w.units[unit]
+    if u then return u.dead end
+  end
   api.UnitClass = function() return "Druid", w.class or "DRUID", 11 end
   api.UnitLevel = function() return w.level or 60 end
   api.C_Map = {
@@ -252,6 +266,7 @@ function new_world(opts)
   end
   api.GetLootSourceInfo = function(slot)
     local l = w.loot[slot]
+    if l and l.sources then return unpack(l.sources) end
     if l then return l.guid, l.n end
   end
   api.IsFishingLoot = function() return false end

@@ -29,6 +29,7 @@
 - Vendor purchases stay on the right item when you buy quickly: two clicks the game charges at once, or an item picked up and put back, no longer move the count to another item, and a bulk buy counts every unit when a reputation discount makes it cheaper than the listed price
 - Auction purchases record the item at the buy, so bought items carry their price whether they come to your bags or by mail
 - Posting several auctions at once no longer files the extra deposits as AH purchases, and an auction you cancel comes back keeping its activity
+- Coffer now remembers which mob each item drops from, where, and how often (out of the corpses of that mob you looted). Hover the item on the Earned tab to see it. The Log's sale hover names the mob
 
 ### Changes in 1.0.0
 - First release, for WoW Forever (Interface 16001)

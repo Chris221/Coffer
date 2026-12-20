@@ -27,6 +27,10 @@ local LEGACY_POST_WINDOW = 5  -- s: a legacy AH post owes a deposit this long af
 E.BUY_WINDOW = 10          -- s: an AH purchase call -> the money it takes
 E.CANCEL_WINDOW = 10       -- s: an auction cancelled -> its item back in the bags
 local TICK = 30
+local PICK_POCKET = 921   -- spell id: its loot window is not a drop
+-- s: Pick Pocket is instant, so its loot window opens only after the server answers.
+local PICK_WINDOW = 2
+local CORPSES = 200        -- corpse GUIDs remembered per session (Drops: each counts once)
 
 local state = {
   probe = false,      -- /coffer probe; kept in CofferDB.probeOn, so it stays on across logins and reloads
@@ -39,7 +43,9 @@ local state = {
   tokenBuy = nil,     -- a WoW Token buy dialog shown: { at, price } (price nil when unknown)
   orderAt = nil,      -- a crafting order was placed (C_CraftingOrders.PlaceNewOrder)
   taxiAt = nil,       -- TakeTaxiNode called (the flight is paid after TAXIMAP_CLOSED)
-  pendingLoot = {},   -- itemID -> { o, est, at } from the last loot windows
+  pendingLoot = {},   -- itemID -> { o, est, at, m } from the last loot windows (m: npc id of the mob, false when mixed)
+  corpses = { seen = {}, order = {} }, -- this session's looted corpses: seen[guid] = { [itemID] = true }, order = guids oldest first
+  mobNames = {},      -- npcID -> name seen this session (target, mouseover)
   lootOrigin = nil, lootClosedAt = nil,
   lootEst = nil,      -- lootOrigin is a guess (Origin.FromLoot): its coin gets no zone (Farm)
   sold = {},          -- merchant sales waiting for their money: { itemID, n, price } (FIFO)
@@ -287,6 +293,92 @@ end
 
 E.isAlt = isAlt
 
+local function pack(...) return { n = select("#", ...), ... } end
+
+-- Every (guid, quantity) pair a loot slot's sources give; secret values are nil holes.
+local function lootSources(slot)
+  return pack(ask(E.api.GetLootSourceInfo, slot))
+end
+
+local NAME_UNITS = { "target", "mouseover", "softinteract" }
+
+-- A creature's name: from the target, mouseover or soft-interact unit when it is that very creature,
+-- else the last name seen for its kind.
+local function mobName(guid, npc)
+  for _, unit in ipairs(NAME_UNITS) do
+    if ask(E.api.UnitGUID, unit) == guid then
+      local name = ask(E.api.UnitName, unit)
+      if type(name) == "string" and name ~= "" then return name end
+    end
+  end
+  return state.mobNames[npc]
+end
+
+-- True when this slot's window is a pickpocket (the player just cast Pick Pocket) or one of its
+-- sources is a mob that is still alive; neither is a drop.
+local function pocketed(src)
+  local c = state.lastCast
+  if c and c.id == PICK_POCKET and now() - c.at <= PICK_WINDOW then return true end
+  for i = 1, src.n, 2 do
+    local guid = src[i]
+    if type(guid) == "string" then
+      for _, unit in ipairs(NAME_UNITS) do
+        if ask(E.api.UnitGUID, unit) == guid and ask(E.api.UnitIsDead, unit) == false then return true end
+      end
+    end
+  end
+  return false
+end
+
+-- Counts a mob corpse the first time it is looted this session; past CORPSES the oldest is forgotten.
+local function noteCorpse(d, guid, npc)
+  local c = state.corpses
+  if c.seen[guid] then return end
+  c.seen[guid] = {}
+  c.order[#c.order + 1] = guid
+  if #c.order > CORPSES then c.seen[table.remove(c.order, 1)] = nil end
+  ns.Drops.Corpse(d, npc, mobName(guid, npc))
+end
+
+-- Records one mob loot slot (itemID nil for coin) in the drop record: each creature source is one
+-- corpse, once, and its item once. win holds the window's place (read once, only when an item is written) and each item's mob.
+-- Returns the npc id every source of the item in this window shares, false when they differ, nil
+-- when no source is a creature.
+local function recordDrop(win, itemID, src)
+  local d = db()
+  if not d or not d.mobs then return nil end
+  local m = itemID and win.m[itemID]
+  for i = 1, src.n, 2 do
+    local guid = src[i]
+    local npc = type(guid) == "string" and ns.Drops.NpcOf(guid) or nil
+    if npc then
+      noteCorpse(d, guid, npc)
+      if itemID then
+        local seen = state.corpses.seen[guid]
+        if seen and not seen[itemID] then
+          seen[itemID] = true
+          if not win.place then
+            win.place = ns.Drops.Place((E.Zone()), ask(E.api.GetSubZoneText) or "")
+          end
+          ns.Drops.Item(d, itemID, npc, tonumber(src[i + 1]) or 1, win.place, epoch())
+        end
+        if m == nil then m = npc elseif m ~= npc then m = false end
+      end
+    end
+  end
+  if itemID then win.m[itemID] = m end
+  return m
+end
+
+-- The probe's note on a slot's first creature source: " npc=<id or none> <name or ?>".
+local function lootMobText(src)
+  for i = 1, src.n, 2 do
+    local npc = type(src[i]) == "string" and ns.Drops.NpcOf(src[i]) or nil
+    if npc then return string.format("npc=%d %s", npc, mobName(src[i], npc) or "?") end
+  end
+  return "npc=none ?"
+end
+
 -- One loot window, handled once however many of LOOT_READY / LOOT_OPENED arrive. Each item slot
 -- becomes a pending loot entry for the bag diff; the first slot's origin credits looted coins.
 local function handleLoot()
@@ -303,12 +395,14 @@ local function handleLoot()
   local cast = state.lastCast and string.format("cast=%d %s", state.lastCast.id, state.lastCast.name or "?")
     or "cast=none"
 
+  local win = { m = {} }
   for slot = 1, n do
     local link = ask(api.GetLootSlotLink, slot)
     local _, _, _, r4, r5 = ask(api.GetLootSlotInfo, slot)
     -- Retail: icon, name, qty, currencyID, quality; older: icon, name, qty, quality, locked.
     local quality = (type(r4) == "number" and r4) or (type(r5) == "number" and r5) or nil
-    local guid = ask(api.GetLootSourceInfo, slot)
+    local src = lootSources(slot)
+    local guid = src[1]
     local kind = guidKind(guid)
     local itemID, class, sub = itemInfo(link)
     local origin, est = ns.Origin.FromLoot({
@@ -316,11 +410,13 @@ local function handleLoot()
       itemClass = class, itemSubClass = sub, quality = quality, itemID = itemID,
     })
     if not state.lootOrigin then state.lootOrigin, state.lootEst = origin, est or nil end
-    if itemID then state.pendingLoot[itemID] = { o = origin, est = est, at = now() } end
-    probe(string.format("loot slot %d: guid=%s spell=%s age=%s fishing=%s -> %s%s  %s %s",
+    local m
+    if origin == "mob" and not est and not pocketed(src) then m = recordDrop(win, itemID, src) end
+    if itemID then state.pendingLoot[itemID] = { o = origin, est = est, at = now(), m = m } end
+    probe(string.format("loot slot %d: guid=%s spell=%s age=%s fishing=%s -> %s%s  %s %s %s",
       slot, tostring(kind or "unreadable"), tostring(spell or "none"),
       age and string.format("%.1fs", age) or "n/a", tostring(fishing),
-      origin, est and " (est)" or "", link or "(coin)", cast))
+      origin, est and " (est)" or "", link or "(coin)", cast, state.probe and lootMobText(src) or ""))
   end
   if n == 0 then probe("loot window: no slots readable") end
 end
@@ -889,6 +985,22 @@ end
 
 handlers.LOOT_READY = handleLoot
 handlers.LOOT_OPENED = handleLoot
+-- A creature the player targets or mouses over: its name is learnt for its kind, and fills in a
+-- mob already looted without one.
+local function learnName(unit)
+  local d = db()
+  if not d or not d.mobs then return end
+  local guid = ask(E.api.UnitGUID, unit)
+  local npc = type(guid) == "string" and ns.Drops.NpcOf(guid) or nil
+  local name = npc and ask(E.api.UnitName, unit)
+  if type(name) ~= "string" or name == "" then return end
+  if state.mobNames[npc] == name then return end
+  state.mobNames[npc] = name
+  ns.Drops.Name(d, npc, name)
+end
+function handlers.PLAYER_TARGET_CHANGED() learnName("target") end
+function handlers.UPDATE_MOUSEOVER_UNIT() learnName("mouseover") end
+
 function handlers.LOOT_CLOSED()
   state.lootOpen = false
   state.context.loot = nil

@@ -77,12 +77,14 @@ function Tally.Add(char, itemID, entry)
   local last = l[#l]
   -- A crafted entry whose cost is still pending (mp) stays on its own, so the cost can be filled in.
   -- Pickups from different zones (z) stay apart, so each sale credits the zone it was picked in.
+  -- The mob (m) is not a key: pickups from different mobs merge, and the kept entry's m becomes false.
   if last and last.o == entry.o and last.s == entry.s and last.c == entry.c and last.day == entry.day
       and last.z == entry.z
       and last.cost == entry.cost and last.est == entry.est and last.worn == entry.worn
       and last.mc == entry.mc and last.mest == entry.mest and last.mun == entry.mun
       and last.loot == entry.loot and sameFix(last.fx, entry.fx) and not last.mp and not entry.mp then
     last.n = last.n + entry.n
+    if last.m ~= entry.m then last.m = false end
   else
     l[#l + 1] = copy(entry)
   end

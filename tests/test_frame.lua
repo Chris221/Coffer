@@ -662,6 +662,37 @@ test("frame: a sale's tooltip dates a pickup whose session was folded", function
   end)
 end)
 
+test("frame: a sale's tooltip names the mob it came from", function()
+  withFrameApi(function()
+    local w = new_world({ money = 1000 })
+    w:login()
+    local UI = loadLog(w)
+    local db = w:db()
+    db.mobs = { [116] = { name = "Defias Pillager", n = 3 } }
+    local sid = w:session().id
+    local t = w.api.time()
+    db.events[#db.events + 1] = { sid = sid, t = t, d = 40, cat = "vendor", ch = "vendor",
+      item = 765, n = 2, o = "mob", s = sid, c = "Mainy-Realm", m = 116 }
+    db.events[#db.events + 1] = { sid = sid, t = t - 1, d = 40, cat = "vendor", ch = "vendor",
+      item = 766, n = 2, o = "mob", s = sid, c = "Mainy-Realm", m = 999 }
+    UI.Toggle()
+    UI.state.tab = "log"
+    UI.Refresh()
+    local function text(row)
+      local lines = {}
+      local tip = setmetatable({}, { __index = function(_, k)
+        return function(_, text) if k == "AddLine" or k == "SetText" then lines[#lines + 1] = text end end
+      end })
+      row.line.tip(tip)
+      return table.concat(lines, "\n")
+    end
+    local rows = logRows(UI)
+    local all = text(rows[1]) .. "\n" .. text(rows[2])
+    truthy(all:find(", from Defias Pillager", 1, true), all)
+    eq(select(2, all:gsub(", from ", "")), 1, all)
+  end)
+end)
+
 -- The AH Sales tab.
 local function loadSales(w)
   local UI = loadLog(w)
