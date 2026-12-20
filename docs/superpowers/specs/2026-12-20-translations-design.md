@@ -34,11 +34,19 @@ These break or look wrong on other game languages today, whatever Coffer's own t
   - Every date layout with `%b` writes the month as an English abbreviation: `%b` comes from the game's `date()`.
   - They are in UI.lua, Core.lua, BoardTab.lua, Wealth.lua (`DAY_FORMAT`) and the layouts LogTab and SalesTab pass to `ns.Date`.
   - Core.lua saves a finished `startLabel` on each session.
-  - Fix: the date layout (day and month order) and the month names come from the translation file. The label is built when it is shown and never saved again; a `startLabel` already saved is ignored.
-- **Money and big numbers.**
-  - Query.lua writes coins with the letters g, s and c, and groups thousands with a comma.
-  - Fix: use the client's own coin letters (`GOLD_AMOUNT_SYMBOL`, `SILVER_AMOUNT_SYMBOL`, `COPPER_AMOUNT_SYMBOL`) and its separator (`LARGE_NUMBER_SEPERATOR`, spelled that way in the game) when the client has them as non-empty strings. Otherwise use today's letters and comma.
+  - Fix (Claude's call):
+    - Each date layout is a line in the file, so German can put the day first.
+    - `ns.Date` always replaces `%b` itself with a month name from the file. The English month names are exactly what `%b` gives today, so English output does not change.
+    - The 12-hour clock's AM and PM are lines in the file too.
+  - The start label:
+    - `StampSession` stops saving `startLabel`. It is never shown when a session has `start`, which stamping always sets. test_query's check that the label is saved changes to check that it isn't.
+    - A very old session with only a saved `startLabel` and no `start` still shows that label as it was saved: it can't be rebuilt. test_clock and test_options keep passing unchanged.
+- **Coin letters.**
+  - Query.lua writes coins with the letters g, s and c.
+  - Fix: use the client's own coin letters (`GOLD_AMOUNT_SYMBOL`, `SILVER_AMOUNT_SYMBOL`, `COPPER_AMOUNT_SYMBOL`) when the client has them as non-empty strings, else g, s and c.
+  - This covers the settings page's separator examples ("Comma (12,345g)") too.
   - On an English client the output must not change.
+  - The thousands separator is already a setting, "Game's own" by default (`LARGE_NUMBER_SEPARATOR`), so it needs nothing.
 
 Checked and fine:
 - The mail-subject and "player not found" patterns (`subjectPattern`, `notFoundPattern`) already accept numbered blanks such as `%1$s`. PR 1 adds a test with a numbered-blank subject.
@@ -48,8 +56,10 @@ Checked and fine:
 ## Rules
 
 1. **Lookup.** `ns.L(english)` returns the client's translation or the English text.
-   - In PR 2, the column is picked when the saved data loads, so the preview below can choose it.
-   - No text is looked up while the files load. Labels made at load today, such as `Labels.origins` in UI.lua, become lookups when the text is shown.
+   - It is one stable function that reads the chosen column, so the file keeps every column, unlike Drink, which keeps only one.
+   - The column is set from `GetLocale()` when the file loads.
+   - In PR 2 the preview may change it at ADDON_LOADED. That is why no text is looked up while the files load: labels made at load today, such as `Labels.origins` in UI.lua, become lookups when the text is shown.
+   - Keys are always literal strings in the code, so a scan can find them (Claude's call).
 2. **Blanks.** Blanks are named, in braces, for example `"Picked up in {zone}"`, and Coffer's own helper fills them.
    - Not `string.format`: the test Lua (5.1 and 5.4) has no numbered blanks, and translations need to move blanks around.
    - Text never contains a literal brace.
@@ -57,12 +67,14 @@ Checked and fine:
    - Separators that join a list (`", "`, `" · "`) are lines in the file too, so Chinese can use its own.
 4. **Counts (Claude's call).** Prefer wording that doesn't change with the count, such as "Held: 2" or "corpses: 13", because Russian has three plural forms.
    - Where English must change ("1 day ago" / "2 days ago"), keep a one/other pair.
-   - A translation may give the same text for both.
+   - A translation may give the same text for both. Russian's other forms are folded into these two, on purpose.
 5. **Game words stay the game's.** Zone, area, item, mob and player names come from the game, as now.
    - "Coffer" is never translated.
    - The addon's name is never written in the plural, in any language.
 6. **No cut text.** Buttons, tabs and column headers size to their text, never smaller than today, and the window's minimum width grows to fit.
    - Today some buttons have fixed widths: Save name 104, Back 72, Report a problem 110, the range buttons 90.
+   - It is a code rule: width = the larger of today's width and the text's width plus padding (Claude's call).
+   - A test gives the stub a long label and checks the button grew. The real check is the in-game preview.
 7. **Letters, not bytes.** Translated text is never cut, padded or re-cased by bytes (`:sub`, `#`, `:upper`, `:lower`).
    - The capital card headers (EARNED, SPENT, CASH NET, PER HOUR) are written in capitals in each line.
 8. **Nothing in a language is saved or sent.** Saved data and messages between players keep codes; text is made when shown.
@@ -72,6 +84,8 @@ Checked and fine:
 9. **Also stay English (Claude's call):** the `/coffer board check | echo | fake` test commands and their output, which exist for testing with Chris.
 
 ## PR 2 only
+
+- English clients (enUS, enGB) get no column and no note.
 
 - **Preview (Claude's call).**
   - `/coffer lang <code>` (for example `deDE`) shows Coffer's own text in that language after a `/reload`. `/coffer lang` alone goes back to the game's language.
@@ -87,13 +101,20 @@ Checked and fine:
 ## Tests
 
 PR 1:
-- The existing English tests pass unchanged. That proves English players see no change.
+- The existing English tests pass unchanged, except the one `startLabel` check above. That proves English players see no change.
 - **A marked-language run.**
   - It loads Coffer with a fake language that marks every line (for example `«…»`).
   - It draws the window (every tab, every range, an open session), the hovers, the settings page, and the chat messages and help text.
   - It fails on any visible English word outside a mark.
   - Names, numbers and money from the test data are allowed.
   - This proves no text was missed.
+  - How it decides (Claude's call):
+    - Visible text is all of these:
+      - every text set on a stub frame: font strings, buttons, edit boxes, the dropdown, the minimap tooltip;
+      - every tooltip line;
+      - every chat line Coffer prints, except the probe, the bug report and the board test commands.
+    - After removing marked spans, colour codes, and the names from the fake world (items, zones, areas, mobs, characters, realms), no run of two or more letters may remain.
+    - The fake world's own game strings (coin letters, the AH sender) are given non-English values in this run, so anything from the game is visible too.
 - Tests for the blank-filling helper, the auction sender (client's name, English fallback), coin letters and separator (client's own, and English fallback), and dates (layout and month names from the file; no saved label).
 
 PR 2:
@@ -103,6 +124,7 @@ PR 2:
   - A missing value in the middle would shift the later languages into the wrong columns.
 - Every translation has exactly the same blanks as its English line.
 - esMX reads the esES column.
+- Every language has a `## Notes-xxXX:` line in Coffer.toc.
 - The one-time note shows once, only on non-English clients and never in combat.
 - The preview command picks the column after a reload and goes back with no code.
 
