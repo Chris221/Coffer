@@ -691,3 +691,119 @@ test("marked: the empty states draw marked", function()
     end
   end, { money = 0 })
 end)
+
+-- The settings page: built with the mark on, in a world like test_options' pageWorld (legacy
+-- registration, check buttons with a Text, a legacy panel that shows itself).
+local SETTINGS_ALLOW = { "Mainy-Realm", "Old-Realm" }
+
+local function settingsWorld(extra, fn)
+  extra = extra or {}
+  local keys = { "Settings", "InterfaceOptions_AddCategory", "InterfaceOptionsFrame_OpenToCategory",
+                 "InCombatLockdown", "LARGE_NUMBER_SEPARATOR", "CofferOptionsPanel", "GetAddOnMetadata" }
+  local saved = {}
+  for _, k in ipairs(keys) do saved[k] = _G[k]; _G[k] = extra[k] end
+  _G.InterfaceOptions_AddCategory = function() end
+  _G.InterfaceOptionsFrame_OpenToCategory = function() end
+  _G.GetAddOnMetadata = function() return "1.0.0" end
+  local base = S.GLOBALS.CreateFrame
+  local globals = { LibStub = function(name)
+    if name == "LibDataBroker-1.1" then return { NewDataObject = function(_, _, obj) return obj end } end
+    return { Register = function() end, Hide = function() end, Show = function() end }
+  end }
+  for k, v in pairs(extra) do globals[k] = v end
+  globals.CreateFrame = function(kind, name, parent, template)
+    local f = base(kind, name)
+    f.ckind, f.template = kind, template
+    if template == "UICheckButtonTemplate" then
+      f.Text = f:CreateFontString()
+      f.SetChecked = function(self, v) self.checked = v end
+      f.GetChecked = function(self) return self.checked end
+    elseif kind == "DropdownButton" then
+      f.SetupMenu = function(self, gen) self.menuFn = gen end
+    end
+    return f
+  end
+  S.withFrameApi(function()
+    local w = new_world()
+    load_addon(w.ns, "Coffer/Query.lua")
+    load_addon(w.ns, "Coffer/Chars.lua")
+    load_addon(w.ns, "Coffer/UI.lua")
+    load_addon(w.ns, "Coffer/Options.lua")
+    w.api.DEFAULT_CHAT_FRAME = { AddMessage = function() end }
+    w:login()
+    w:db().minimap = w:db().minimap or {}
+    w.ns.UI.SetupMinimap()
+    w:db().chars["Old-Realm"] = {}
+    w:db().sessions.old1 = { char = "Old-Realm", startLabel = "x" }
+    marked.on(w.ns)
+    fn(w)
+  end, globals)
+  for _, k in ipairs(keys) do _G[k] = saved[k] end
+end
+
+local function radioTexts(O)
+  local out = {}
+  local root = { CreateRadio = function(_, text) out[#out + 1] = text end }
+  O.dropdown.menuFn(O.dropdown, root)
+  return out
+end
+
+test("marked: the settings page", function()
+  local xml = { GetTemplateInfo = function(n) if n == "WowStyle1DropdownTemplate" then return {} end end }
+  settingsWorld({ C_XMLUtil = xml, LARGE_NUMBER_SEPARATOR = "," }, function(w)
+    local O, Comm = w.ns.Options, w.ns.Comm
+    local seen = {}
+    local function add(list) for _, t in ipairs(list) do seen[#seen + 1] = t end end
+    local was = { Comm.CanShare, Comm.Sharing, Comm.Route, w.ns.Share.HiddenCount }
+    O.panel:Show()
+    for _, c in ipairs({ { can = false, n = 0 }, { can = true, n = 3 } }) do
+      Comm.CanShare = function() return c.can end
+      Comm.Sharing = function() return true end
+      Comm.Route = function() return true end
+      w.ns.Share.HiddenCount = function() return c.n end
+      O.RefreshPanel()
+      add({ S.texts() })
+    end
+    Comm.CanShare, Comm.Sharing, Comm.Route, w.ns.Share.HiddenCount = was[1], was[2], was[3], was[4]
+    local text = S.texts()
+    for _, want in ipairs({ "«Coffer 1.0.0»", "«Show minimap button»", "«Thousands separator»",
+                            "«Use a 12-hour clock (9:05 PM)»", "«Show realm time instead of this computer's»",
+                            "«Share my farming rates on the leaderboard»", "«With my guild»", "«With my friends»",
+                            "«With my Battle.net friends»", "«Hidden players: 3»", "«Hidden players: 0»",
+                            "«Show them again»", "«Reset window size and position»", "«Characters»",
+                            "«Delete»", "«Mainy-Realm (logged in)»", "«Trial and Veteran accounts can't send",
+                            "«Sends your characters' class" }) do
+      truthy(text:find(want, 1, true) or (seen[1] .. seen[2]):find(want, 1, true), "page shows " .. want)
+    end
+    local radios = radioTexts(O)
+    eq(#radios, 6)
+    eq(radios[1], "«Game's own (12,345g)»")
+    eq(radios[3], "«Comma (12,345g)»")
+    add(radios)
+    add({ S.texts() })
+    marked.check(seen, SETTINGS_ALLOW)
+  end)
+  -- the stepping button shows the entry's text
+  settingsWorld({}, function(w)
+    local O = w.ns.Options
+    O.panel:Show()
+    eq(O.dropdown.text, "«Game's own (12345g)»")
+    O.dropdown.scripts.OnClick(O.dropdown)
+    eq(O.dropdown.text, "«None (12345g)»")
+    marked.check({ S.texts(), O.dropdown.text }, SETTINGS_ALLOW)
+  end)
+end)
+
+test("marked: the reset popup", function()
+  local dialogs = {}
+  settingsWorld({ StaticPopupDialogs = dialogs, StaticPopup_Show = function() end }, function(w)
+    local O = w.ns.Options
+    O.panel:Show()
+    O.ConfirmDelete("Old-Realm")
+    local dlg = dialogs.COFFER_DELETE_CHARACTER
+    eq({ dlg.button1, dlg.button2 }, { "«Delete»", "«Cancel»" })
+    truthy(dlg.text:find("%%s"), "names the character")
+    truthy(dlg.text:sub(1, 3) == "«D", dlg.text)
+    marked.check({ dlg.text, dlg.button1, dlg.button2 }, SETTINGS_ALLOW)
+  end)
+end)
