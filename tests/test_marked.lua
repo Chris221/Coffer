@@ -312,3 +312,382 @@ test("width: a long label widens its button and the window's minimum", function(
   truthy(de.min > en.min, "the window's minimum grew: " .. de.min)
   truthy(de.frame >= de.min, "the window itself is at least the minimum")
 end)
+
+-- ---------------------------------------------------------------------------------------------
+-- The other tabs: Log, AH Sales, Wealth, Records and Board. Each run builds a world holding the
+-- data that makes every optional line show, turns the mark on after the files are loaded, and
+-- checks that every line the tab draws and every hover says is marked.
+
+local TAB_FILES = { "Query", "UI", "LogTab", "SalesTab", "WealthTab", "Records", "RecordsTab", "Farm", "Board",
+                    "BoardTab" }
+
+local TAB_ALLOW = {
+  "Mainy-Realm", "Mainy", "Realm", "Bob-Realm", "Bob", "Bobalt", "Zed", "Me", "Altie", "Carl",
+  "Silverleaf", "Linen Cloth", "Red Woolen Boots", "Ruined Pelt", "WoW Token",
+  "Defias Pillager", "Westfall", "Felwood", "Wailing Caverns", "Silk run", "Flightmaster", "Herb loop",
+}
+
+local function worldTime(get)
+  return function(t)
+    if t then return os.time(t) end
+    return get().api.time()
+  end
+end
+
+local function itemInfo(id)
+  local names = { [765] = "Silverleaf", [2589] = "Linen Cloth", [4313] = "Red Woolen Boots", [2592] = "Ruined Pelt" }
+  if names[id] then return names[id], "[" .. names[id] .. "]" end
+end
+
+-- fn(o) runs in a world with every tab file loaded, the window built with the mark on, a recording
+-- tooltip as GameTooltip. setup(o) runs first, with the mark off.
+local function tabWorld(setup, fn, opts)
+  opts = opts or {}
+  local tip = marked.tooltip()
+  local w
+  local globals = { GameTooltip = tip, time = worldTime(function() return w end), GetItemInfo = itemInfo }
+  S.withFrameApi(function()
+    w = new_world({ money = opts.money or 5000 })
+    w:login()
+    for _, f in ipairs(TAB_FILES) do load_addon(w.ns, "Coffer/" .. f .. ".lua") end
+    local o = { w = w, ns = w.ns, UI = w.ns.UI, tip = tip, d = w:db(), s = w:session() }
+    if setup then setup(o) end
+    marked.on(w.ns)
+    o.UI.Toggle()
+    o.f = o.UI.frame
+    fn(o)
+  end, globals)
+end
+
+local function rowsOf(f)
+  local out = {}
+  for _, r in ipairs(f.list.rows) do
+    if rawget(r, "line") and r.shown ~= false then out[#out + 1] = r end
+  end
+  return out
+end
+
+local function hoverAll(f)
+  for _, r in ipairs(rowsOf(f)) do
+    if r.scripts.OnEnter then r.scripts.OnEnter(r) end
+  end
+end
+
+local function joined(list) return table.concat(list, "\n") end
+
+local function show(o, tab, range, who)
+  o.UI.state.tab, o.UI.state.range, o.UI.state.who = tab, range, who
+  o.UI.state.sessionID, o.UI.state.at = nil, nil
+  o.UI.Refresh()
+end
+
+test("marked: the Log tab, its hovers and its chooser", function()
+  tabWorld(function(o)
+    local d, sid, t = o.d, o.s.id, o.w.api.time()
+    d.mobs = { [116] = { name = "Defias Pillager", n = 3 } }
+    d.sessionDay = { [77] = "20261201:Mainy-Realm" }
+    local function add(ev) ev.sid = sid; ev.t = ev.t or t; d.events[#d.events + 1] = ev end
+    -- a pickup with a zone and a mob, one folded long ago, one with no pickup, one guessed
+    add({ d = 40, cat = "vendor", ch = "vendor", item = 765, n = 2, o = "mob", s = sid, c = "Mainy-Realm", m = 116, z = 1448 })
+    add({ d = 41, cat = "vendor", ch = "vendor", item = 765, n = 2, o = "herbing", s = 77, c = "Mainy-Realm" })
+    add({ d = 42, cat = "vendor", ch = "vendor", item = 765, n = 2, o = "herbing" })
+    add({ d = 43, cat = "vendor", ch = "vendor", item = 765, n = 2, o = "herbing", est = true, s = sid, c = "Mainy-Realm" })
+    add({ d = 44, cat = "ah", ch = "ah", item = 2589, n = 3, o = "mob", cost = 10, profit = 34, s = sid, c = "Mainy-Realm" })
+    add({ d = 45, cat = "ah", ch = "ah", nm = "Linen Cloth", n = 3 })
+    -- spent: with an item, with a channel, with neither
+    add({ d = -50, cat = "vendorbuy", ch = "vendor", item = 2589, n = 4 })
+    add({ d = -51, cat = "repair", ch = "Flightmaster" })
+    add({ d = -52, cat = "postage", ch = "-" })
+    -- looted coin (with a count), a quest reward, a commission, every kind of income
+    add({ d = 60, cat = "loot", ch = "coin", coins = 3, o = "mob", t = t - 100 })
+    add({ d = 61, cat = "loot", ch = "coin", t = t - 101 })
+    add({ d = 62, cat = "quest", ch = "reward", o = "quest" })
+    add({ d = 63, cat = "quest", ch = "reward" })
+    add({ d = 64, cat = "craftorder", ch = "commission" })
+    for _, cat in ipairs({ "mail", "trade", "other", "token", "craftorder", "ahbuy", "ahdeposit" }) do
+      add({ d = 70, cat = cat, ch = cat, t = t - 200 })
+      add({ d = 71, cat = cat, ch = cat, o = "mining", t = t - 201 })
+    end
+    -- transfers, and an entry moved by the player
+    add({ d = 90, cat = "transfer", ch = "warband" })
+    add({ d = -90, cat = "transfer", ch = "guild" })
+    add({ d = 91, cat = "transfer", ch = "other" })
+    add({ d = 92, cat = "transfer" })
+    add({ d = 93, cat = "loot", ch = "coin", o = "mining", est = true, fx = { o = "mob", cat = "loot", ch = "coin" } })
+    add({ d = 94, cat = "mail", ch = "mail", fx = { o = "mining", cat = "mail", ch = "mail" } })
+    -- more than a page
+    for i = 1, 205 do add({ d = i, cat = "loot", ch = "coin", o = "mob", t = t - 1000 - i }) end
+  end, function(o)
+    local UI, f, tip = o.UI, o.f, o.tip
+    local seen = { set = {} }
+    for _, who in ipairs({ "me", "all" }) do
+      for _, range in ipairs({ "session", "today", "week", "all" }) do
+        show(o, "log", range, who)
+        harvest(seen)
+        hoverAll(f)
+      end
+    end
+    show(o, "log", "all", "all")
+    -- the chooser, on a row of each kind
+    local opened = 0
+    for _, r in ipairs(rowsOf(f)) do
+      if r.line.click and opened < 40 and not r.line.text:find("Show", 1, true) then
+        r.scripts.OnMouseUp(r)
+        harvest(seen)
+        opened = opened + 1
+      end
+    end
+    truthy(opened > 10, "choosers opened: " .. opened)
+    local all = joined(tip.lines)
+    truthy(all:find("«, from Defias Pillager»", 1, true), all)
+    truthy(all:find("Picked up in", 1, true) and all:find("«Coffer guessed this activity from the item's type»", 1, true), all)
+    truthy(all:find("«Click to file it elsewhere.»", 1, true), all)
+    local text = joined(seen)
+    truthy(text:find("«Looted coin»", 1, true), text)
+    truthy(text:find("(Coffer's)", 1, true), text)
+    truthy(text:find("«Show 200 more»", 1, true), text)
+    marked.check(seen, TAB_ALLOW)
+    marked.check(tip.lines, TAB_ALLOW)
+  end)
+end)
+
+test("marked: the AH Sales tab, its hovers and an open item", function()
+  tabWorld(function(o)
+    local d, s, w = o.d, o.s, o.w
+    local rec = { t = s.start + 60, d = 950, cat = "ah", ch = "ah", item = 765, n = 12, o = "herbing" }
+    w.ns.Sessions.Record(d, s, { rec })
+    -- 10 of the 12 are dated; five have a known cost, estimated, a price range over several sales
+    w.ns.Sales.Add(d, s, { { t = s.start + 60, i = 765, n = 5, d = 500, k = 100, kn = 5, kd = 500, e = true },
+                           { t = s.start + 70, i = 765, n = 5, d = 450 } })
+    -- an item with more dated sales than a page, one sold at a single price, one unknown
+    for i = 1, 55 do
+      w.ns.Sales.Add(d, s, { { t = s.start + 100 + i, i = 2589, n = 1, d = 30 + i % 3, k = 5, kn = 1, kd = 30 } })
+    end
+    w.ns.Sessions.Record(d, s, { { t = s.start + 80, d = 1700, cat = "ah", ch = "ah", item = 2589, n = 55, o = "mob" } })
+    w.ns.Sales.Add(d, s, { { t = s.start + 90, i = 4313, n = 1, d = 70 } })
+    w.ns.Sessions.Record(d, s, { { t = s.start + 90, d = 70, cat = "ah", ch = "ah", item = 4313, n = 1, o = "crafted" } })
+    w.ns.Sessions.Record(d, s, { { t = s.start + 90, d = 95, cat = "ah", ch = "ah", n = 2, o = "unknown" } })
+    w.ns.Sales.Add(d, s, { { t = s.start + 95, i = 0, nm = "Ruined Pelt", n = 2, d = 95 } })
+  end, function(o)
+    local UI, f, tip = o.UI, o.f, o.tip
+    local seen = { set = {} }
+    for _, sort in ipairs({ false, "date" }) do
+      o.d.ui = o.d.ui or {}
+      o.d.ui.salesSort = sort or nil
+      show(o, "sales", "all", "all")
+      UI.state.expanded = {}
+      for _, item in ipairs({ 765, 2589, 4313, 0 }) do UI.state.expanded["sale:" .. item] = true end
+      UI.Refresh()
+      harvest(seen)
+      hoverAll(f)
+    end
+    local text = joined(seen)
+    truthy(text:find("«sold {n}»", 1, true) or text:find("«sold 12»", 1, true), text)
+    truthy(text:find("«Show 50 more»", 1, true), text)
+    truthy(text:find("earlier units sold, no dates»", 1, true), text)
+    truthy(text:find("«profit ~", 1, true), text)
+    truthy(joined(tip.lines):find("«Click to see each sale.»", 1, true))
+    truthy(joined(tip.lines):find("whose cost Coffer knows.»", 1, true), joined(tip.lines))
+    marked.check(seen, TAB_ALLOW)
+    marked.check(tip.lines, TAB_ALLOW)
+  end)
+end)
+
+test("marked: the Wealth tab, its bars and their hovers", function()
+  tabWorld(function(o)
+    local ns, d, s = o.ns, o.d, o.s
+    ns.Sessions.Record(d, s, { { t = s.start + 60, d = 800, cat = "loot", ch = "coin", o = "mining" } })
+    d.chars["Bob-Realm"] = { lastMoney = 3000 }
+    local b = ns.Sessions.Begin(d, "Bob-Realm", s.start - 2 * 86400, true)
+    ns.Sessions.Record(d, b, { { t = b.start + 60, d = 200, cat = "loot", ch = "coin", o = "mining" } })
+    ns.Sessions.Touch(b, b.start + 3600)
+    -- weeks back, so the longer ranges draw weekly bars
+    local c = ns.Sessions.Begin(d, "Bob-Realm", s.start - 40 * 86400, true)
+    ns.Sessions.Record(d, c, { { t = c.start + 60, d = 150, cat = "loot", ch = "coin", o = "mining" } })
+    ns.Sessions.Touch(c, c.start + 600)
+    ns.Wealth.Reading(d, 20000, s.start)
+  end, function(o)
+    local UI, f, tip = o.UI, o.f, o.tip
+    local seen = { set = {} }
+    local bars = 0
+    for _, who in ipairs({ "me", "all" }) do
+      for _, range in ipairs({ "session", "today", "week", "all" }) do
+        show(o, "wealth", range, who)
+        harvest(seen)
+        if f.sub and f.sub.GetText then seen[#seen + 1] = f.sub:GetText() end
+        for _, b in ipairs(f.panels.wealth.bars or {}) do
+          if b:IsShown() then b.scripts.OnEnter(b); bars = bars + 1 end
+        end
+      end
+    end
+    truthy(bars > 8, "bars hovered: " .. bars)
+    local all = joined(tip.lines)
+    truthy(all:find("«Total ", 1, true), all)
+    truthy(all:find("«Warband bank ", 1, true), all)
+    local text = joined(seen)
+    truthy(text:find("«Now ", 1, true) and text:find("this period»", 1, true), text)
+    truthy(text:find("«warband ", 1, true), text)
+    marked.check(seen, TAB_ALLOW)
+    marked.check(tip.lines, TAB_ALLOW)
+    -- the dates read through the lookup too
+  end)
+end)
+
+test("marked: the Records tab and its hovers", function()
+  tabWorld(function(o)
+    local ns, d, s = o.ns, o.d, o.s
+    ns.Sessions.Record(d, s, { { t = s.start + 60, d = 800, cat = "loot", ch = "coin", o = "mining" } })
+    d.chars["Bob-Realm"] = { lastMoney = 3000 }
+    local b = ns.Sessions.Begin(d, "Bob-Realm", s.start - 2 * 86400, true)
+    ns.Sessions.Record(d, b, { { t = b.start + 60, d = 200, cat = "loot", ch = "coin", o = "mining" } })
+    ns.Sessions.Touch(b, b.start + 3600)
+    for m = 5, 40, 5 do ns.Sessions.Touch(s, s.start + m * 60, false) end
+    s.name = "Silk run"
+    ns.Sales.Add(d, s, { { t = s.start + 120, i = 765, n = 10, d = 950 } })
+    d.chars["Carl-Realm"] = { lastMoney = 0 }
+    local c = ns.Sessions.Begin(d, "Carl-Realm", s.start - 100 * 86400, true)
+    ns.Sessions.Record(d, c, { { t = c.start + 60, d = 700, cat = "loot", ch = "coin", o = "mining" } })
+    for m = 5, 30, 5 do ns.Sessions.Touch(c, c.start + m * 60, false) end
+    ns.Sessions.Begin(d, "Carl-Realm", s.start - 99 * 86400, true)
+    ns.Sessions.Compact(d, s.start)
+  end, function(o)
+    local f, tip = o.f, o.tip
+    local seen = { set = {} }
+    for _, who in ipairs({ "all", "me" }) do
+      show(o, "records", "session", who)
+      harvest(seen)
+      hoverAll(f)
+    end
+    show(o, "records", "session", "all")
+    local text = joined(seen)
+    truthy(text:find("«Best session»", 1, true), text)
+    truthy(text:find("«Profitable weeks»", 1, true), text)
+    truthy(text:find("current", 1, true) and text:find("«current {n}»", 1, true) or text:find("«current ", 1, true), text)
+    local all = joined(tip.lines)
+    truthy(all:find("«Click to open the session.»", 1, true) or all:find("«Its session is in the daily totals now.»", 1, true), all)
+    truthy(all:find("«Weeks start on ", 1, true), all)
+    marked.check(seen, TAB_ALLOW)
+    marked.check(tip.lines, TAB_ALLOW)
+  end)
+end)
+
+-- Bob (18 herb nodes in Wailing Caverns) and an alt in Felwood, as his update reaches Mainy.
+local function bobArrives(o, ago)
+  local w = o.w
+  local bob = new_world({ name = "Bob" })
+  bob:login()
+  bob.instance = { name = "Wailing Caverns", type = "party", id = 43 }
+  for i = 1, 18 do
+    if i > 1 then bob:wait(120) end
+    bob:fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 2366)
+    bob:wait(0.3)
+    bob.loot = { { id = 765, n = 3, guid = "GameObject-0-1-2-3-4-5" } }
+    bob:fire("LOOT_READY", false)
+    bob:fire("LOOT_OPENED", false)
+    bob:wait(0.2)
+    bob:add(765, 3)
+    bob:fire("LOOT_CLOSED")
+  end
+  bob.instance = nil
+  local d = bob:db()
+  local day = bob.ns.DayKey(bob.api.time())
+  d.farm["Bobalt-Realm"] = { [day] = { herbing = { [1448] = { 3000, 500 } } } }
+  d.chars["Bobalt-Realm"] = { class = "MAGE", level = 40 }
+  local now = w.api.time()
+  local p = w.ns.Share.Decode(w.ns.Share.Encode(bob.ns.Share.Payload(d, now, bob:key())))
+  w.ns.Share.Apply(w:db(), "AbCdEfGh12", "Bob", p, now - (ago or 3 * 86400))
+  return p
+end
+
+test("marked: the Board tab, its hovers, menus and every sharing line", function()
+  local peerData
+  tabWorld(function(o)
+    local w, d = o.w, o.d
+    peerData = bobArrives(o, 3 * 86400)
+    -- a second peer heard yesterday, and an own character that farmed under 30 minutes
+    w.ns.Share.Apply(d, "ZyXwVuTs98", "Bob", peerData, w.api.time() - 86400)
+    d.chars["Altie-Realm"] = { class = "MAGE", level = 10 }
+    local day = w.ns.DayKey(w.api.time())
+    d.farm["Altie-Realm"] = { [day] = { herbing = { [1448] = { 300, 60 } } } }
+    d.farm[o.w:key()] = { [day] = { herbing = { [1448] = { 30000, 3600 } } } }  -- an hour: ranked, "(you)"
+    w.ns.Comm.Extra = function()
+      local p = d.peers.AbCdEfGh12
+      return {
+        { id = "Echo000001", name = "Me", heard = w.api.time(), chars = p.chars, names = p.names, mark = "echo" },
+        { id = "Test000001", name = "Zed", heard = w.api.time(), chars = p.chars, names = p.names, mark = "test" },
+      }
+    end
+  end, function(o)
+    local UI, f, tip, ns, d = o.UI, o.f, o.tip, o.ns, o.d
+    local seen = { set = {} }
+    local Comm = ns.Comm
+    local configs = {
+      { can = false },
+      { can = true, sharing = false },
+      { can = true, sharing = true, routes = {} },
+      { can = true, sharing = true, routes = { guild = true } },
+      { can = true, sharing = true, routes = { friends = true } },
+      { can = true, sharing = true, routes = { bnet = true } },
+      { can = true, sharing = true, routes = { guild = true, friends = true } },
+      { can = true, sharing = true, routes = { guild = true, friends = true, bnet = true } },
+    }
+    local was = { Comm.CanShare, Comm.Sharing, Comm.Route }
+    for _, c in ipairs(configs) do
+      Comm.CanShare = function() return c.can end
+      Comm.Sharing = function() return c.sharing end
+      Comm.Route = function(kind) return c.routes and c.routes[kind] end
+      show(o, "board", "all", "all")
+      harvest(seen)
+      hoverAll(f)
+    end
+    Comm.CanShare, Comm.Sharing, Comm.Route = was[1], was[2], was[3]
+    -- the activity picker and its menu, on each activity
+    show(o, "board", "all", "all")
+    for _, r in ipairs(rowsOf(f)) do
+      if r.line.click and r.line.text:find("«Activity:", 1, true) then r.scripts.OnMouseUp(r); harvest(seen) end
+    end
+    -- the menu on another player's line, then every other activity (some have nobody on the board)
+    for _, r in ipairs(rowsOf(f)) do
+      if r.line.menu and r.line.text:find("Bob", 1, true) then r.scripts.OnMouseUp(r, "RightButton"); harvest(seen) end
+    end
+    for _, key in ipairs({ "mining", "skinning", "fishing", "mob" }) do
+      d.ui = d.ui or {}
+      d.ui.boardActivity = key
+      show(o, "board", "all", "all")
+      harvest(seen)
+      hoverAll(f)
+    end
+    local text = joined(seen)
+    for _, want in ipairs({ "«alt of Bob»", "«alt of «Me (echo)»»", "«Me (echo)»", "«under 30 min»", "«lvl 60»",
+                            "«(test)»", "«(you)»", "«3 days ago»", "«1 day ago»" }) do
+      truthy(text:find(want, 1, true), "board shows " .. want .. " in " .. text)
+    end
+    local all = joined(tip.lines)
+    truthy(all:find("«Last heard ", 1, true), all)
+    marked.check(seen, TAB_ALLOW)
+    marked.check(tip.lines, TAB_ALLOW)
+  end)
+end)
+
+test("marked: the empty states draw marked", function()
+  tabWorld(nil, function(o)
+    local UI = o.UI
+    local want = {
+      { "earned", "«Nothing earned yet.»" }, { "spent", "«Nothing spent.»" }, { "history", "«No sessions yet.»" },
+    }
+    for _, w in ipairs(want) do
+      UI.state.who = "all"
+      -- a world with no past runs: the current session holds nothing yet
+      for id in pairs(o.d.sessions) do o.d.sessions[id] = nil end
+      UI.state.tab, UI.state.range, UI.state.sessionID, UI.state.at = w[1], "all", nil, nil
+      UI.Refresh()
+      truthy(S.texts():find(w[2], 1, true), w[1] .. " shows " .. w[2] .. " in " .. S.texts())
+    end
+    for _, w in ipairs({ { "log", "«No gold changes in this range.»" }, { "sales", "«No auction sales yet.»" },
+                         { "wealth", "«No gold history yet.»" },
+                         { "board", "«No one on the board yet." } }) do
+      show(o, w[1], "all", "all")
+      truthy(S.texts():find(w[2], 1, true), w[1] .. " shows " .. w[2])
+    end
+  end, { money = 0 })
+end)

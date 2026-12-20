@@ -7,6 +7,8 @@ local _, ns = ...
 local Board = {}
 ns.Board = Board
 
+local L = ns.L
+
 function Board.Rate(cu, sec)
   if not sec or sec <= 0 then return 0 end
   return math.floor((cu or 0) * 3600 / sec)
@@ -100,11 +102,12 @@ end
 -- One entry per character of each other player, saved ones (unless hidden) then those in `extra`
 -- (a list of { id, name, heard, chars, names, mark }). Ordered by player id, then character.
 local function peerEntries(entries, id, peer, mark)
-  local name = peer.name or "?"
-  if mark == "echo" then name = name .. " (echo)" end
+  local player = peer.name or "?"
+  local name = player
+  if mark == "echo" then name = L("{name} (echo)", { name = name }) end
   for i, c in ipairs(peer.chars or {}) do
     entries[#entries + 1] = {
-      key = id .. "#" .. i, name = c.named and name or ("alt of " .. name),
+      key = id .. "#" .. i, name = c.named and name or L("alt of {name}", { name = name }), player = player,
       class = c.class, level = c.level, you = false, peer = id,
       heard = peer.heard, names = peer.names, mark = mark, acts = c.acts,
     }
