@@ -1167,7 +1167,7 @@ local function cameBack(c, path)
 end
 
 -- /coffer board check: a check message to the guild (when in one) and a whisper to yourself, whatever the
--- sharing setting and the routes say; what came back is said CHECK_WAIT later. A second check while one
+-- sharing setting and the routes say; what came back is said CHECK_WAIT after it goes. A second check while one
 -- is pending has its own nonce and its own report, and the first's nonce no longer counts.
 local function check()
   local c = { nonce = math.random(1, 999999999), back = {}, sent = {} }
@@ -1184,14 +1184,23 @@ local function check()
     c.sent.whisper = { test = true }
     Comm.Send(to, text, c.sent.whisper)
   end
+  -- What is queued ahead of it (the rest of an update half sent, an earlier check) goes first, one
+  -- SEND_GAP each, so the report waits that much longer and still comes CHECK_WAIT after the check goes.
+  local wait = Comm.CHECK_WAIT
+  for i, e in ipairs(state.queue) do
+    if e.opts == c.sent.guild or e.opts == c.sent.whisper then
+      wait = wait + (i - 1) * Comm.SEND_GAP
+      break
+    end
+  end
   E.Say(head .. (guild and "sent a test message to your guild and a whisper to yourself"
-    or "sent a whisper to yourself (you're not in a guild)") .. "; results in " .. Comm.CHECK_WAIT .. " seconds.")
+    or "sent a whisper to yourself (you're not in a guild)") .. "; results in " .. wait .. " seconds.")
   local function report()
     if state.check == c then state.check = nil end
     E.Say(head .. "guild message came back: " .. (guild and cameBack(c, "guild") or "not in a guild")
       .. ". Whisper to yourself came back: " .. cameBack(c, "whisper") .. ".")
   end
-  if not after(Comm.CHECK_WAIT, report) then report() end
+  if not after(wait, report) then report() end
 end
 
 -- /coffer board echo: on, your own update is whispered to you too (at once, and with every update to

@@ -2222,7 +2222,11 @@ test("comm: a check goes ahead of the updates not started yet, and one still hel
   end
   eq(first, { "U guild", "U guild", "C guild", "C yourself", "U whisper" },
     "behind the rest of the guild's half-sent update, ahead of the friends' updates")
-  A:wait(10)
+  -- The two parts ahead of it go first, a second each, so the report waits two seconds more.
+  eq(said[1], HEAD .. "sent a test message to your guild and a whisper to yourself; results in 12 seconds.")
+  A:wait(11)
+  eq(said[2], nil, "not yet")
+  A:wait(1)
   eq(said[2], result("yes", "yes"), "the check went before the friends' updates")
   A:wait(20)
   eq(#A.ns.Comm.state.queue, 0, "and the update after it")
