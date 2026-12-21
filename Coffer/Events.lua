@@ -917,6 +917,7 @@ function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
   E.requestToken()
   local d = db()
   if not d then return end
+  E.LangNote()
   state.realm = E.RealmName()
   local key = ns.Alts.Learn(d, ask(api.UnitName, "player"), state.realm)
   if not key then return end
@@ -970,9 +971,33 @@ function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
   if ns.Comm then ns.Comm.Entered(isInitialLogin, isReloadingUi) end
 end
 
+-- Said once, on a client reading a translation: the wording is new, so ask players to report any that
+-- reads wrong. It follows the language in use (a preview shows it too). Not in combat: the next
+-- PLAYER_REGEN_ENABLED tries again. True when said.
+function E.LangNote()
+  local d = db()
+  if not ns.Locale.Code() or not d or not d.settings or d.settings.langNote then return false end
+  if E.api.InCombatLockdown and E.api.InCombatLockdown() then return false end
+  d.settings.langNote = true
+  say(L("{addon} was written in English, and its translations are new. If any wording reads wrong, please report it with the window's {button} button or {cmd}.",
+    { addon = "|cffffd100Coffer|r", button = L("Report a problem"), cmd = "/coffer bug" }))
+  return true
+end
+
+function handlers.PLAYER_REGEN_ENABLED()
+  E.LangNote()
+end
+
 function handlers.ADDON_LOADED(addon)
   if addon ~= "Coffer" then return end
   E.api.CofferDB = ns.InitDB(E.api.CofferDB or {})
+  -- The text language comes first, before anything builds a window or a page: the preview saved by
+  -- /coffer lang, else the game's own. A saved code Coffer doesn't know falls back to the game's own;
+  -- enUS and enGB are the English preview and read English.
+  local lang, game = E.api.CofferDB.settings.lang, E.api.GetLocale and E.api.GetLocale()
+  if not ns.Locale.Use(lang or game) and lang and lang ~= "enUS" and lang ~= "enGB" then
+    ns.Locale.Use(game)
+  end
   if ns.Comm then ns.Comm.Loaded() end
   -- A probe left on stays on: it comes back at a login or reload, and says so once the character is
   -- known (PLAYER_ENTERING_WORLD).
@@ -1190,6 +1215,29 @@ E.HELP = helpLines
 
 function commands.bug()
   E.ReportProblem()
+end
+
+-- /coffer lang <code> previews a language after a /reload; with no code it goes back to the game's own.
+-- Not in the help text: CONTRIBUTING.md describes it.
+function commands.lang(rest)
+  local d = db()
+  if not d or not d.settings then return end
+  rest = rest or ""
+  if rest == "" then
+    d.settings.lang = nil
+    say(L("Coffer: text language back to the game's own. Type {cmd} to see it.", { cmd = "/reload" }))
+    return
+  end
+  local want, found = rest:lower(), nil
+  for code in pairs(ns.Locale.COLUMNS) do if code:lower() == want then found = code end end
+  if want == "enus" then found = "enUS" elseif want == "engb" then found = "enGB" end
+  if not found then
+    say(L("Coffer: unknown language code {code}. Codes: {codes}.",
+      { code = rest, codes = "deDE, enGB, enUS, esES, esMX, frFR, itIT, koKR, ptBR, ruRU, zhCN, zhTW" }))
+    return
+  end
+  d.settings.lang = found
+  say(L("Coffer: text language set to {code}. Type {cmd} to see it.", { code = found, cmd = "/reload" }))
 end
 
 function commands.minimap()

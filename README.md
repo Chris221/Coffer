@@ -9,6 +9,8 @@ Where did my gold come from? **Coffer** shows what actually made your money: gol
 ## Version Support
 Retail (Midnight), Mists of Pandaria Classic, Classic Era (also Hardcore and Season of Discovery), Burning Crusade Anniversary and World of Warcraft: Forever.
 
+Coffer reads in your game's language: English, German, French, Spanish, Portuguese, Italian, Russian, Korean or Chinese (Simplified or Traditional).
+
 ## The window
 
 Type `/coffer`, click the chest on the minimap, or (on Retail and Forever) click Coffer in the addon compartment to open it. Hover the minimap button for this session's earnings at a glance. Pick Session, Today, Week or All time along the top, this character or all characters from the button at the top right, and a tab along the bottom edge. Drag the bottom-right corner to resize the window; it remembers its size, and the cards and lists reflow to fit.

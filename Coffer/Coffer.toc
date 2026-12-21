@@ -1,6 +1,16 @@
 ## Interface: 11509, 16001, 20506, 50504, 120107, 120200
 ## Title: Coffer
 ## Notes: Where did my gold come from? Tracks gold earned and spent by activity across your characters.
+## Notes-deDE: Woher kommt mein Gold? Erfasst verdientes und ausgegebenes Gold nach Aktivität, über alle deine Charaktere hinweg.
+## Notes-frFR: D'où vient mon or ? Suit l'or gagné et dépensé par activité sur tous vos personnages.
+## Notes-esES: ¿De dónde viene mi oro? Registra el oro ganado y gastado por actividad en todos tus personajes.
+## Notes-esMX: ¿De dónde viene mi oro? Registra el oro ganado y gastado por actividad en todos tus personajes.
+## Notes-ptBR: De onde veio meu ouro? Acompanha o ouro ganho e gasto por atividade em todos os seus personagens.
+## Notes-itIT: Da dove viene il mio oro? Tiene traccia dell'oro guadagnato e speso per attività su tutti i tuoi personaggi.
+## Notes-ruRU: Откуда моё золото? Учитывает заработанное и потраченное золото по занятиям на всех ваших персонажах.
+## Notes-koKR: 내 골드는 어디서 왔을까요? 모든 캐릭터의 골드 수입과 지출을 활동별로 기록합니다.
+## Notes-zhCN: 我的金币从哪里来？按活动记录你所有角色的金币收入和支出。
+## Notes-zhTW: 我的金幣從哪裡來？依活動記錄你所有角色的金幣收入與支出。
 ## Author: Chris221221
 ## Version: 1.0.0
 ## X-License: GNU GPL v3

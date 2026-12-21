@@ -143,6 +143,8 @@ function new_world(opts)
   local api = { CofferDB = opts.db }
   w.api = api
   api.GetTime = function() return w.clock end
+  api.GetLocale = function() return opts.locale or "enUS" end
+  api.InCombatLockdown = function() return w.inCombat == true end
   api.time = function() return 1700000000 + math.floor(w.clock) end
   api.GetMoney = function() return w.money end
   api.UnitName = function(unit)
