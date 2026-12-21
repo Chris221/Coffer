@@ -63,7 +63,7 @@ local function tokens(text)
   local i = 1
   while i <= #text do
     local rest = text:sub(i)
-    local tok = rest:match("^{[%a_]+}") or rest:match("^%%.") or rest:match("^|c%x%x%x%x%x%x%x%x") or rest:match("^|.")
+    local tok = rest:match("^{[%a_]+}") or rest:match("^%%.?") or rest:match("^|c%x%x%x%x%x%x%x%x") or rest:match("^|.?")
     if tok then
       list[#list + 1] = tok
       i = i + #tok
@@ -78,6 +78,9 @@ end
 test("tokens: blanks, % codes and | codes", function()
   eq(tokens("a {n} b %d |cff00ff00x|r"), { "%d", "{n}", "|cff00ff00", "|r" })
   eq(tokens("100%% {a}{b}"), { "%%", "{a}", "{b}" })
+  eq(tokens("a%"), { "%" })
+  eq(tokens("a|"), { "|" })
+  eq(tokens("%b %d %H:%M 50%"), { "%", "%H", "%M", "%b", "%d" })
 end)
 
 local ns = load_addon({}, "Coffer/Locale.lua")
