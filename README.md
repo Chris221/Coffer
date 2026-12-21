@@ -4,7 +4,7 @@
 
 Where did my gold come from? **Coffer** shows what actually made your money: gold earned, grouped by what you were doing (herbing, mob drops, quests, selling to vendors or the auction house), and gold spent, grouped by category. Look at this session, today, this week or all time, for one character or all of them together.
 
-![The Coffer window for one session: Earned, Spent, Cash net and Per hour cards, then a bar per activity with its gold and share](https://raw.githubusercontent.com/Chris221/Coffer/main/Images/window.png)
+![The Coffer window on All time: Earned, Spent, Cash net and Per hour cards, a bar per activity with its gold and share, and the Earned, Spent, History, Log, AH Sales, Wealth, Records and Board tabs along the bottom](https://raw.githubusercontent.com/Chris221/Coffer/main/Images/window.png)
 
 ## Version Support
 Retail (Midnight), Mists of Pandaria Classic, Classic Era (also Hardcore and Season of Discovery), Burning Crusade Anniversary and World of Warcraft: Forever.
