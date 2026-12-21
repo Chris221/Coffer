@@ -931,7 +931,8 @@ end)
 local SOLD = "A buyer has been found for your auction of %s."
 
 -- Silverleaf listed at two prices and Bloodpike at one, then both sold: the two system lines with the
--- listed price added.
+-- listed price added, each in its own slot (a line the filter gave back as nil leaves its slot empty).
+local SOLD_NAMES = { "Silverleaf", "Bloodpike" }
 local function soldLines(w)
   w.api.ERR_AUCTION_SOLD_S = SOLD
   w:add(765, 10)
@@ -945,9 +946,9 @@ local function soldLines(w)
   w:fire("AUCTION_HOUSE_AUCTION_CREATED", 3)
   w:fire("AUCTION_HOUSE_CLOSED")
   local out = {}
-  for _, name in ipairs({ "Silverleaf", "Bloodpike" }) do
+  for i, name in ipairs(SOLD_NAMES) do
     local _, msg = w.ns.Events.SystemFilter(nil, "CHAT_MSG_SYSTEM", SOLD:format(name))
-    out[#out + 1] = msg
+    out[i] = msg
   end
   return out
 end
@@ -1205,7 +1206,14 @@ local function drawAll(code)
   for k in pairs(w:db().alts) do w:db().alts[k] = nil end
   E.Slash("alt list")
   keep(said)
-  keep(soldLines(chatWorld(code)))
+  -- The chat filter hides an error in the sale note and hands back no line, so each line is checked
+  -- here: there, and longer than the game's own (Coffer's listed price was added).
+  local sold = soldLines(chatWorld(code))
+  for i, name in ipairs(SOLD_NAMES) do
+    local line = sold[i]
+    truthy(type(line) == "string" and #line > #SOLD:format(name), "the sold line for " .. name .. " has its note: " .. tostring(line))
+  end
+  keep(sold)
   return texts
 end
 
