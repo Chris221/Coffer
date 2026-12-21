@@ -2,13 +2,6 @@
 -- Coffer/Locale.lua.
 local keys = require("keys")
 
--- Source files whose every key must have a row. Grows as rows are written.
-local COVERED = {
-  ["UI.lua"] = true,
-  ["LogTab.lua"] = true, ["Log.lua"] = true, ["SalesTab.lua"] = true, ["WealthTab.lua"] = true, ["Wealth.lua"] = true,
-  ["RecordsTab.lua"] = true, ["BoardTab.lua"] = true, ["Board.lua"] = true, ["Drops.lua"] = true,
-}
-
 local function scan(text)
   return keys.scanText(text, "T.lua")
 end
@@ -119,12 +112,32 @@ test("rows: every row's English is a key in the source", function()
   end
 end)
 
-test("rows: every key in a covered file has a row", function()
+-- Every file the scan read: each key it found, wherever it is used, has a row. All the missing ones
+-- are listed at once, each at its first use.
+test("rows: every key in every scanned file has a row", function()
+  local missing = {}
   for english, uses in pairs(found) do
-    for _, use in ipairs(uses) do
-      if COVERED[use.file] then
-        truthy(Locale.Rows()[english], use.file .. ":" .. use.line .. " has no row: " .. english)
-      end
+    if not Locale.Rows()[english] then
+      missing[#missing + 1] = uses[1].file .. ":" .. uses[1].line .. " " .. english
     end
   end
+  table.sort(missing)
+  eq(missing, {})
+end)
+
+-- The game's addon list: each code Coffer reads has its own Notes line in the toc, translated (not the
+-- English one again).
+test("toc: every language has its own addon-list note", function()
+  local f = assert(io.open("Coffer/Coffer.toc", "rb"))
+  local toc = f:read("*a")
+  f:close()
+  local english = toc:match("\n## Notes:[ \t]*([^\r\n]*)")
+  truthy(english and english ~= "", "the English Notes line")
+  local missing = {}
+  for code in pairs(Locale.COLUMNS) do
+    local note = toc:match("\n## Notes%-" .. code .. ":[ \t]*([^\r\n]*)")
+    if not note or note == "" or note == english then missing[#missing + 1] = code end
+  end
+  table.sort(missing)
+  eq(missing, {})
 end)

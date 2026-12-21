@@ -754,11 +754,19 @@ local function noteCount(said)
   return n
 end
 
+-- The note's line, and its button's label, reading English in every column of this world, so the
+-- English note can be found and checked whole.
+local NOTE = "{addon} was written in English, and its translations are new. If any wording reads wrong, please report it with the window's {button} button or {cmd}."
+
+local function englishNote(w)
+  for _, key in ipairs({ NOTE, "Report a problem" }) do
+    w.ns.Locale.add(key, key, key, key, key, key, key, key, key, key)
+  end
+end
+
 test("note: said once on a translated client, then never again", function()
   local w, said = noteWorld({ locale = "deDE" })
-  -- The note's own line has no row here, so its button's label reads English too.
-  local label = "Report a problem"
-  w.ns.Locale.add(label, label, label, label, label, label, label, label, label, label)
+  englishNote(w)
   w:login()
   eq(noteCount(said), 1)
   eq(said[#said], "|cffffd100Coffer|r was written in English, and its translations are new. If any wording reads wrong, please report it with the window's Report a problem button or /coffer bug.")
@@ -766,6 +774,7 @@ test("note: said once on a translated client, then never again", function()
   w:login(false)
   eq(noteCount(said), 1)
   local w2, said2 = noteWorld({ locale = "deDE" }, w:db())
+  englishNote(w2)
   w2:login(false)
   eq(noteCount(said2), 0)
 end)
@@ -779,6 +788,7 @@ end)
 
 test("note: the preview on an English client says it once", function()
   local w, said = noteWorld({ db = { settings = { lang = "deDE" } } })
+  englishNote(w)
   w:login()
   eq(noteCount(said), 1)
   w:login(false)
@@ -787,6 +797,7 @@ end)
 
 test("note: waits out combat, then is said once at PLAYER_REGEN_ENABLED", function()
   local w, said = noteWorld({ locale = "koKR" })
+  englishNote(w)
   w.inCombat = true
   w:login()
   eq(noteCount(said), 0)

@@ -67,13 +67,15 @@ end
 
 -- The window built and shown in a world with two past runs (one named), the Query view replaced by
 -- the hand-made one (a session opened from History keeps the real one), a recording tooltip as
--- GameTooltip and the data the Earned hovers read: drops, a craft and a listing.
-local function openMarked(fn, extra, markOn)
+-- GameTooltip and the data the Earned hovers read: drops, a craft and a listing. locale, when given,
+-- is the game's language (its one-time note goes to a quiet chat frame).
+local function openMarked(fn, extra, markOn, locale)
   local tip = marked.tooltip()
   local globals = { GameTooltip = tip }
   for k, v in pairs(extra or {}) do globals[k] = v end
   S.withFrameApi(function()
-    local w = new_world({ money = 1000 })
+    local w = new_world({ money = 1000, locale = locale })
+    if locale then w.api.DEFAULT_CHAT_FRAME = { AddMessage = function() end } end
     w:login()
     w:wait(60)
     w:login()
@@ -340,19 +342,21 @@ local function itemInfo(id)
 end
 
 -- fn(o) runs in a world with every tab file loaded, the window built with the mark on, a recording
--- tooltip as GameTooltip. setup(o) runs first, with the mark off.
+-- tooltip as GameTooltip. setup(o) runs first, with the mark off. With opts.locale the game is in that
+-- language and the mark stays off, so the real rows are drawn.
 local function tabWorld(setup, fn, opts)
   opts = opts or {}
   local tip = marked.tooltip()
   local w
   local globals = { GameTooltip = tip, time = worldTime(function() return w end), GetItemInfo = itemInfo }
   S.withFrameApi(function()
-    w = new_world({ money = opts.money or 5000 })
+    w = new_world({ money = opts.money or 5000, locale = opts.locale })
+    if opts.locale then w.api.DEFAULT_CHAT_FRAME = { AddMessage = function() end } end
     w:login()
     for _, f in ipairs(TAB_FILES) do load_addon(w.ns, "Coffer/" .. f .. ".lua") end
     local o = { w = w, ns = w.ns, UI = w.ns.UI, tip = tip, d = w:db(), s = w:session() }
     if setup then setup(o) end
-    marked.on(w.ns)
+    if not opts.locale then marked.on(w.ns) end
     o.UI.Toggle()
     o.f = o.UI.frame
     fn(o)
@@ -381,43 +385,46 @@ local function show(o, tab, range, who)
   o.UI.Refresh()
 end
 
+-- The data behind each tab's runs (here and in "every language draws" below).
+local function logData(o)
+  local d, sid, t = o.d, o.s.id, o.w.api.time()
+  d.mobs = { [116] = { name = "Defias Pillager", n = 3 } }
+  d.sessionDay = { [77] = "20261201:Mainy-Realm" }
+  local function add(ev) ev.sid = sid; ev.t = ev.t or t; d.events[#d.events + 1] = ev end
+  -- a pickup with a zone and a mob, one folded long ago, one with no pickup, one guessed
+  add({ d = 40, cat = "vendor", ch = "vendor", item = 765, n = 2, o = "mob", s = sid, c = "Mainy-Realm", m = 116, z = 1448 })
+  add({ d = 41, cat = "vendor", ch = "vendor", item = 765, n = 2, o = "herbing", s = 77, c = "Mainy-Realm" })
+  add({ d = 42, cat = "vendor", ch = "vendor", item = 765, n = 2, o = "herbing" })
+  add({ d = 43, cat = "vendor", ch = "vendor", item = 765, n = 2, o = "herbing", est = true, s = sid, c = "Mainy-Realm" })
+  add({ d = 44, cat = "ah", ch = "ah", item = 2589, n = 3, o = "mob", cost = 10, profit = 34, s = sid, c = "Mainy-Realm" })
+  add({ d = 45, cat = "ah", ch = "ah", nm = "Linen Cloth", n = 3 })
+  -- spent: with an item, with a channel, with neither
+  add({ d = -50, cat = "vendorbuy", ch = "vendor", item = 2589, n = 4 })
+  add({ d = -51, cat = "repair", ch = "Flightmaster" })
+  add({ d = -52, cat = "postage", ch = "-" })
+  -- looted coin (with a count), a quest reward, a commission, every kind of income
+  add({ d = 60, cat = "loot", ch = "coin", coins = 3, o = "mob", t = t - 100 })
+  add({ d = 61, cat = "loot", ch = "coin", t = t - 101 })
+  add({ d = 62, cat = "quest", ch = "reward", o = "quest" })
+  add({ d = 63, cat = "quest", ch = "reward" })
+  add({ d = 64, cat = "craftorder", ch = "commission" })
+  for _, cat in ipairs({ "mail", "trade", "other", "token", "craftorder", "ahbuy", "ahdeposit" }) do
+    add({ d = 70, cat = cat, ch = cat, t = t - 200 })
+    add({ d = 71, cat = cat, ch = cat, o = "mining", t = t - 201 })
+  end
+  -- transfers, and an entry moved by the player
+  add({ d = 90, cat = "transfer", ch = "warband" })
+  add({ d = -90, cat = "transfer", ch = "guild" })
+  add({ d = 91, cat = "transfer", ch = "other" })
+  add({ d = 92, cat = "transfer" })
+  add({ d = 93, cat = "loot", ch = "coin", o = "mining", est = true, fx = { o = "mob", cat = "loot", ch = "coin" } })
+  add({ d = 94, cat = "mail", ch = "mail", fx = { o = "mining", cat = "mail", ch = "mail" } })
+  -- more than a page
+  for i = 1, 205 do add({ d = i, cat = "loot", ch = "coin", o = "mob", t = t - 1000 - i }) end
+end
+
 test("marked: the Log tab, its hovers and its chooser", function()
-  tabWorld(function(o)
-    local d, sid, t = o.d, o.s.id, o.w.api.time()
-    d.mobs = { [116] = { name = "Defias Pillager", n = 3 } }
-    d.sessionDay = { [77] = "20261201:Mainy-Realm" }
-    local function add(ev) ev.sid = sid; ev.t = ev.t or t; d.events[#d.events + 1] = ev end
-    -- a pickup with a zone and a mob, one folded long ago, one with no pickup, one guessed
-    add({ d = 40, cat = "vendor", ch = "vendor", item = 765, n = 2, o = "mob", s = sid, c = "Mainy-Realm", m = 116, z = 1448 })
-    add({ d = 41, cat = "vendor", ch = "vendor", item = 765, n = 2, o = "herbing", s = 77, c = "Mainy-Realm" })
-    add({ d = 42, cat = "vendor", ch = "vendor", item = 765, n = 2, o = "herbing" })
-    add({ d = 43, cat = "vendor", ch = "vendor", item = 765, n = 2, o = "herbing", est = true, s = sid, c = "Mainy-Realm" })
-    add({ d = 44, cat = "ah", ch = "ah", item = 2589, n = 3, o = "mob", cost = 10, profit = 34, s = sid, c = "Mainy-Realm" })
-    add({ d = 45, cat = "ah", ch = "ah", nm = "Linen Cloth", n = 3 })
-    -- spent: with an item, with a channel, with neither
-    add({ d = -50, cat = "vendorbuy", ch = "vendor", item = 2589, n = 4 })
-    add({ d = -51, cat = "repair", ch = "Flightmaster" })
-    add({ d = -52, cat = "postage", ch = "-" })
-    -- looted coin (with a count), a quest reward, a commission, every kind of income
-    add({ d = 60, cat = "loot", ch = "coin", coins = 3, o = "mob", t = t - 100 })
-    add({ d = 61, cat = "loot", ch = "coin", t = t - 101 })
-    add({ d = 62, cat = "quest", ch = "reward", o = "quest" })
-    add({ d = 63, cat = "quest", ch = "reward" })
-    add({ d = 64, cat = "craftorder", ch = "commission" })
-    for _, cat in ipairs({ "mail", "trade", "other", "token", "craftorder", "ahbuy", "ahdeposit" }) do
-      add({ d = 70, cat = cat, ch = cat, t = t - 200 })
-      add({ d = 71, cat = cat, ch = cat, o = "mining", t = t - 201 })
-    end
-    -- transfers, and an entry moved by the player
-    add({ d = 90, cat = "transfer", ch = "warband" })
-    add({ d = -90, cat = "transfer", ch = "guild" })
-    add({ d = 91, cat = "transfer", ch = "other" })
-    add({ d = 92, cat = "transfer" })
-    add({ d = 93, cat = "loot", ch = "coin", o = "mining", est = true, fx = { o = "mob", cat = "loot", ch = "coin" } })
-    add({ d = 94, cat = "mail", ch = "mail", fx = { o = "mining", cat = "mail", ch = "mail" } })
-    -- more than a page
-    for i = 1, 205 do add({ d = i, cat = "loot", ch = "coin", o = "mob", t = t - 1000 - i }) end
-  end, function(o)
+  tabWorld(logData, function(o)
     local UI, f, tip = o.UI, o.f, o.tip
     local seen = { set = {} }
     for _, who in ipairs({ "me", "all" }) do
@@ -451,24 +458,26 @@ test("marked: the Log tab, its hovers and its chooser", function()
   end)
 end)
 
+local function salesData(o)
+  local d, s, w = o.d, o.s, o.w
+  local rec = { t = s.start + 60, d = 950, cat = "ah", ch = "ah", item = 765, n = 12, o = "herbing" }
+  w.ns.Sessions.Record(d, s, { rec })
+  -- 10 of the 12 are dated; five have a known cost, estimated, a price range over several sales
+  w.ns.Sales.Add(d, s, { { t = s.start + 60, i = 765, n = 5, d = 500, k = 100, kn = 5, kd = 500, e = true },
+                         { t = s.start + 70, i = 765, n = 5, d = 450 } })
+  -- an item with more dated sales than a page, one sold at a single price, one unknown
+  for i = 1, 55 do
+    w.ns.Sales.Add(d, s, { { t = s.start + 100 + i, i = 2589, n = 1, d = 30 + i % 3, k = 5, kn = 1, kd = 30 } })
+  end
+  w.ns.Sessions.Record(d, s, { { t = s.start + 80, d = 1700, cat = "ah", ch = "ah", item = 2589, n = 55, o = "mob" } })
+  w.ns.Sales.Add(d, s, { { t = s.start + 90, i = 4313, n = 1, d = 70 } })
+  w.ns.Sessions.Record(d, s, { { t = s.start + 90, d = 70, cat = "ah", ch = "ah", item = 4313, n = 1, o = "crafted" } })
+  w.ns.Sessions.Record(d, s, { { t = s.start + 90, d = 95, cat = "ah", ch = "ah", n = 2, o = "unknown" } })
+  w.ns.Sales.Add(d, s, { { t = s.start + 95, i = 0, nm = "Ruined Pelt", n = 2, d = 95 } })
+end
+
 test("marked: the AH Sales tab, its hovers and an open item", function()
-  tabWorld(function(o)
-    local d, s, w = o.d, o.s, o.w
-    local rec = { t = s.start + 60, d = 950, cat = "ah", ch = "ah", item = 765, n = 12, o = "herbing" }
-    w.ns.Sessions.Record(d, s, { rec })
-    -- 10 of the 12 are dated; five have a known cost, estimated, a price range over several sales
-    w.ns.Sales.Add(d, s, { { t = s.start + 60, i = 765, n = 5, d = 500, k = 100, kn = 5, kd = 500, e = true },
-                           { t = s.start + 70, i = 765, n = 5, d = 450 } })
-    -- an item with more dated sales than a page, one sold at a single price, one unknown
-    for i = 1, 55 do
-      w.ns.Sales.Add(d, s, { { t = s.start + 100 + i, i = 2589, n = 1, d = 30 + i % 3, k = 5, kn = 1, kd = 30 } })
-    end
-    w.ns.Sessions.Record(d, s, { { t = s.start + 80, d = 1700, cat = "ah", ch = "ah", item = 2589, n = 55, o = "mob" } })
-    w.ns.Sales.Add(d, s, { { t = s.start + 90, i = 4313, n = 1, d = 70 } })
-    w.ns.Sessions.Record(d, s, { { t = s.start + 90, d = 70, cat = "ah", ch = "ah", item = 4313, n = 1, o = "crafted" } })
-    w.ns.Sessions.Record(d, s, { { t = s.start + 90, d = 95, cat = "ah", ch = "ah", n = 2, o = "unknown" } })
-    w.ns.Sales.Add(d, s, { { t = s.start + 95, i = 0, nm = "Ruined Pelt", n = 2, d = 95 } })
-  end, function(o)
+  tabWorld(salesData, function(o)
     local UI, f, tip = o.UI, o.f, o.tip
     local seen = { set = {} }
     for _, sort in ipairs({ false, "date" }) do
@@ -493,20 +502,22 @@ test("marked: the AH Sales tab, its hovers and an open item", function()
   end)
 end)
 
+local function wealthData(o)
+  local ns, d, s = o.ns, o.d, o.s
+  ns.Sessions.Record(d, s, { { t = s.start + 60, d = 800, cat = "loot", ch = "coin", o = "mining" } })
+  d.chars["Bob-Realm"] = { lastMoney = 3000 }
+  local b = ns.Sessions.Begin(d, "Bob-Realm", s.start - 2 * 86400, true)
+  ns.Sessions.Record(d, b, { { t = b.start + 60, d = 200, cat = "loot", ch = "coin", o = "mining" } })
+  ns.Sessions.Touch(b, b.start + 3600)
+  -- weeks back, so the longer ranges draw weekly bars
+  local c = ns.Sessions.Begin(d, "Bob-Realm", s.start - 40 * 86400, true)
+  ns.Sessions.Record(d, c, { { t = c.start + 60, d = 150, cat = "loot", ch = "coin", o = "mining" } })
+  ns.Sessions.Touch(c, c.start + 600)
+  ns.Wealth.Reading(d, 20000, s.start)
+end
+
 test("marked: the Wealth tab, its bars and their hovers", function()
-  tabWorld(function(o)
-    local ns, d, s = o.ns, o.d, o.s
-    ns.Sessions.Record(d, s, { { t = s.start + 60, d = 800, cat = "loot", ch = "coin", o = "mining" } })
-    d.chars["Bob-Realm"] = { lastMoney = 3000 }
-    local b = ns.Sessions.Begin(d, "Bob-Realm", s.start - 2 * 86400, true)
-    ns.Sessions.Record(d, b, { { t = b.start + 60, d = 200, cat = "loot", ch = "coin", o = "mining" } })
-    ns.Sessions.Touch(b, b.start + 3600)
-    -- weeks back, so the longer ranges draw weekly bars
-    local c = ns.Sessions.Begin(d, "Bob-Realm", s.start - 40 * 86400, true)
-    ns.Sessions.Record(d, c, { { t = c.start + 60, d = 150, cat = "loot", ch = "coin", o = "mining" } })
-    ns.Sessions.Touch(c, c.start + 600)
-    ns.Wealth.Reading(d, 20000, s.start)
-  end, function(o)
+  tabWorld(wealthData, function(o)
     local UI, f, tip = o.UI, o.f, o.tip
     local seen = { set = {} }
     local bars = 0
@@ -533,24 +544,26 @@ test("marked: the Wealth tab, its bars and their hovers", function()
   end)
 end)
 
+local function recordsData(o)
+  local ns, d, s = o.ns, o.d, o.s
+  ns.Sessions.Record(d, s, { { t = s.start + 60, d = 800, cat = "loot", ch = "coin", o = "mining" } })
+  d.chars["Bob-Realm"] = { lastMoney = 3000 }
+  local b = ns.Sessions.Begin(d, "Bob-Realm", s.start - 2 * 86400, true)
+  ns.Sessions.Record(d, b, { { t = b.start + 60, d = 200, cat = "loot", ch = "coin", o = "mining" } })
+  ns.Sessions.Touch(b, b.start + 3600)
+  for m = 5, 40, 5 do ns.Sessions.Touch(s, s.start + m * 60, false) end
+  s.name = "Silk run"
+  ns.Sales.Add(d, s, { { t = s.start + 120, i = 765, n = 10, d = 950 } })
+  d.chars["Carl-Realm"] = { lastMoney = 0 }
+  local c = ns.Sessions.Begin(d, "Carl-Realm", s.start - 100 * 86400, true)
+  ns.Sessions.Record(d, c, { { t = c.start + 60, d = 700, cat = "loot", ch = "coin", o = "mining" } })
+  for m = 5, 30, 5 do ns.Sessions.Touch(c, c.start + m * 60, false) end
+  ns.Sessions.Begin(d, "Carl-Realm", s.start - 99 * 86400, true)
+  ns.Sessions.Compact(d, s.start)
+end
+
 test("marked: the Records tab and its hovers", function()
-  tabWorld(function(o)
-    local ns, d, s = o.ns, o.d, o.s
-    ns.Sessions.Record(d, s, { { t = s.start + 60, d = 800, cat = "loot", ch = "coin", o = "mining" } })
-    d.chars["Bob-Realm"] = { lastMoney = 3000 }
-    local b = ns.Sessions.Begin(d, "Bob-Realm", s.start - 2 * 86400, true)
-    ns.Sessions.Record(d, b, { { t = b.start + 60, d = 200, cat = "loot", ch = "coin", o = "mining" } })
-    ns.Sessions.Touch(b, b.start + 3600)
-    for m = 5, 40, 5 do ns.Sessions.Touch(s, s.start + m * 60, false) end
-    s.name = "Silk run"
-    ns.Sales.Add(d, s, { { t = s.start + 120, i = 765, n = 10, d = 950 } })
-    d.chars["Carl-Realm"] = { lastMoney = 0 }
-    local c = ns.Sessions.Begin(d, "Carl-Realm", s.start - 100 * 86400, true)
-    ns.Sessions.Record(d, c, { { t = c.start + 60, d = 700, cat = "loot", ch = "coin", o = "mining" } })
-    for m = 5, 30, 5 do ns.Sessions.Touch(c, c.start + m * 60, false) end
-    ns.Sessions.Begin(d, "Carl-Realm", s.start - 99 * 86400, true)
-    ns.Sessions.Compact(d, s.start)
-  end, function(o)
+  tabWorld(recordsData, function(o)
     local f, tip = o.f, o.tip
     local seen = { set = {} }
     for _, who in ipairs({ "all", "me" }) do
@@ -571,10 +584,11 @@ test("marked: the Records tab and its hovers", function()
   end)
 end)
 
--- Bob (18 herb nodes in Wailing Caverns) and an alt in Felwood, as his update reaches Mainy.
-local function bobArrives(o, ago)
-  local w = o.w
-  local bob = new_world({ name = "Bob" })
+-- Bob after 18 herb nodes in Wailing Caverns, with an alt that farmed in Felwood. locale, when
+-- given, is his game's language.
+local function bobFarms(locale)
+  local bob = new_world({ name = "Bob", locale = locale })
+  if locale then bob.api.DEFAULT_CHAT_FRAME = { AddMessage = function() end } end
   bob:login()
   bob.instance = { name = "Wailing Caverns", type = "party", id = 43 }
   for i = 1, 18 do
@@ -593,31 +607,40 @@ local function bobArrives(o, ago)
   local day = bob.ns.DayKey(bob.api.time())
   d.farm["Bobalt-Realm"] = { [day] = { herbing = { [1448] = { 3000, 500 } } } }
   d.chars["Bobalt-Realm"] = { class = "MAGE", level = 40 }
+  return bob
+end
+
+-- Bob's update, as it reaches Mainy.
+local function bobArrives(o, ago)
+  local w = o.w
+  local bob = bobFarms()
+  local d = bob:db()
   local now = w.api.time()
   local p = w.ns.Share.Decode(w.ns.Share.Encode(bob.ns.Share.Payload(d, now, bob:key())))
   w.ns.Share.Apply(w:db(), "AbCdEfGh12", "Bob", p, now - (ago or 3 * 86400))
   return p
 end
 
+local function boardData(o)
+  local w, d = o.w, o.d
+  local peerData = bobArrives(o, 3 * 86400)
+  -- a second peer heard yesterday, and an own character that farmed under 30 minutes
+  w.ns.Share.Apply(d, "ZyXwVuTs98", "Bob", peerData, w.api.time() - 86400)
+  d.chars["Altie-Realm"] = { class = "MAGE", level = 10 }
+  local day = w.ns.DayKey(w.api.time())
+  d.farm["Altie-Realm"] = { [day] = { herbing = { [1448] = { 300, 60 } } } }
+  d.farm[o.w:key()] = { [day] = { herbing = { [1448] = { 30000, 3600 } } } }  -- an hour: ranked, "(you)"
+  w.ns.Comm.Extra = function()
+    local p = d.peers.AbCdEfGh12
+    return {
+      { id = "Echo000001", name = "Me", heard = w.api.time(), chars = p.chars, names = p.names, mark = "echo" },
+      { id = "Test000001", name = "Zed", heard = w.api.time(), chars = p.chars, names = p.names, mark = "test" },
+    }
+  end
+end
+
 test("marked: the Board tab, its hovers, menus and every sharing line", function()
-  local peerData
-  tabWorld(function(o)
-    local w, d = o.w, o.d
-    peerData = bobArrives(o, 3 * 86400)
-    -- a second peer heard yesterday, and an own character that farmed under 30 minutes
-    w.ns.Share.Apply(d, "ZyXwVuTs98", "Bob", peerData, w.api.time() - 86400)
-    d.chars["Altie-Realm"] = { class = "MAGE", level = 10 }
-    local day = w.ns.DayKey(w.api.time())
-    d.farm["Altie-Realm"] = { [day] = { herbing = { [1448] = { 300, 60 } } } }
-    d.farm[o.w:key()] = { [day] = { herbing = { [1448] = { 30000, 3600 } } } }  -- an hour: ranked, "(you)"
-    w.ns.Comm.Extra = function()
-      local p = d.peers.AbCdEfGh12
-      return {
-        { id = "Echo000001", name = "Me", heard = w.api.time(), chars = p.chars, names = p.names, mark = "echo" },
-        { id = "Test000001", name = "Zed", heard = w.api.time(), chars = p.chars, names = p.names, mark = "test" },
-      }
-    end
-  end, function(o)
+  tabWorld(boardData, function(o)
     local UI, f, tip, ns, d = o.UI, o.f, o.tip, o.ns, o.d
     local seen = { set = {} }
     local Comm = ns.Comm
@@ -696,7 +719,8 @@ end)
 -- registration, check buttons with a Text, a legacy panel that shows itself).
 local SETTINGS_ALLOW = { "Mainy-Realm", "Old-Realm" }
 
-local function settingsWorld(extra, fn)
+-- With locale the game is in that language and the mark stays off.
+local function settingsWorld(extra, fn, locale)
   extra = extra or {}
   local keys = { "Settings", "InterfaceOptions_AddCategory", "InterfaceOptionsFrame_OpenToCategory",
                  "InCombatLockdown", "LARGE_NUMBER_SEPARATOR", "CofferOptionsPanel", "GetAddOnMetadata" }
@@ -724,7 +748,7 @@ local function settingsWorld(extra, fn)
     return f
   end
   S.withFrameApi(function()
-    local w = new_world()
+    local w = new_world({ locale = locale })
     load_addon(w.ns, "Coffer/Query.lua")
     load_addon(w.ns, "Coffer/Chars.lua")
     load_addon(w.ns, "Coffer/UI.lua")
@@ -735,7 +759,7 @@ local function settingsWorld(extra, fn)
     w.ns.UI.SetupMinimap()
     w:db().chars["Old-Realm"] = {}
     w:db().sessions.old1 = { char = "Old-Realm", startLabel = "x" }
-    marked.on(w.ns)
+    if not locale then marked.on(w.ns) end
     fn(w)
   end, globals)
   for _, k in ipairs(keys) do _G[k] = saved[k] end
@@ -813,14 +837,16 @@ end)
 local CHAT_ALLOW = { "Mainy-Realm", "Mainy", "Twinky-Realm", "Twinky", "Realm", "Nobody", "Argent Dawn", "Foo",
                      "A buyer has been found for your auction of", "Silverleaf", "Bloodpike" }
 
-local function chatWorld()
-  local w = new_world({ money = 1000 })
+-- With locale the game is in that language, the mark stays off, and what the login says is kept too.
+local function chatWorld(locale)
+  local w = new_world({ money = 1000, locale = locale })
+  local said = {}
+  if locale then w.api.DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) said[#said + 1] = m end } end
   w:login()
   load_addon(w.ns, "Coffer/Query.lua")
   load_addon(w.ns, "Coffer/UI.lua")
-  local said = {}
   w.api.DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) said[#said + 1] = m end }
-  marked.on(w.ns)
+  if not locale then marked.on(w.ns) end
   return w, said
 end
 
@@ -902,9 +928,11 @@ test("marked: chat", function()
   end)
 end)
 
-test("marked: the auction-sold line", function()
-  local w = chatWorld()
-  local SOLD = "A buyer has been found for your auction of %s."
+local SOLD = "A buyer has been found for your auction of %s."
+
+-- Silverleaf listed at two prices and Bloodpike at one, then both sold: the two system lines with the
+-- listed price added.
+local function soldLines(w)
   w.api.ERR_AUCTION_SOLD_S = SOLD
   w:add(765, 10)
   w:add(13057, 1)
@@ -921,7 +949,331 @@ test("marked: the auction-sold line", function()
     local _, msg = w.ns.Events.SystemFilter(nil, "CHAT_MSG_SYSTEM", SOLD:format(name))
     out[#out + 1] = msg
   end
+  return out
+end
+
+test("marked: the auction-sold line", function()
+  local w = chatWorld()
+  local out = soldLines(w)
   eq(out[1], SOLD:format("Silverleaf") .. " «(listed at «38s to 42s» each)»")
   eq(out[2], SOLD:format("Bloodpike") .. " «(listed at 12g 34s 56c)»")
   marked.check(out, CHAT_ALLOW)
+end)
+
+-- ---------------------------------------------------------------------------------------------
+-- Every language drawn: for each code Coffer reads, a game in that language draws its real rows (no
+-- mark) on the same screens as the marked runs: every tab and range with the hovers, the settings
+-- page, the reset popup, the chat lines and /coffer help. Nothing may error, and every text shown
+-- must be whole UTF-8: a byte cut through a Chinese or Korean letter would break it.
+
+-- True when s is whole UTF-8: no stray continuation byte, no cut letter, no overlong or surrogate form.
+local function utf8ok(s)
+  local i, n = 1, #s
+  while i <= n do
+    local c = s:byte(i)
+    local len, lo, hi = 1, 0x80, 0xBF
+    if c >= 0xC2 and c <= 0xDF then len = 2
+    elseif c >= 0xE0 and c <= 0xEF then
+      len = 3
+      if c == 0xE0 then lo = 0xA0 elseif c == 0xED then hi = 0x9F end
+    elseif c >= 0xF0 and c <= 0xF4 then
+      len = 4
+      if c == 0xF0 then lo = 0x90 elseif c == 0xF4 then hi = 0x8F end
+    elseif c >= 0x80 then
+      return false
+    end
+    for k = 1, len - 1 do
+      local b = s:byte(i + k)
+      if not b or b < (k == 1 and lo or 0x80) or b > (k == 1 and hi or 0xBF) then return false end
+    end
+    i = i + len
+  end
+  return true
+end
+
+test("utf8: the check passes whole letters and catches cut ones", function()
+  truthy(utf8ok("Gagné · Заработано · 수입 · 收入 · |cffffd100Coffer|r"))
+  truthy(not utf8ok(("收入"):sub(1, 4)), "a letter cut in half")
+  truthy(not utf8ok(("Заработано"):sub(1, 3)), "a Cyrillic letter cut")
+  truthy(not utf8ok("\128abc"), "a stray continuation byte")
+  truthy(not utf8ok("\192\175"), "an overlong slash")
+end)
+
+local LANG_CODES = {}
+for code in pairs(load_addon({}, "Coffer/Locale.lua").Locale.COLUMNS) do LANG_CODES[#LANG_CODES + 1] = code end
+table.sort(LANG_CODES)
+
+local RANGES = { "session", "today", "week", "all" }
+
+-- Every text the screens show in language `code`, in one list.
+local function drawAll(code)
+  local texts = {}
+  local function keep(list) for _, t in ipairs(list) do texts[#texts + 1] = t end end
+  local function inUse(ns) eq(ns.Locale.Code(), code, "the column in use") end
+
+  -- the window: Earned, Spent and History on every range for both pickers, an open session and dates
+  -- opened from Records, the hovers, the line under the cards and the minimap button
+  openMarked(function(o)
+    inUse(o.ns)
+    local UI, f, tip = o.UI, o.f, o.tip
+    local seen = { set = {} }
+    for _, who in ipairs({ "me", "all" }) do
+      UI.state.who = who
+      for _, tab in ipairs({ "earned", "spent", "history" }) do
+        for _, range in ipairs(RANGES) do
+          UI.state.tab, UI.state.range, UI.state.sessionID, UI.state.at = tab, range, nil, nil
+          expandAll(UI)
+          UI.Refresh()
+          harvest(seen)
+          hoverRows(f)
+        end
+      end
+    end
+    local past
+    for id in pairs(o.d.sessions) do if not past or id < past then past = id end end
+    o.d.sessions[past].name = "Herb loop"
+    UI.state.who = "me"
+    UI.OpenSession(past, "history")
+    harvest(seen)
+    hoverRows(f)
+    UI.OpenDates("week", 1700000000, "Best week", "records")
+    harvest(seen)
+    keep(seen)
+    keep(tip.lines)
+    keep({ UI.Footer(fakeView("all")) })
+    keep({ select(2, UI.Footer(fakeView("all"))) })
+    keep({ UI.SubLine(fakeView("all")) })
+    local made = {}
+    local libs = {
+      ["LibDataBroker-1.1"] = { NewDataObject = function(_, name, obj) made[name] = obj; return obj end },
+      ["LibDBIcon-1.0"] = { Register = function() end, Hide = function() end, Show = function() end },
+    }
+    local old = _G.LibStub
+    _G.LibStub = function(name) return libs[name] end
+    local ok, err = pcall(function()
+      UI.SetupMinimap()
+      tip.lines = {}
+      made.Coffer.OnTooltipShow(tip)
+      keep(tip.lines)
+    end)
+    _G.LibStub = old
+    if not ok then error(err, 0) end
+  end, nil, false, code)
+
+  -- the other tabs, each on its own data, every range and picker, with what each one opens
+  local tabs = { { "log", logData }, { "sales", salesData }, { "wealth", wealthData }, { "records", recordsData },
+                 { "board", boardData } }
+  for _, t in ipairs(tabs) do
+    tabWorld(t[2], function(o)
+      inUse(o.ns)
+      local UI, f = o.UI, o.f
+      local seen = { set = {} }
+      local function each()
+        for _, who in ipairs({ "me", "all" }) do
+          for _, range in ipairs(RANGES) do
+            show(o, t[1], range, who)
+            if t[1] == "sales" then
+              UI.state.expanded = {}
+              for _, item in ipairs({ 765, 2589, 4313, 0 }) do UI.state.expanded["sale:" .. item] = true end
+              UI.Refresh()
+            end
+            harvest(seen)
+            hoverAll(f)
+            if t[1] == "wealth" then
+              if f.sub and f.sub.GetText then seen[#seen + 1] = f.sub:GetText() end
+              for _, b in ipairs(f.panels.wealth.bars or {}) do
+                if b:IsShown() then b.scripts.OnEnter(b) end
+              end
+            end
+          end
+        end
+      end
+      if t[1] == "sales" then
+        for _, sort in ipairs({ false, "date" }) do
+          o.d.ui = o.d.ui or {}
+          o.d.ui.salesSort = sort or nil
+          each()
+        end
+      elseif t[1] == "board" then
+        local Comm = o.ns.Comm
+        local was = { Comm.CanShare, Comm.Sharing, Comm.Route }
+        for _, c in ipairs({ { can = false }, { can = true, sharing = false }, { can = true, sharing = true, routes = {} },
+                             { can = true, sharing = true, routes = { guild = true } },
+                             { can = true, sharing = true, routes = { friends = true } },
+                             { can = true, sharing = true, routes = { guild = true, friends = true, bnet = true } } }) do
+          Comm.CanShare = function() return c.can end
+          Comm.Sharing = function() return c.sharing end
+          Comm.Route = function(kind) return c.routes and c.routes[kind] end
+          show(o, "board", "all", "all")
+          harvest(seen)
+          hoverAll(f)
+        end
+        Comm.CanShare, Comm.Sharing, Comm.Route = was[1], was[2], was[3]
+        -- the activity picker and a player's menu, then every activity
+        show(o, "board", "all", "all")
+        for _, r in ipairs(rowsOf(f)) do
+          if r.line.click and not r.line.menu then r.scripts.OnMouseUp(r); harvest(seen) end
+        end
+        for _, r in ipairs(rowsOf(f)) do
+          if r.line.menu and r.line.text:find("Bob", 1, true) then r.scripts.OnMouseUp(r, "RightButton"); harvest(seen) end
+        end
+        for _, key in ipairs({ "mining", "skinning", "fishing", "mob" }) do
+          o.d.ui = o.d.ui or {}
+          o.d.ui.boardActivity = key
+          each()
+        end
+      else
+        each()
+      end
+      if t[1] == "log" then
+        -- the chooser, on every entry that has one (not the "show more" line)
+        show(o, "log", "all", "all")
+        local more = o.ns.L("Show {n} more", { n = 200 })
+        local opened = 0
+        for _, r in ipairs(rowsOf(f)) do
+          if r.line.click and opened < 40 and r.line.text ~= more then
+            r.scripts.OnMouseUp(r)
+            harvest(seen)
+            opened = opened + 1
+          end
+        end
+        truthy(opened > 10, "choosers opened: " .. opened)
+      end
+      keep(seen)
+      keep(o.tip.lines)
+    end, { locale = code })
+  end
+
+  -- the settings page, both sharing states, the separator menu, the reset popup and its chat lines
+  local xml = { GetTemplateInfo = function(n) if n == "WowStyle1DropdownTemplate" then return {} end end }
+  local dialogs = {}
+  settingsWorld({ C_XMLUtil = xml, LARGE_NUMBER_SEPARATOR = ",", StaticPopupDialogs = dialogs,
+                  StaticPopup_Show = function() end }, function(w)
+    inUse(w.ns)
+    local O, Comm = w.ns.Options, w.ns.Comm
+    local was = { Comm.CanShare, Comm.Sharing, Comm.Route, w.ns.Share.HiddenCount }
+    O.panel:Show()
+    for _, c in ipairs({ { can = false, n = 0 }, { can = true, n = 3 } }) do
+      Comm.CanShare = function() return c.can end
+      Comm.Sharing = function() return true end
+      Comm.Route = function() return true end
+      w.ns.Share.HiddenCount = function() return c.n end
+      O.RefreshPanel()
+      keep({ S.texts() })
+    end
+    Comm.CanShare, Comm.Sharing, Comm.Route, w.ns.Share.HiddenCount = was[1], was[2], was[3], was[4]
+    local radios = radioTexts(O)
+    eq(#radios, 6)
+    keep(radios)
+    O.ConfirmDelete("Old-Realm")
+    local dlg = dialogs.COFFER_DELETE_CHARACTER
+    keep({ dlg.text, dlg.button1, dlg.button2 })
+    -- the game fills the popup's one %s with the name
+    local ok, filled = pcall(string.format, dlg.text, "Old-Realm")
+    truthy(ok and filled:find("Old-Realm", 1, true), "the popup names the character: " .. tostring(filled))
+    keep({ filled })
+  end, code)
+  settingsWorld({}, function(w)
+    local O = w.ns.Options
+    O.panel:Show()
+    keep({ O.dropdown.text })
+    O.dropdown.scripts.OnClick(O.dropdown)
+    keep({ S.texts(), O.dropdown.text })
+  end, code)
+  settingsWorld({ InCombatLockdown = function() return true end }, function(sw)
+    local lines = {}
+    sw.api.DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) lines[#lines + 1] = m end }
+    sw.ns.Options.Open()
+    sw.ns.Options.mode = nil
+    _G.InCombatLockdown = function() return false end
+    sw.ns.Options.Open()
+    eq(#lines, 2)
+    keep(lines)
+  end, code)
+
+  -- chat: the login note, /coffer help and every command's answers, and the auction-sold lines
+  local w, said = chatWorld(code)
+  inUse(w.ns)
+  local E = w.ns.Events
+  for _, cmd in ipairs({ "help", "bogus", "alt add twinky", "alt add", "alt remove Twinky", "alt remove",
+                         "alt remove Nobody", "alt add Foo-Argent Dawn", "alt list", "reset ui", "minimap", "bug",
+                         "settings", "lang deDE", "lang", "lang xxXX", "probe", "probe" }) do
+    E.Slash(cmd)
+  end
+  w:db().settings.langNote = nil
+  E.LangNote()
+  for k in pairs(w:db().alts) do w:db().alts[k] = nil end
+  E.Slash("alt list")
+  keep(said)
+  keep(soldLines(chatWorld(code)))
+  return texts
+end
+
+for _, code in ipairs(LANG_CODES) do
+  test("every language draws: " .. code, function()
+    local texts = drawAll(code)
+    truthy(#texts > 300, "the run drew text: " .. #texts)
+    for _, text in ipairs(texts) do
+      truthy(utf8ok(text), code .. " shows text that is not whole UTF-8: " .. text)
+    end
+  end)
+end
+
+-- With a language's real rows: every button along the top and every range tab is at least as wide as
+-- its label plus padding, the run name's label stays clear of its box, and the window's narrowest
+-- width holds both top rows (the ranges and the picker; Back, the name and Save name).
+local function fitted(code)
+  S.withFrameApi(function()
+    local w = new_world({ money = 1000, locale = code })
+    w.api.DEFAULT_CHAT_FRAME = { AddMessage = function() end }
+    w:login()
+    load_addon(w.ns, "Coffer/Query.lua")
+    load_addon(w.ns, "Coffer/UI.lua")
+    eq(w.ns.Locale.Code(), code)
+    local UI = w.ns.UI
+    UI.Toggle()
+    local f = UI.frame
+    local function holds(b, pad, what)
+      local need = b:GetTextWidth() + pad
+      truthy(b:GetWidth() >= need, what .. " (" .. tostring(b:GetText()) .. ") is " .. b:GetWidth() .. " wide, needs " .. need)
+    end
+    for i, b in ipairs(f.tabs) do holds(b, 24, "range tab " .. i) end
+    holds(f.back, 24, "Back")
+    holds(f.saveName, 24, "Save name")
+    holds(f.report, 12, "Report a problem")
+    for _, who in ipairs({ "me", "all" }) do
+      UI.state.who = who
+      UI.Refresh()
+      holds(f.who, 24, "the character picker")
+    end
+    local labelEnd = f.runLabel.anchor.x + f.runLabel:GetStringWidth() + 8
+    truthy(f.runName.anchor.x >= labelEnd, "the name box starts at " .. f.runName.anchor.x .. ", its label ends at " .. labelEnd)
+    local last = f.tabs[#f.tabs]
+    local ranges = last.anchor.x + last:GetWidth() + 8 + f.who:GetWidth() + 14
+    local named = f.runName.anchor.x + f.runName:GetWidth() + 8 + f.saveName:GetWidth() + 14
+    local min = UI.MinWidth(f)
+    truthy(min >= ranges, "the minimum " .. min .. " holds the ranges and the picker, " .. ranges)
+    truthy(min >= named, "the minimum " .. min .. " holds Back, the name and Save name, " .. named)
+    truthy(f:GetWidth() >= min, "the window " .. f:GetWidth() .. " is at least its minimum " .. min)
+  end)
+end
+
+for _, code in ipairs({ "deDE", "ruRU" }) do
+  test("width: in " .. code .. " every top button and range tab holds its label, and so does the window's minimum", function()
+    fitted(code)
+  end)
+end
+
+-- Sharing sends codes, not words: the payload built with German active is the same bytes as with no column.
+test("sharing: the payload with deDE active is byte-identical to the English one", function()
+  local bob = bobFarms("deDE")
+  local ns, d, now, key = bob.ns, bob:db(), bob.api.time(), bob:key()
+  eq(ns.Locale.Code(), "deDE")
+  local de = ns.Share.Encode(ns.Share.Payload(d, now, key))
+  ns.Locale.Use(nil)
+  local en = ns.Share.Encode(ns.Share.Payload(d, now, key))
+  ns.Locale.Use("deDE")
+  eq(de, en)
+  local p = ns.Share.Decode(en)
+  truthy(p and p.chars and next(p.chars), "the payload carries the characters")
 end)

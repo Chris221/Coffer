@@ -1211,9 +1211,10 @@ test("frame: Best week's dates read as a span, and a translated layout can reord
     truthy(plain(recordLine(UI, "Best week")):find("Nov 14-20", 1, true), plain(recordLine(UI, "Best week")))
     local layout = "%d.-{to}. %b"
     w.ns.Locale.add("%b %d-{to}", layout, layout, layout, layout, layout, layout, layout, layout, layout)
-    -- the row label stays English, so the line is found by it
-    local best = "Best week"
-    w.ns.Locale.add(best, best, best, best, best, best, best, best, best, best)
+    -- the row label and the month stay English, so the line is found by it and reads as asserted
+    for _, key in ipairs({ "Best week", "Nov" }) do
+      w.ns.Locale.add(key, key, key, key, key, key, key, key, key, key)
+    end
     w.ns.Locale.Use("deDE")
     UI.Refresh()
     local text = plain(recordLine(UI, "Best week"))
