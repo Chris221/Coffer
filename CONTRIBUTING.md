@@ -25,6 +25,8 @@ Every line a player sees goes through `ns.L` (`ns.Ln` for a count). The key is t
 
 These stay English, not through `L`: the probe's lines, the bug report's contents, `/coffer board check | echo | fake` and their output, slash command words, and anything saved or sent to another player.
 
+A translation is one row in `Coffer/Locale.lua`: `add(english, de, fr, es, pt, it, ru, ko, zhCN, zhTW)`, nine values in the order of `Locale.COLUMNS`. Each keeps exactly the English line's `{blanks}`, `%` codes and `|` codes (it may move them). To see a language in game, type `/coffer lang <code>` (for example `deDE`) and then `/reload`; `/coffer lang` alone goes back to the game's own language. The command is left out of `/coffer help`.
+
 ## Release
 
 1. On a `release/<version>` branch, bump `## Version:` in `Coffer/Coffer.toc` and in `package.json`, and add a `### Changes in <version>` section to `CHANGELOG.md`. Open a pull request and merge it to `main`.

@@ -829,9 +829,13 @@ test("marked: chat", function()
   local E, realUI = w.ns.Events, w.ns.UI
   for _, cmd in ipairs({ "help", "bogus", "alt add twinky", "alt add", "alt remove Twinky", "alt remove",
                          "alt remove Nobody", "alt add Foo-Argent Dawn", "alt list", "reset", "reset ui",
-                         "minimap", "bug", "settings" }) do
+                         "minimap", "bug", "settings", "lang deDE", "lang", "lang xxXX" }) do
     E.Slash(cmd)
   end
+  w:db().settings.langNote = nil
+  w.ns.Locale.Use("deDE")
+  E.LangNote()
+  w.ns.Locale.Use(nil)
   -- the minimap button: shown, hidden, and a client without one
   w.ns.UI = { ToggleMinimapButton = function() return true end }
   E.Slash("minimap")
@@ -846,7 +850,11 @@ test("marked: chat", function()
                           "«Coffer: the minimap button is not available.»", "«Coffer: minimap button shown.»",
                           "«Coffer: minimap button hidden.»", "«Coffer: settings aren't available on this client.»",
                           "«Coffer: to report a problem, install or update Snag. It makes a report to paste at bugs.chrissiena.com.»",
-                          "«Coffer: 0 alt(s): «none»»" }) do
+                          "«Coffer: 0 alt(s): «none»»",
+                          "«Coffer: text language set to deDE. Type /reload to see it.»",
+                          "«Coffer: text language back to the game's own. Type /reload to see it.»",
+                          "«Coffer: unknown language code xxXX. Codes: deDE, enGB, enUS, esES, esMX, frFR, itIT, koKR, ptBR, ruRU, zhCN, zhTW.»",
+                          "«|cffffd100Coffer|r was written in English, and its translations are new. If any wording reads wrong, please report it with the window's «Report a problem» button or /coffer bug.»" }) do
     truthy(text:find(want, 1, true), "chat says " .. want .. " in " .. text)
   end
   truthy(text:find("«Coffer: usage {cmd}", 1, true) == nil, "no blank left unfilled")

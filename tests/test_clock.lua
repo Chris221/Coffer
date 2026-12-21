@@ -30,6 +30,25 @@ test("clock: a 12-hour clock reads 9:05 PM, 12:30 AM and noon as 12 PM", functio
   ns.clock.twelve = false
 end)
 
+test("clock: the 12-hour layout is a language line, with AM and PM from rows", function()
+  local L = ns.Locale
+  L.add("{hour}:%M {ampm}", "a", "b", "c", "d", "e", "f", "g", "{ampm} {hour}:%M", "i")
+  L.add("AM", "a", "b", "c", "d", "e", "f", "g", "上午", "i")
+  L.add("PM", "a", "b", "c", "d", "e", "f", "g", "下午", "i")
+  ns.clock.twelve = true
+  L.Use("zhCN")
+  local ok, err = pcall(function()
+    eq(ns.Date("%H:%M", at(21, 5)), "下午 9:05")
+    eq(ns.Date("%H:00", at(9, 0)), "9 上午")
+  end)
+  L.Use(nil)
+  ns.clock.twelve = false
+  -- the rows are shared with the tests below: take them out again
+  for _, k in ipairs({ "{hour}:%M {ampm}", "AM", "PM" }) do L.Rows()[k] = nil end
+  if not ok then error(err, 0) end
+  eq(ns.Date("%H:%M", at(21, 5)), os.date("%H:%M", at(21, 5)))
+end)
+
 test("clock: the realm's offset from its calendar time, else its hour and minute, to 15 minutes", function()
   -- The realm's calendar says 13:00 at 10:00 here: three hours ahead.
   local cal = { GetCurrentCalendarTime = function()

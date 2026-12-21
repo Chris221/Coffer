@@ -668,3 +668,129 @@ test("ui: the item tooltip lists prices, the last craft and what is still listed
   })
   eq(#UI.ItemTip({ kind = "item", itemID = 9, n = 2 }, {}, nil, nameOf), 0)
 end)
+
+-- /coffer lang: a hidden preview of another language. It saves a code; a reload shows it.
+local LANG_CODES = "deDE, enGB, enUS, esES, esMX, frFR, itIT, koKR, ptBR, ruRU, zhCN, zhTW"
+
+local function reload(w, opts)
+  local w2 = new_world(opts)
+  w2.api.CofferDB = w:db()
+  return w2
+end
+
+test("slash: lang saves the code and shows it after a reload, before the settings page is built", function()
+  local w, said = slashWorld()
+  w.ns.Locale.add("Show minimap button", "Minikartenknopf zeigen", "b", "c", "d", "e", "f", "g", "h", "i")
+  w.ns.Events.Slash("lang dede")
+  eq(w:db().settings.lang, "deDE")
+  eq(said[#said], "Coffer: text language set to deDE. Type /reload to see it.")
+  eq(w.ns.L("Show minimap button"), "Show minimap button", "English until a reload")
+  local w2 = reload(w)
+  w2.api.DEFAULT_CHAT_FRAME = { AddMessage = function() end }
+  w2.ns.Locale.add("Show minimap button", "Minikartenknopf zeigen", "b", "c", "d", "e", "f", "g", "h", "i")
+  local seen
+  w2.ns.Options = { Setup = function() seen = w2.ns.Locale.Code() end }
+  w2:login(false)
+  eq(seen, "deDE", "the column is set before Options.Setup")
+  eq(w2.ns.L("Show minimap button"), "Minikartenknopf zeigen")
+end)
+
+test("slash: lang alone goes back to the game's own language", function()
+  local w, said = slashWorld()
+  w.ns.Events.Slash("lang ruRU")
+  w.ns.Events.Slash("lang")
+  eq(w:db().settings.lang, nil)
+  eq(said[#said], "Coffer: text language back to the game's own. Type /reload to see it.")
+  local w2 = reload(w, { locale = "frFR" })
+  w2.api.DEFAULT_CHAT_FRAME = { AddMessage = function() end }
+  w2:login(false)
+  eq(w2.ns.Locale.Code(), "frFR")
+end)
+
+test("slash: lang with an unknown code saves nothing and lists the codes", function()
+  local w, said = slashWorld()
+  w.ns.Events.Slash("lang xxXX")
+  eq(w:db().settings.lang, nil)
+  eq(said[#said], "Coffer: unknown language code xxXX. Codes: " .. LANG_CODES .. ".")
+end)
+
+test("slash: a saved language code Coffer does not know reads English", function()
+  local w = new_world({ db = { settings = { lang = "xxXX" } } })
+  w:login()
+  eq(w.ns.Locale.Code(), nil)
+  eq(w.ns.L("AM"), "AM")
+end)
+
+test("slash: lang enUS on a German client reads English after a reload", function()
+  local w = new_world({ locale = "deDE" })
+  w.api.DEFAULT_CHAT_FRAME = { AddMessage = function() end }
+  w:login()
+  eq(w.ns.Locale.Code(), "deDE")
+  w.ns.Events.Slash("lang enUS")
+  eq(w:db().settings.lang, "enUS")
+  local w2 = reload(w, { locale = "deDE" })
+  w2:login(false)
+  eq(w2.ns.Locale.Code(), nil)
+end)
+
+test("slash: the help text does not mention lang", function()
+  local w, said = slashWorld()
+  w.ns.Events.Slash("help")
+  truthy(not joined(said):find("lang", 1, true), "help mentions lang")
+end)
+
+-- The one-time note on a translated client.
+local function noteWorld(opts, saved)
+  local w = new_world(opts)
+  if saved then w.api.CofferDB = saved end
+  local said = {}
+  w.api.DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) said[#said + 1] = m end }
+  return w, said
+end
+
+local function noteCount(said)
+  local n = 0
+  for _, m in ipairs(said) do if m:find("its translations are new", 1, true) then n = n + 1 end end
+  return n
+end
+
+test("note: said once on a translated client, then never again", function()
+  local w, said = noteWorld({ locale = "deDE" })
+  w:login()
+  eq(noteCount(said), 1)
+  eq(said[#said], "|cffffd100Coffer|r was written in English, and its translations are new. If any wording reads wrong, please report it with the window's Report a problem button or /coffer bug.")
+  eq(w:db().settings.langNote, true)
+  w:login(false)
+  eq(noteCount(said), 1)
+  local w2, said2 = noteWorld({ locale = "deDE" }, w:db())
+  w2:login(false)
+  eq(noteCount(said2), 0)
+end)
+
+test("note: never said on an English client, and the flag stays unset", function()
+  local w, said = noteWorld({ locale = "enGB" })
+  w:login()
+  eq(noteCount(said), 0)
+  eq(w:db().settings.langNote, nil)
+end)
+
+test("note: the preview on an English client says it once", function()
+  local w, said = noteWorld({ db = { settings = { lang = "deDE" } } })
+  w:login()
+  eq(noteCount(said), 1)
+  w:login(false)
+  eq(noteCount(said), 1)
+end)
+
+test("note: waits out combat, then is said once at PLAYER_REGEN_ENABLED", function()
+  local w, said = noteWorld({ locale = "koKR" })
+  w.inCombat = true
+  w:login()
+  eq(noteCount(said), 0)
+  eq(w:db().settings.langNote, nil)
+  w.inCombat = false
+  w:fire("PLAYER_REGEN_ENABLED")
+  eq(noteCount(said), 1)
+  w:fire("PLAYER_REGEN_ENABLED")
+  eq(noteCount(said), 1)
+end)

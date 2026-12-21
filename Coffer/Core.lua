@@ -65,8 +65,12 @@ function ns.Date(fmt, t, localClock)
   if ns.clock.twelve and fmt:find("%H", 1, true) then
     local h = tonumber(d("%H", t))
     local h12, ampm = tostring(h % 12 == 0 and 12 or h % 12), plain(h < 12 and ns.L("AM") or ns.L("PM"))
-    fmt = fmt:gsub("%%H:00", function() return h12 .. " " .. ampm end)
-      :gsub("%%H:%%M", function() return h12 .. ":%M " .. ampm end):gsub("%%H", function() return h12 end)
+    local function layout(hasMinutes)
+      local values = { hour = h12, ampm = ampm }
+      return hasMinutes and ns.L("{hour}:%M {ampm}", values) or ns.L("{hour} {ampm}", values)
+    end
+    fmt = fmt:gsub("%%H:00", function() return layout(false) end)
+      :gsub("%%H:%%M", function() return layout(true) end):gsub("%%H", function() return h12 end)
   end
   if fmt:find("%b", 1, true) then
     fmt = fmt:gsub("%%(.)", function(c)
