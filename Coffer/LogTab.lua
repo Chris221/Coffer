@@ -5,6 +5,7 @@ local _, ns = ...
 -- choices. The window's own code stays in UI.lua; this file adds a tab to it.
 
 local UI, Labels, Log = ns.UI, ns.Labels, ns.Log
+local L = ns.L
 
 local PAGE = 200
 local WHITE = "|cffffffff"
@@ -14,14 +15,19 @@ local function dateOf(fmt, t)
   return ns.Date(fmt, t)  -- the clock chosen in settings
 end
 
+-- A date with no time of day, on this computer's calendar: never moved by the realm clock.
+local function localDate(fmt, t)
+  return ns.Date(fmt, t, true)
+end
+
 local function itemName(id)
   return (UI.ItemText(id))
 end
 
 -- What a key of Log.Targets reads as.
 local function keyLabel(key)
-  if key == "transfer" then return "Transfer" end
-  if key == "income" then return "Other income" end
+  if key == "transfer" then return L("Transfer") end
+  if key == "income" then return L("Other income") end
   if key:sub(1, 6) == "spent:" then return Labels.Spent(key:sub(7)) end
   if key:sub(-1) == "*" then return Labels.Origin(key:sub(1, -2), true) end
   return Labels.Origin(key)
@@ -57,38 +63,40 @@ local function pickup(db, ev)
     if day and #day == 8 then
       local t = (_G.time or os.time)({ year = tonumber(day:sub(1, 4)), month = tonumber(day:sub(5, 6)),
                                        day = tonumber(day:sub(7, 8)), hour = 12 })
-      where = (_G.date or os.date)("%b %d %Y", t)  -- a local date, not a time: never on the realm clock
+      where = localDate(L("%b %d %Y"), t)  -- a local date, not a time: never on the realm clock
     end
   end
-  return "Picked up in " .. (where or "an earlier session") .. (ev.c and (" on " .. ev.c) or "")
-    .. (type(ev.z) == "number" and (", in " .. UI.ZoneName(ev.z)) or "")
+  return L("Picked up in {where}", { where = where or L("an earlier session") })
+    .. (ev.c and L(" on {character}", { character = ev.c }) or "")
+    .. (type(ev.z) == "number" and L(", in {zone}", { zone = UI.ZoneName(ev.z) }) or "")
     .. (type(ev.m) == "number" and db.mobs and db.mobs[ev.m] and db.mobs[ev.m].name
-        and (", from " .. db.mobs[ev.m].name) or "")
+        and L(", from {mob}", { mob = db.mobs[ev.m].name }) or "")
 end
 
 local function tip(db, ev, fixable)
   return function(tooltip)
-    tooltip:SetText(dateOf("%b %d %Y %H:%M", ev.t))
+    tooltip:SetText(dateOf(L("%b %d %Y %H:%M"), ev.t))
     if ev.coins then
-      tooltip:AddLine(ev.coins .. " coins, " .. dateOf("%H:%M", ev.t) .. " - " .. dateOf("%H:%M", ev.tLast or ev.t),
-        1, 1, 1)
+      tooltip:AddLine(L("{n} coins, {from} - {to}", { n = ev.coins, from = dateOf("%H:%M", ev.t),
+        to = dateOf("%H:%M", ev.tLast or ev.t) }), 1, 1, 1)
     end
     if ev.item and ev.d > 0 and (ev.cat == "vendor" or ev.cat == "ah") then
       if ev.s then
         tooltip:AddLine(pickup(db, ev), 1, 1, 1)
       else
-        tooltip:AddLine("Coffer didn't see where these came from", 0.7, 0.7, 0.7, true)
+        tooltip:AddLine(L("Coffer didn't see where these came from"), 0.7, 0.7, 0.7, true)
       end
     end
-    if ev.est then tooltip:AddLine("Coffer guessed this activity from the item's type", 0.7, 0.7, 0.7, true) end
+    if ev.est then tooltip:AddLine(L("Coffer guessed this activity from the item's type"), 0.7, 0.7, 0.7, true) end
     if ev.cost then
-      tooltip:AddLine("Cost " .. UI.Coin(ev.cost) .. ", profit " .. signed(ev.profit or (ev.d - ev.cost)), 1, 1, 1)
+      tooltip:AddLine(L("Cost {cost}, profit {profit}", { cost = UI.Coin(ev.cost),
+        profit = signed(ev.profit or (ev.d - ev.cost)) }), 1, 1, 1)
     end
     if ev.fx then
-      tooltip:AddLine("You moved this from " .. keyLabel(Log.OriginalKey(ev)) .. ". Pick that again to undo.",
-        0.4, 0.8, 1, true)
+      tooltip:AddLine(L("You moved this from {where}. Pick that again to undo.",
+        { where = keyLabel(Log.OriginalKey(ev)) }), 0.4, 0.8, 1, true)
     end
-    if fixable then tooltip:AddLine("Click to file it elsewhere.", 0.5, 0.8, 1) end
+    if fixable then tooltip:AddLine(L("Click to file it elsewhere."), 0.5, 0.8, 1) end
   end
 end
 
@@ -185,7 +193,7 @@ function UI.OpenFixMenu(ev, row)
   local items = {}
   for i, key in ipairs(keys) do
     local text = keyLabel(key)
-    if key == original then text = text .. " (Coffer's)" end
+    if key == original then text = L("{label} (Coffer's)", { label = text }) end
     items[i] = { text = text, current = key == current, pick = function() Log.Fix(ns.Events.db(), ev, key) end }
   end
   UI.OpenMenu(row, Log.Text(ev, itemName), items)
@@ -199,7 +207,7 @@ local function lines(ctx)
   local out = {}
   for i = 1, math.min(#entries, limit) do
     local ev = entries[i]
-    local text = GREY .. dateOf(day and "%H:%M" or "%b %d %H:%M", ev.t) .. "|r"
+    local text = GREY .. (day and dateOf("%H:%M", ev.t) or dateOf(L("%b %d %H:%M"), ev.t)) .. "|r"
     if ev.fx then text = text .. " " .. BLUE .. "*|r" end
     text = text .. "  " .. Log.Text(ev, itemName)
     if ctx.char == nil then
@@ -214,7 +222,7 @@ local function lines(ctx)
     out[#out + 1] = line
   end
   if #entries > limit then
-    out[#out + 1] = { kind = "row", text = "Show " .. PAGE .. " more", click = function()
+    out[#out + 1] = { kind = "row", text = L("Show {n} more", { n = PAGE }), click = function()
       state.logLimit = limit + PAGE
       UI.Refresh()
     end }
@@ -222,4 +230,5 @@ local function lines(ctx)
   return out
 end
 
-UI.AddTab({ key = "log", label = "Log", empty = "No gold changes in this range.", lines = lines })
+UI.AddTab({ key = "log", label = function() return L("Log") end,
+            empty = function() return L("No gold changes in this range.") end, lines = lines })

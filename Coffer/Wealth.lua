@@ -6,6 +6,8 @@ local _, ns = ...
 local Wealth = {}
 ns.Wealth = Wealth
 
+local L = ns.L
+
 -- Saves the warband bank's balance for the date of t. Only a number of copper (0 or more) counts; the
 -- table is made on the first reading, so clients with no warband bank keep none. A later reading of
 -- the same date replaces the earlier one.
@@ -168,7 +170,11 @@ local function timeFn()
   return (type(time) == "function") and time or os.time
 end
 
-local DAY_FORMAT = "%b %d"
+-- A date with no time of day, on this computer's calendar: never moved by the realm clock. The
+-- layout is looked up when the date is made, so it follows the game's language.
+local function dayText(t)
+  return ns.Date(L("%b %d"), t, true)
+end
 
 -- The start of the hour that t falls in.
 local function hourStart(t)
@@ -205,12 +211,12 @@ local function logByDate(db, first, stop)
 end
 
 -- One point for the date: its end-of-day gold.
-local function datePoint(m, day, t, title)
+local function datePoint(m, day, t, weekly)
   local total, by = m.gold(day)
   if not total then return nil end
   local wb = m.warband(day)
-  local label = dateFn()(DAY_FORMAT, t)
-  return { label = label, title = title and (title .. label) or label, chars = total, warband = wb,
+  local label = dayText(t)
+  return { label = label, title = weekly and L("Week to {date}", { date = label }) or label, chars = total, warband = wb,
            total = total + (wb or 0), byChar = by }
 end
 
@@ -236,7 +242,8 @@ local function hourPoint(m, log, h, stop)
   local wb = m.warband(day, wbAfter)
   -- On a realm clock a half or quarter hour away, an hour starts at :30 or :45 there.
   local hm = (ns.clock.realm and ns.RealmOffset((timeFn())()) % 3600 ~= 0) and "%H:%M" or "%H:00"
-  return { label = ns.Date(hm, h), title = ns.Date(DAY_FORMAT .. " " .. hm, h), chars = total, warband = wb,
+  local title = hm == "%H:%M" and ns.Date(L("%b %d %H:%M"), h) or ns.Date(L("%b %d %H:00"), h)
+  return { label = ns.Date(hm, h), title = title, chars = total, warband = wb,
            total = total + (wb or 0), byChar = byChar }
 end
 
@@ -345,7 +352,7 @@ function Wealth.Series(db, opts)
   else
     local plan, from = datePlan(m, range, now)
     for _, p in ipairs(plan) do
-      local pt = p.day <= today and datePoint(m, p.day, p.t, p.weekly and "Week to " or nil)
+      local pt = p.day <= today and datePoint(m, p.day, p.t, p.weekly)
       if pt then points[#points + 1] = pt end
     end
     local chars = from and m.before(from)
@@ -382,8 +389,13 @@ end
 function Wealth.SubText(series)
   local Money = ns.Format.Money
   local change = series.change or 0
-  local parts = { (series.ended and "End " or "Now ") .. Money(series.total or 0) }
-  if series.hasWarband and series.warband then parts[#parts + 1] = "warband " .. Money(series.warband) end
-  parts[#parts + 1] = (change >= 0 and "+" or "-") .. Money(math.abs(change)) .. " this period"
-  return table.concat(parts, " · ")
+  local total = Money(series.total or 0)
+  local parts = { series.ended and L("End {money}", { money = total }) or L("Now {money}", { money = total }) }
+  if series.hasWarband and series.warband then
+    parts[#parts + 1] = L("warband {money}", { money = Money(series.warband) })
+  end
+  local moved = Money(math.abs(change))
+  parts[#parts + 1] = change >= 0 and L("+{money} this period", { money = moved })
+                                    or L("-{money} this period", { money = moved })
+  return table.concat(parts, L(" · "))
 end

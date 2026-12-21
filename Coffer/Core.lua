@@ -55,15 +55,30 @@ function ns.RealmOffset(now)
 end
 
 -- date(fmt, t) for times shown to the player: on the realm's clock when that is chosen, and on a
--- 12-hour clock %H:%M reads "9:05 PM" and %H:00 "9 PM".
-function ns.Date(fmt, t)
+-- 12-hour clock %H:%M reads "9:05 PM" and %H:00 "9 PM". With localClock true the realm's offset is
+-- skipped, for a calendar date that is not a time of day.
+function ns.Date(fmt, t, localClock)
   local d, now = date or os.date, (time or os.time)()
   t = t or now
-  if ns.clock.realm then t = t + ns.RealmOffset(now) end
+  if ns.clock.realm and not localClock then t = t + ns.RealmOffset(now) end
+  local function plain(s) return (s:gsub("%%", "%%%%")) end
   if ns.clock.twelve and fmt:find("%H", 1, true) then
     local h = tonumber(d("%H", t))
-    local h12, ampm = tostring(h % 12 == 0 and 12 or h % 12), h < 12 and "AM" or "PM"
-    fmt = fmt:gsub("%%H:00", h12 .. " " .. ampm):gsub("%%H:%%M", h12 .. ":%%M " .. ampm):gsub("%%H", h12)
+    local h12, ampm = tostring(h % 12 == 0 and 12 or h % 12), plain(h < 12 and ns.L("AM") or ns.L("PM"))
+    fmt = fmt:gsub("%%H:00", function() return h12 .. " " .. ampm end)
+      :gsub("%%H:%%M", function() return h12 .. ":%M " .. ampm end):gsub("%%H", function() return h12 end)
+  end
+  if fmt:find("%b", 1, true) then
+    fmt = fmt:gsub("%%(.)", function(c)
+      if c ~= "b" then return nil end
+      local months = {
+        function() return ns.L("Jan") end, function() return ns.L("Feb") end, function() return ns.L("Mar") end,
+        function() return ns.L("Apr") end, function() return ns.L("May") end, function() return ns.L("Jun") end,
+        function() return ns.L("Jul") end, function() return ns.L("Aug") end, function() return ns.L("Sep") end,
+        function() return ns.L("Oct") end, function() return ns.L("Nov") end, function() return ns.L("Dec") end }
+      local month = months[tonumber(d("%m", t))]
+      return plain(month and month() or d("%b", t))
+    end)
   end
   return d(fmt, t)
 end
@@ -71,14 +86,13 @@ end
 -- A session's start as shown: "Dec 19 9:05 PM", on the clock chosen. (startLabel is the old saved
 -- text, for a session with no start.)
 function ns.StartText(s)
-  if s.start then return ns.Date("%b %d %H:%M", s.start) end
+  if s.start then return ns.Date(ns.L("%b %d %H:%M"), s.start) end
   return s.startLabel or ""
 end
 
 function ns.StampSession(s)
   if not s.start then return end
   s.startDay = s.startDay or ns.DayKey(s.start)
-  s.startLabel = s.startLabel or (date or os.date)("%b %d %H:%M", s.start)
 end
 
 -- Fill a saved-variables table with defaults, keeping anything already there.

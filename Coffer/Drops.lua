@@ -14,7 +14,7 @@ Drops.MAX_PLACES = 5  -- places kept per mob per item
 Drops.TIP_MOBS = 3    -- mob lines in the hover
 Drops.GRACE = 3600    -- s: an entry newer than this is not evicted while an older one exists
 
-local UNKNOWN = "Unknown mob"
+local L = ns.L
 
 -- The npc id inside a creature's GUID (its 6th field), or nil for anything else.
 function Drops.NpcOf(guid)
@@ -125,7 +125,7 @@ local function placeText(w, zoneName)
   local zname = zoneName(tonumber(zone)) or ""
   if area == "" or area == zname then return zname end
   if zname == "" then return area end
-  return zname .. ", " .. area
+  return L("{zone}, {area}", { zone = zname, area = area })
 end
 
 -- The hover lines for an item: a heading, the top mobs and "and N more". Empty with no record.
@@ -141,17 +141,18 @@ function Drops.TipLines(db, itemID, zoneName)
     if a.d.t ~= b.d.t then return a.d.t > b.d.t end
     return a.id < b.id
   end)
-  local lines = { "Drops from:" }
+  local lines = { L("Drops from:") }
   for i = 1, math.min(#list, Drops.TIP_MOBS) do
     local e = list[i]
     local m = db.mobs[e.id]
     local n = m and m.n or e.d.k
     if n < e.d.k then n = e.d.k end
-    lines[#lines + 1] = string.format("  %s %s (%d of %d) · %s",
-      (m and m.name) or UNKNOWN, Drops.Percent(e.d.k, n), e.d.k, n, placeText(e.d.w, zoneName))
+    lines[#lines + 1] = "  " .. L("{mob} {percent} ({k} of {n}) · {place}", {
+      mob = (m and m.name) or L("Unknown mob"), percent = Drops.Percent(e.d.k, n), k = e.d.k, n = n,
+      place = placeText(e.d.w, zoneName) })
   end
   if #list > Drops.TIP_MOBS then
-    lines[#lines + 1] = "  and " .. (#list - Drops.TIP_MOBS) .. " more"
+    lines[#lines + 1] = "  " .. L("and {n} more", { n = #list - Drops.TIP_MOBS })
   end
   return lines
 end

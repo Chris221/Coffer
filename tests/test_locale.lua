@@ -1,0 +1,73 @@
+-- The lookup (Coffer/Locale.lua) and the marked-run helper (tests/marked.lua).
+local marked = require("marked")
+
+local function fresh()
+  return load_addon({}, "Coffer/Locale.lua")
+end
+
+test("L: English when no column", function()
+  local ns = fresh()
+  eq(ns.L("Earned"), "Earned")
+end)
+
+test("L: a row's column", function()
+  local ns = fresh()
+  ns.Locale.add("Earned", "Verdient", "Gagné", "Ganado", "Ganho", "Guadagnato", "Заработано", "획득", "收入", "收入")
+  eq(ns.Locale.Use("deDE"), true)
+  eq(ns.L("Earned"), "Verdient")
+  eq(ns.Locale.Use("esMX"), true)
+  eq(ns.L("Earned"), "Ganado")
+  eq(ns.Locale.Use("enUS"), false)
+  eq(ns.L("Earned"), "Earned")
+end)
+
+test("fill: named blanks in any order", function()
+  local ns = fresh()
+  eq(ns.L("{b} then {a}", { a = 1, b = "x" }), "x then 1")
+end)
+
+test("fill: values are inserted literally", function()
+  local ns = fresh()
+  eq(ns.L("in {zone}", { zone = "50% {off}" }), "in 50% {off}")
+end)
+
+test("fill: a missing value leaves the blank", function()
+  local ns = fresh()
+  eq(ns.L("in {zone}"), "in {zone}")
+end)
+
+test("Ln: one and other", function()
+  local ns = fresh()
+  eq(ns.Ln("1 day ago", "{n} days ago", 1), "1 day ago")
+  eq(ns.Ln("1 day ago", "{n} days ago", 3), "3 days ago")
+  local values = { n = 7 }
+  eq(ns.Ln("1 day ago", "{n} days ago", 3, values), "7 days ago")
+  eq(values, { n = 7 })
+end)
+
+test("mark: every lookup is marked, blanks filled inside", function()
+  local ns = fresh()
+  marked.on(ns)
+  eq(ns.L("in {zone}", { zone = "Elwynn" }), "«in Elwynn»")
+  marked.off(ns)
+  eq(ns.L("in {zone}", { zone = "Elwynn" }), "in Elwynn")
+end)
+
+test("marked.leftover", function()
+  eq(marked.leftover({ "«Earned» 12g", "|cffffffffBag|r" }), { "Bag" })
+  eq(marked.leftover({ "Mainy" }, { "Mainy" }), {})
+  eq(marked.leftover({ "Me Melee Zed Zedge" }, { "Me", "Zed" }), { "Melee", "Zedge" }, "an allowed name hides only whole words")
+  eq(marked.leftover({ "item:123", "/coffer alt add <Name>: «adds»" }), {})
+  eq(marked.leftover({ "Coffer |Hitem:5|hSword|h |T123:0|t" }), {})
+  eq(marked.leftover({ "  /coffer alt add <Name[-Realm]> - adds an alt" }), { "adds", "an", "alt" })
+  eq(marked.leftover({ "  /coffer alt add <Name[-Realm]> - «adds an alt»" }), {})
+end)
+
+test("marked.tooltip records lines", function()
+  local tip = marked.tooltip()
+  tip:SetText("Title")
+  tip:AddLine("one")
+  tip:AddDoubleLine("left", "right")
+  tip:Show()
+  eq(tip.lines, { "Title", "one", "left", "right" })
+end)

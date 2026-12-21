@@ -5,15 +5,17 @@ local _, ns = ...
 -- built on the page's first show. Reads the game through _G, like UI.lua.
 local Options = {}
 ns.Options = Options
+local L = ns.L
 
--- The dropdown's entries, in order. A nil sep (Game's own) follows LARGE_NUMBER_SEPARATOR.
+-- The dropdown's entries, in order. A nil sep (Game's own) follows LARGE_NUMBER_SEPARATOR. The words
+-- are looked up when the entry is shown (EntryText), never here.
 Options.SEPARATORS = {
-  { key = "game", label = "Game's own" },
-  { key = "none", sep = "", label = "None" },
-  { key = "comma", sep = ",", label = "Comma" },
-  { key = "period", sep = ".", label = "Period" },
-  { key = "space", sep = " ", label = "Space" },
-  { key = "apostrophe", sep = "'", label = "Apostrophe" },
+  { key = "game" },
+  { key = "none", sep = "" },
+  { key = "comma", sep = "," },
+  { key = "period", sep = "." },
+  { key = "space", sep = " " },
+  { key = "apostrophe", sep = "'" },
 }
 
 -- What the game groups digits with; "" when the client has none.
@@ -30,11 +32,18 @@ function Options.Separator(db)
   return Options.GameSeparator()
 end
 
--- "Comma (12,345g)": the label, then 12345 grouped with that entry's separator.
+-- "Comma (12,345g)": the label, then 12345 grouped with that entry's separator, in the client's gold letter.
 function Options.EntryText(entry)
   local sep = entry.sep
   if sep == nil then sep = Options.GameSeparator() end
-  return entry.label .. " (12" .. sep .. "345g)"
+  local example = "12" .. sep .. "345" .. ns.Format.CoinLetters()
+  local key = entry.key
+  if key == "none" then return L("None ({example})", { example = example }) end
+  if key == "comma" then return L("Comma ({example})", { example = example }) end
+  if key == "period" then return L("Period ({example})", { example = example }) end
+  if key == "space" then return L("Space ({example})", { example = example }) end
+  if key == "apostrophe" then return L("Apostrophe ({example})", { example = example }) end
+  return L("Game's own ({example})", { example = example })
 end
 
 -- Save a choice (nil = Game's own), hand it to Format, and redraw the window if it is built.
@@ -121,9 +130,10 @@ end
 -- A sale counts in the session it is sold in (Sessions.Target), so what your other characters sold
 -- stays with them; older sales, counted where the items were picked up, go with the character.
 -- Chars.Delete drops the alt too.
-local DELETE_TEXT = "Delete all of Coffer's data for %s?\nIts sessions and totals leave All characters too. "
-  .. "What your other characters sold stays with them, except older sales Coffer counted where the items "
-  .. "were picked up, which go with it. It also leaves your alt list. This can't be undone."
+-- The text keeps one %s for the game to put the character's name in.
+local function deleteText()
+  return L("Delete all of Coffer's data for {name}?\nIts sessions and totals leave All characters too. What your other characters sold stays with them, except older sales Coffer counted where the items were picked up, which go with it. It also leaves your alt list. This can't be undone.", { name = "%s" })
+end
 
 -- Ask before deleting. Without StaticPopup_Show nothing is deleted.
 function Options.ConfirmDelete(key)
@@ -131,9 +141,9 @@ function Options.ConfirmDelete(key)
   if not (show and dialogs) then return end
   if not dialogs.COFFER_DELETE_CHARACTER then
     dialogs.COFFER_DELETE_CHARACTER = {
-      text = DELETE_TEXT,
-      button1 = "Delete",
-      button2 = "Cancel",
+      text = deleteText(),
+      button1 = L("Delete"),
+      button2 = L("Cancel"),
       OnAccept = function(_, data) Options.DeleteCharacter(data) end,
       hideOnEscape = true,
       timeout = 0,
@@ -148,6 +158,11 @@ end
 local ROW_H = 24
 local LABEL_GOLD = { 1, 0.82, 0 }  -- GameFontNormal's gold, when the label's colour can't be read
 
+-- A button no narrower than today's width and wide enough for its (translated) text.
+local function fitWidth(button, minWidth)
+  if ns.UI and ns.UI.FitWidth then ns.UI.FitWidth(button, minWidth) end
+end
+
 local function addonVersion()
   local get = (_G.C_AddOns and _G.C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
   return get and get("Coffer", "Version") or nil
@@ -161,7 +176,7 @@ local function buildCheck(panel)
     label = check:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     label:SetPoint("LEFT", check, "RIGHT", 4, 0)
   end
-  label:SetText("Show minimap button")
+  label:SetText(L("Show minimap button"))
   Options.checkLabel = label
   -- The label's own colour, to put back when the box is enabled again after being greyed.
   local r, g, b
@@ -230,19 +245,19 @@ local function setEnabled(control, on)
   end
 end
 
-local TRIAL_TEXT = "Trial and Veteran accounts can't send addon messages, so this account can't share."
-local SHARE_TEXT = "Sends your characters' class, level and 30-day time and gold for each farming activity and "
-  .. "zone to your guild and online friends who use Coffer. Never your gold, your items or your alts' names."
-local ROUTE_BOXES = {
-  { "guild", "With my guild" },
-  { "friends", "With my friends" },
-  { "bnet", "With my Battle.net friends" },
-}
+-- The three route boxes, in order: the key and the line, looked up when the page is built.
+local function routeBoxes()
+  return {
+    { "guild", L("With my guild") },
+    { "friends", L("With my friends") },
+    { "bnet", L("With my Battle.net friends") },
+  }
+end
 
 -- The sharing box, the line under it, who gets it, and hidden players.
 local function buildSharing(panel)
   local CreateFrame = _G.CreateFrame
-  Options.shareCheck = plainCheck(panel, "Share my farming rates on the leaderboard", function(self)
+  Options.shareCheck = plainCheck(panel, L("Share my farming rates on the leaderboard"), function(self)
     -- SetSharing refreshes the window and this page; a refusal (Trial) changes nothing, so put the box back.
     if ns.Comm then ns.Comm.SetSharing(self:GetChecked() and true or false) end
     Options.RefreshPanel()
@@ -254,7 +269,7 @@ local function buildSharing(panel)
   Options.shareLine:SetJustifyH("LEFT")
   Options.routeChecks = {}
   local above, indent = Options.shareLine, -4
-  for _, r in ipairs(ROUTE_BOXES) do
+  for _, r in ipairs(routeBoxes()) do
     local kind = r[1]
     local box = plainCheck(panel, r[2], function(self)
       if ns.Comm then ns.Comm.SetRoute(kind, self:GetChecked() and true or false) end
@@ -270,7 +285,8 @@ local function buildSharing(panel)
   Options.hiddenButton = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
   Options.hiddenButton:SetSize(130, 22)
   Options.hiddenButton:SetPoint("LEFT", Options.hiddenLabel, "RIGHT", 12, 0)
-  Options.hiddenButton:SetText("Show them again")
+  Options.hiddenButton:SetText(L("Show them again"))
+  fitWidth(Options.hiddenButton, 130)
   Options.hiddenButton:SetScript("OnClick", function()
     local d = db()
     if d and ns.Share then ns.Share.ShowHidden(d) end
@@ -321,34 +337,35 @@ function Options.Build()
   local title = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
   title:SetPoint("TOPLEFT", 16, -16)
   local version = addonVersion()
-  title:SetText(version and ("Coffer " .. version) or "Coffer")
+  title:SetText(version and L("Coffer {version}", { version = version }) or "Coffer")
 
   Options.check = buildCheck(panel)
 
   local sepLabel = panel:CreateFontString(nil, "ARTWORK", "GameFontNormal")
   sepLabel:SetPoint("TOPLEFT", Options.check, "BOTTOMLEFT", 4, -14)
-  sepLabel:SetText("Thousands separator")
+  sepLabel:SetText(L("Thousands separator"))
   Options.dropdown = buildDropdown(panel)
   Options.dropdown:SetPoint("LEFT", sepLabel, "RIGHT", 12, 0)
 
-  Options.clock12 = clockCheck(panel, "Use a 12-hour clock (9:05 PM)", "clock12")
+  Options.clock12 = clockCheck(panel, L("Use a 12-hour clock (9:05 PM)"), "clock12")
   Options.clock12:SetPoint("TOPLEFT", sepLabel, "BOTTOMLEFT", -4, -12)
-  Options.realmTime = clockCheck(panel, "Show realm time instead of this computer's", "realmTime")
+  Options.realmTime = clockCheck(panel, L("Show realm time instead of this computer's"), "realmTime")
   Options.realmTime:SetPoint("TOPLEFT", Options.clock12, "BOTTOMLEFT", 0, -2)
 
   Options.resetButton = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
   Options.resetButton:SetSize(220, 24)
   buildSharing(panel)
   Options.resetButton:SetPoint("TOPLEFT", Options.hiddenLabel, "BOTTOMLEFT", 0, -12)
-  Options.resetButton:SetText("Reset window size and position")
+  Options.resetButton:SetText(L("Reset window size and position"))
+  fitWidth(Options.resetButton, 220)
   Options.resetButton:SetScript("OnClick", function() ns.Events.ResetWindow() end)
 
   local heading = panel:CreateFontString(nil, "ARTWORK", "GameFontNormal")
   heading:SetPoint("TOPLEFT", Options.resetButton, "BOTTOMLEFT", 0, -20)
-  heading:SetText("Characters")
+  heading:SetText(L("Characters"))
   local help = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
   help:SetPoint("TOPLEFT", heading, "BOTTOMLEFT", 0, -4)
-  help:SetText("Delete a character's Coffer data, for characters you renamed or deleted.")
+  help:SetText(L("Delete a character's Coffer data, for characters you renamed or deleted."))
 
   Options.scroll = CreateFrame("ScrollFrame", nil, panel, "UIPanelScrollFrameTemplate")
   Options.scroll:SetPoint("TOPLEFT", help, "BOTTOMLEFT", 0, -8)
@@ -378,7 +395,8 @@ local function makeRow(i)
   local delete = _G.CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
   delete:SetSize(70, 22)
   delete:SetPoint("RIGHT", -4, 0)
-  delete:SetText("Delete")
+  delete:SetText(L("Delete"))
+  fitWidth(delete, 70)
   local row = { frame = frame, label = label, delete = delete }
   delete:SetScript("OnClick", function() if row.key then Options.ConfirmDelete(row.key) end end)
   return row
@@ -392,7 +410,7 @@ local function refreshRows(d)
     local row = rows[i] or makeRow(i)
     rows[i] = row
     row.key = entry.key
-    row.label:SetText(entry.current and (entry.key .. " (logged in)") or entry.key)
+    row.label:SetText(entry.current and L("{name} (logged in)", { name = entry.key }) or entry.key)
     if entry.current or current == nil then row.delete:Hide() else row.delete:Show() end
     row.frame:Show()
   end
@@ -412,7 +430,11 @@ function Options.RefreshSharing(d)
   local can, on = Comm.CanShare(), Comm.Sharing()
   Options.shareCheck:SetChecked(on)
   setEnabled(Options.shareCheck, can)
-  Options.shareLine:SetText(can and SHARE_TEXT or TRIAL_TEXT)
+  if can then
+    Options.shareLine:SetText(L("Sends your characters' class, level and 30-day time and gold for each farming activity and zone to your guild and online friends who use Coffer. Never your gold, your items or your alts' names."))
+  else
+    Options.shareLine:SetText(L("Trial and Veteran accounts can't send addon messages, so this account can't share."))
+  end
   -- The route boxes can be set with sharing off too (it only saves them), so you can pick who gets it
   -- before the first hello goes; greyed only where sharing can't be turned on.
   for kind, box in pairs(Options.routeChecks) do
@@ -420,7 +442,7 @@ function Options.RefreshSharing(d)
     setEnabled(box, can)
   end
   local n = ns.Share and ns.Share.HiddenCount(d) or 0
-  Options.hiddenLabel:SetText("Hidden players: " .. n)
+  Options.hiddenLabel:SetText(L("Hidden players: {count}", { count = n }))
   setEnabled(Options.hiddenButton, n > 0)
 end
 
@@ -456,6 +478,7 @@ function Options.RefreshPanel()
     if dd.GenerateMenu then dd:GenerateMenu() end
   else
     dd:SetText(Options.EntryText(currentEntry(d)))
+    fitWidth(dd, 220)
   end
   refreshRows(d)
 end
@@ -510,11 +533,11 @@ end
 function Options.Open()
   local combat = _G.InCombatLockdown
   if combat and combat() then
-    ns.Events.Say("Coffer: settings can't open in combat.")
+    ns.Events.Say(L("Coffer: settings can't open in combat."))
     return false
   end
   if not Options.Available() then
-    ns.Events.Say("Coffer: settings aren't available on this client.")
+    ns.Events.Say(L("Coffer: settings aren't available on this client."))
     return false
   end
   if Options.mode == "settings" then

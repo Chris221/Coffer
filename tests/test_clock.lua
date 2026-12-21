@@ -59,9 +59,59 @@ test("clock: realm time shifts the text, and both choices combine", function()
   end)
 end)
 
+test("clock: a local-clock date ignores the realm setting, and still uses the %b and AM/PM lookups", function()
+  local function ahead()
+    local x = os.date("*t", os.time() + 3 * 3600)
+    return x.hour, x.min
+  end
+  withRealm(nil, ahead, function()
+    ns.RealmOffset(at(0, 0) - 86400)  -- forget the last lookup
+    ns.clock.realm = true
+    eq(ns.Date("%b %d", at(21, 5), true), "Dec 19", "the realm's clock would make it Dec 20")
+    eq(ns.Date("%b %d", at(21, 5)), "Dec 20", "without the flag it still follows the realm")
+    ns.clock.twelve = true
+    eq(ns.Date("%H:%M", at(21, 5), true), "9:05 PM", "the 12-hour text applies on the local clock too")
+    eq(ns.clock.realm, true, "the setting is left as it was")
+  end)
+end)
+
 test("clock: a session's start follows the clock; one with no start keeps its saved text", function()
   ns.clock.twelve = true
   eq(ns.StartText({ start = at(21, 5), startLabel = "Dec 19 21:05" }), "Dec 19 9:05 PM")
   eq(ns.StartText({ startLabel = "Dec 19 21:05" }), "Dec 19 21:05")
   ns.clock.twelve = false
+end)
+
+test("date: English month names match %b for all twelve months", function()
+  for m = 1, 12 do
+    local t = os.time({ year = 2026, month = m, day = 15, hour = 12, min = 0, sec = 0 })
+    eq(ns.Date("%b", t), os.date("%b", t))
+  end
+  eq(ns.Date("100%% %b", at(9, 0)), "100% Dec")
+end)
+
+test("date: %b comes from the file", function()
+  ns.Locale.add("Dec", "Dez.", "d\195\169c.", "dic", "dez", "dic", "x", "x", "x", "x")
+  ns.Locale.Use("deDE")
+  local ok, err = pcall(function() eq(ns.Date("%d %b", at(9, 0)), "19 Dez.") end)
+  ns.Locale.Use(nil)
+  if not ok then error(err, 0) end
+end)
+
+test("date: AM/PM from the file", function()
+  ns.Locale.add("PM", "nachm.", "x", "x", "x", "x", "x", "x", "x", "x")
+  ns.Locale.Use("deDE")
+  ns.clock.twelve = true
+  local ok, err = pcall(function() eq(ns.Date("%H:%M", at(21, 5)), "9:05 nachm.") end)
+  ns.Locale.Use(nil)
+  ns.clock.twelve = false
+  if not ok then error(err, 0) end
+end)
+
+test("date: a % in a translated month or AM/PM stays literal", function()
+  ns.Locale.add("Dec", "D%ez", "x", "x", "x", "x", "x", "x", "x", "x")
+  ns.Locale.Use("deDE")
+  local ok, err = pcall(function() eq(ns.Date("%b", at(9, 0)), "D%ez") end)
+  ns.Locale.Use(nil)
+  if not ok then error(err, 0) end
 end)

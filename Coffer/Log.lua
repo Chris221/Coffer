@@ -6,16 +6,29 @@ local _, ns = ...
 local Log = {}
 ns.Log = Log
 
+local L = ns.L
+
 Log.ACTIVITIES = { "herbing", "mining", "skinning", "fishing", "mob", "container", "quest", "crafted", "trade", "mail", "unknown" }
 Log.SPENT = {
   "vendorbuy", "repair", "ahdeposit", "ahbuy", "postage", "cod", "training", "flight", "trade", "mail",
   "transmog", "barber", "reforge", "token", "craftorder", "other",
 }
 
-local INCOME_TEXT = {
-  transfer = "Transfer", mail = "Mail", trade = "Trade", other = "Other", token = "WoW Token",
-  craftorder = "Crafting order refund", ahbuy = "AH refund", ahdeposit = "AH deposit back",
-}
+-- What an income entry's own category reads as (looked up when shown).
+local function incomeText(cat)
+  if cat == "transfer" then return L("Transfer") end
+  if cat == "mail" then return L("Mail") end
+  if cat == "trade" then return L("Trade") end
+  if cat == "other" then return L("Other") end
+  if cat == "token" then return L("WoW Token") end
+  if cat == "craftorder" then return L("Crafting order refund") end
+  if cat == "ahbuy" then return L("AH refund") end
+  if cat == "ahdeposit" then return L("AH deposit back") end
+  return tostring(cat)
+end
+
+-- " ×n" after a name.
+local function times(n) return " " .. L("×{n}", { n = n }) end
 
 -- The entries a view covers, newest first (equal times: the later entry first). Entries whose
 -- session is gone are skipped.
@@ -79,16 +92,16 @@ local function origin(o, est) return ns.Labels.Origin(o, est) end
 
 -- A fixed entry with no activity left reads as Other income.
 local function where(ev)
-  if ev.o then return " · " .. origin(ev.o, ev.est) end
-  return ev.fx and " · Other income" or ""
+  if ev.o then return L(" · ") .. origin(ev.o, ev.est) end
+  return ev.fx and (L(" · ") .. L("Other income")) or ""
 end
 
 local function sale(label, ev, itemName)
   local text = label
-  if ev.item then text = text .. " · " .. itemName(ev.item)
-  elseif ev.nm then text = text .. " · " .. ev.nm end
-  if ev.n then text = text .. " ×" .. ev.n end
-  if ev.o then text = text .. " · " .. origin(ev.o, ev.est) end
+  if ev.item then text = text .. L(" · ") .. itemName(ev.item)
+  elseif ev.nm then text = text .. L(" · ") .. ev.nm end
+  if ev.n then text = text .. times(ev.n) end
+  if ev.o then text = text .. L(" · ") .. origin(ev.o, ev.est) end
   return text
 end
 
@@ -96,35 +109,35 @@ function Log.Text(ev, itemName)
   local Labels = ns.Labels
   local cat = ev.cat
   if cat == "transfer" then
-    local where = Labels.transfers[ev.ch]
-    return where and ("Transfer · " .. where) or "Transfer"
+    if ev.ch and Labels.transfers[ev.ch] then return L("Transfer") .. L(" · ") .. Labels.Transfer(ev.ch) end
+    return L("Transfer")
   end
   if ev.d < 0 then
     local text = Labels.Spent(cat)
     if ev.item then
-      text = text .. " · " .. itemName(ev.item)
-      if ev.n then text = text .. " ×" .. ev.n end
+      text = text .. L(" · ") .. itemName(ev.item)
+      if ev.n then text = text .. times(ev.n) end
     elseif ev.ch and ev.ch ~= "-" then
-      text = text .. " · " .. ev.ch
+      text = text .. L(" · ") .. ev.ch
     end
     return text
   end
   if cat == "loot" and ev.ch == "coin" then
-    local text = "Looted coin"
-    if ev.coins then text = text .. " ×" .. ev.coins end
+    local text = L("Looted coin")
+    if ev.coins then text = text .. times(ev.coins) end
     return text .. where(ev)
   end
-  if cat == "vendor" then return sale("Vendor sale", ev, itemName) end
-  if cat == "ah" then return sale("AH sale", ev, itemName) end
+  if cat == "vendor" then return sale(L("Vendor sale"), ev, itemName) end
+  if cat == "ah" then return sale(L("AH sale"), ev, itemName) end
   if cat == "quest" then
-    return "Quest reward" .. where(ev)
+    return L("Quest reward") .. where(ev)
   end
   if cat == "craftorder" and ev.ch == "commission" then
-    return "Crafting order commission" .. where(ev)
+    return L("Crafting order commission") .. where(ev)
   end
-  local base = INCOME_TEXT[Log.Original(ev).cat] or tostring(Log.Original(ev).cat)
-  if ev.o then return base .. " · " .. origin(ev.o) end
-  return base .. " · Other income"
+  local base = incomeText(Log.Original(ev).cat)
+  if ev.o then return base .. L(" · ") .. origin(ev.o) end
+  return base .. L(" · ") .. L("Other income")
 end
 
 -- Read-only twins of Sessions.Bucket and Sessions.Target: nil instead of creating a bucket.

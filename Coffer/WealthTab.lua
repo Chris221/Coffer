@@ -5,6 +5,7 @@ local _, ns = ...
 -- shows in place of the list.
 
 local UI, Wealth = ns.UI, ns.Wealth
+local L = ns.L
 
 local GOLD = { 1, 0.82, 0 }
 local BLUE = { 0.25, 0.55, 1 }
@@ -35,8 +36,10 @@ local function showTip(bar)
   if not (tip and p) then return end
   tip:SetOwner(bar, "ANCHOR_TOP")
   tip:SetText(p.title or p.label or "")
-  tip:AddLine("Total " .. UI.Coin(p.total), 1, 1, 1)
-  if p.warband then tip:AddLine("Warband bank " .. UI.Coin(p.warband), BLUE[1], BLUE[2], BLUE[3]) end
+  tip:AddLine(L("Total {price}", { price = UI.Coin(p.total) }), 1, 1, 1)
+  if p.warband then
+    tip:AddLine(L("Warband bank {price}", { price = UI.Coin(p.warband) }), BLUE[1], BLUE[2], BLUE[3])
+  end
   if bar.panel.allChars then
     local list = {}
     for key, g in pairs(p.byChar or {}) do list[#list + 1] = { name(key), g } end
@@ -169,4 +172,5 @@ local function draw(ctx, panel)
   return Wealth.SubText(panel.series)
 end
 
-UI.AddTab({ key = "wealth", label = "Wealth", empty = "No gold history yet.", draw = draw })
+UI.AddTab({ key = "wealth", label = function() return L("Wealth") end,
+            empty = function() return L("No gold history yet.") end, draw = draw })

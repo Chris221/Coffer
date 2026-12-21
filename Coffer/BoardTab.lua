@@ -7,9 +7,13 @@ local _, ns = ...
 -- The window's own code stays in UI.lua.
 
 local UI, Labels, Board, Farm = ns.UI, ns.Labels, ns.Board, ns.Farm
+local L, Ln = ns.L, ns.Ln
 
 local DEFAULT = "herbing"
-local EMPTY = "No one on the board yet. Farm herbs, ore, leather, fish or mobs for 30 minutes to get on it."
+
+local function emptyText()
+  return L("No one on the board yet. Farm herbs, ore, leather, fish or mobs for 30 minutes to get on it.")
+end
 
 -- The activity shown: the one picked (saved in db.ui), else Herbing.
 local function activity(db)
@@ -47,11 +51,11 @@ local function zoneTip(row)
     local e = row.entry
     tooltip:SetText(stripped(line.text))
     for _, z in ipairs(row.zones) do
-      tooltip:AddLine(UI.ZoneName(z.zone, e.names) .. "  " .. UI.Coin(z.perHour) .. "/h  " .. UI.Duration(z.sec),
-                      0.8, 0.8, 0.8)
+      tooltip:AddLine(UI.ZoneName(z.zone, e.names) .. "  " .. L("{price}/h", { price = UI.Coin(z.perHour) })
+                      .. "  " .. UI.Duration(z.sec), 0.8, 0.8, 0.8)
     end
     if not e.you and type(e.heard) == "number" then
-      tooltip:AddLine("Last heard " .. ns.Date("%b %d %H:%M", e.heard), 0.8, 0.8, 0.8)
+      tooltip:AddLine(L("Last heard {date}", { date = ns.Date(L("%b %d %H:%M"), e.heard) }), 0.8, 0.8, 0.8)
     end
   end
 end
@@ -61,19 +65,20 @@ local function ago(heard, now)
   if type(heard) ~= "number" then return "" end
   local days = ns.Records.Serial(ns.DayKey(now)) - ns.Records.Serial(ns.DayKey(heard))
   if days < 1 then return "" end
-  return days == 1 and "  1 day ago" or ("  " .. days .. " days ago")
+  return "  " .. Ln("{n} day ago", "{n} days ago", days)
 end
 
--- The player behind a line: "Bob" for "Bob", "alt of Bob" and "Bob (echo)".
+-- The player behind a line: "Bob" for "Bob", "alt of Bob" and "Bob (echo)" (the name the player
+-- sent, kept apart from the words a line adds).
 local function playerName(e)
-  return (e.name:gsub("^alt of ", ""):gsub(" %(echo%)$", ""))
+  return e.player or e.name
 end
 
 -- Right-click another player's line: Hide that player (all their lines), kept in db.hidden.
 local function hideMenu(db, e)
   local name = playerName(e)
   return function(_, row)
-    UI.OpenMenu(row, name, { { text = "Hide " .. name, pick = function()
+    UI.OpenMenu(row, name, { { text = L("Hide {name}", { name = name }), pick = function()
       ns.Share.Hide(db, e.peer, name)
       if ns.Options and ns.Options.RefreshPanel then ns.Options.RefreshPanel() end
     end } })
@@ -83,24 +88,31 @@ end
 local function rankedLine(db, now, n, row)
   local e = row.entry
   local text = n .. ". " .. colored(e.name, e.class)
-  if e.level then text = text .. "  lvl " .. e.level end
+  if e.level then text = text .. "  " .. L("lvl {level}", { level = e.level }) end
   text = text .. "  " .. UI.ZoneName(row.zone, e.names)
   if e.you then
-    text = text .. "  (you)"
+    text = text .. "  " .. L("(you)")
   else
-    if e.mark == "test" then text = text .. "  (test)" end
+    if e.mark == "test" then text = text .. "  " .. L("(test)") end
     text = text .. ago(e.heard, now)
   end
-  return { kind = "row", text = text, right = UI.Coin(row.perHour) .. "/h · " .. UI.Duration(row.sec),
+  return { kind = "row", text = text, right = L("{price}/h", { price = UI.Coin(row.perHour) }) .. L(" · ") .. UI.Duration(row.sec),
            tip = zoneTip(row), menu = (not e.you and e.peer) and hideMenu(db, e) or nil }
 end
 
-local TRIAL = "Trial and Veteran accounts can't send addon messages, so this account can't share."
-local OFF = "Sharing is off: nobody sees your rates. Click to share."
-local OFF_TIP = "Coffer sends nothing while sharing is off. Your guild's updates still reach you; "
-  .. "your friends' reach you once you share."
-local NOBODY = "Sharing is on, but no one is ticked in settings, so nothing goes out. Click to stop."
-local ROUTES = { { "guild", "your guildmates" }, { "friends", "your friends" }, { "bnet", "your Battle.net friends" } }
+-- The sharing line's texts, looked up when drawn.
+local function trialText() return L("Trial and Veteran accounts can't send addon messages, so this account can't share.") end
+local function offText() return L("Sharing is off: nobody sees your rates. Click to share.") end
+local function offTip()
+  return L("Coffer sends nothing while sharing is off. Your guild's updates still reach you; your friends' reach you once you share.")
+end
+local function nobodyText() return L("Sharing is on, but no one is ticked in settings, so nothing goes out. Click to stop.") end
+local ROUTES = { "guild", "friends", "bnet" }
+local function routeText(kind)
+  if kind == "guild" then return L("your guildmates") end
+  if kind == "friends" then return L("your friends") end
+  return L("your Battle.net friends")
+end
 
 -- A hover that starts with a line's full text: rows don't wrap, so a narrow window cuts a long one.
 local function tipOf(text, more)
@@ -113,22 +125,26 @@ end
 -- The line at the foot: whether your rates go out, to whom, and a click that switches it.
 local function sharingLine()
   local Comm = ns.Comm
-  if not Comm.CanShare() then return { text = TRIAL, tip = tipOf(TRIAL) } end
+  if not Comm.CanShare() then
+    local trial = trialText()
+    return { text = trial, tip = tipOf(trial) }
+  end
   local function toggle() Comm.SetSharing(not Comm.Sharing()) end
   if not Comm.Sharing() then
-    return { kind = "row", text = OFF, click = toggle, menu = function() end, tip = tipOf(OFF, OFF_TIP) }
+    local off = offText()
+    return { kind = "row", text = off, click = toggle, menu = function() end, tip = tipOf(off, offTip()) }
   end
   local who = {}
-  for _, r in ipairs(ROUTES) do
-    if Comm.Route(r[1]) then who[#who + 1] = r[2] end
+  for _, kind in ipairs(ROUTES) do
+    if Comm.Route(kind) then who[#who + 1] = routeText(kind) end
   end
   local text
   if #who == 0 then
-    text = NOBODY
+    text = nobodyText()
   elseif #who == 3 then
-    text = "Sharing your rates with your guild and friends who use Coffer. Click to stop."
+    text = L("Sharing your rates with your guild and friends who use Coffer. Click to stop.")
   else
-    text = "Sharing your rates with " .. table.concat(who, " and ") .. " who use Coffer. Click to stop."
+    text = L("Sharing your rates with {who} who use Coffer. Click to stop.", { who = table.concat(who, L(" and ")) })
   end
   -- menu: a right-click does nothing (it would otherwise fall through to click).
   return { kind = "row", text = text, click = toggle, menu = function() end, tip = tipOf(text) }
@@ -141,17 +157,18 @@ local ARROW = "|TInterface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up:0|t"
 local function pickerLine(db, o)
   local items = {}
   for i, key in ipairs(Farm.ORDER) do
-    items[i] = { text = Labels.origins[key], current = key == o, pick = function()
+    items[i] = { text = Labels.Origin(key), current = key == o, pick = function()
       db.ui = db.ui or {}
       db.ui.boardActivity = key
     end }
   end
   return {
-    kind = "row", text = "Activity: " .. Labels.origins[o] .. " " .. ARROW, right = "last 30 days",
-    click = function(_, row) UI.OpenMenu(row, "Activity", items) end,
+    kind = "row", text = L("Activity: {activity} {arrow}", { activity = Labels.Origin(o), arrow = ARROW }),
+    right = L("last 30 days"),
+    click = function(_, row) UI.OpenMenu(row, L("Activity"), items) end,
     tip = function(tooltip)
-      tooltip:SetText(Labels.origins[o])
-      tooltip:AddLine("Gold per hour over the last 30 days. Click to pick another activity.", 0.8, 0.8, 0.8, true)
+      tooltip:SetText(Labels.Origin(o))
+      tooltip:AddLine(L("Gold per hour over the last 30 days. Click to pick another activity."), 0.8, 0.8, 0.8, true)
     end,
   }
 end
@@ -167,7 +184,7 @@ local function lines(ctx)
   local ranked, under = Board.Rows(entries, o)
   for i, row in ipairs(ranked) do out[#out + 1] = rankedLine(db, now, i, row) end
   for _, row in ipairs(under) do
-    out[#out + 1] = { text = row.entry.name .. "  " .. UI.ZoneName(row.zone) .. "  under 30 min",
+    out[#out + 1] = { text = row.entry.name .. "  " .. UI.ZoneName(row.zone) .. "  " .. L("under 30 min"),
                       tip = zoneTip(row) }
   end
   if #ranked == 0 and #under == 0 then
@@ -179,11 +196,12 @@ local function lines(ctx)
         break
       end
     end
-    local text = anyone and ("No one on the board for " .. Labels.origins[o] .. " yet.") or EMPTY
+    local text = anyone and L("No one on the board for {activity} yet.", { activity = Labels.Origin(o) }) or emptyText()
     out[#out + 1] = { text = text, tip = tipOf(text) }
   end
   out[#out + 1] = sharingLine()
   return out
 end
 
-UI.AddTab({ key = "board", label = "Board", empty = EMPTY, lines = lines, allTime = true })
+UI.AddTab({ key = "board", label = function() return L("Board") end, empty = emptyText, lines = lines,
+            allTime = true })
