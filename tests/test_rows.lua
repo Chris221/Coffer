@@ -106,6 +106,22 @@ test("rows: every translation keeps the English blanks and codes", function()
   end
 end)
 
+-- Characters a language's game font can't draw (they show as an empty box). A line with
+-- Cyrillic in it is drawn whole in the game's Cyrillic font, which has « » — • but no ·
+-- (seen in game on Forever, 2026-12-20).
+local NO_GLYPH = { ruRU = { "\194\183" } }
+
+test("rows: no language uses a character its game font can't draw", function()
+  for code, chars in pairs(NO_GLYPH) do
+    local col = Locale.COLUMNS[code]
+    for english, row in pairs(Locale.Rows()) do
+      for _, ch in ipairs(chars) do
+        truthy(not row[col]:find(ch, 1, true), code .. " has an undrawable character in: " .. row[col])
+      end
+    end
+  end
+end)
+
 test("rows: every row's English is a key in the source", function()
   for english in pairs(Locale.Rows()) do
     truthy(found[english], "left-over row: " .. english)
