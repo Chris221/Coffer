@@ -55,7 +55,8 @@ local state = {
   ahBuy = nil,        -- the AH purchase under way: { id, n, total, at } (Hooks.lua: buying)
   cancels = {},       -- itemID -> { n, at }: auctions cancelled, their items not back yet
   vendorBuys = {},    -- merchant purchases waiting for their money: { id, cost, at } (FIFO)
-  trainerBuys = {},   -- trainer purchases waiting for their money: { name, at } (FIFO)
+  trainerBuys = {},   -- trainer purchases waiting for their money: { name, cost, at } (FIFO)
+  trainerPaid = {},   -- skill name -> when its money came (a late second click is no purchase)
   taxiTo = nil, codFrom = nil,
   posts = 0,          -- deposits owed by created AH posts, not charged yet
   postIDs = {},       -- the item of each of those deposits, in step with posts (FIFO)
@@ -431,12 +432,6 @@ function E.queue(q, entry)
   entry.at = now()
   q[#q + 1] = entry
 end
-local function dequeue(q)
-  while #q > 0 do
-    local e = table.remove(q, 1)
-    if now() - e.at <= QUEUE_AGE then return e end
-  end
-end
 
 -- Vendor purchases a loss paid for. The client can read two charges as one money change, and a
 -- pickup put back (or a refused buy) charges nothing, so the loss takes the earliest run of
@@ -487,6 +482,52 @@ local function vendorPaid(loss)
   if not e then return nil end
   probe(string.format("vendor charge %d: no clicks add up, item %d", loss, e.id))
   return { id = e.id, cost = e.cost }
+end
+
+-- Is this skill already bought: waiting for its money, or paid for moments ago?
+function E.trainerPending(name)
+  local paid = state.trainerPaid[name]
+  if paid and now() - paid <= QUEUE_AGE then return true end
+  for _, e in ipairs(state.trainerBuys) do
+    if e.name == name and now() - e.at <= QUEUE_AGE then return true end
+  end
+  return false
+end
+
+-- Trainer skills a loss paid for. The client can read several purchases as one money change, so
+-- the loss takes the earliest run of queued skills whose costs add up to it; skills before that run
+-- were refused and are dropped. Returns (name, parts): one skill's name, or several as parts
+-- { { name, paid } } in order. No run adds up (or a cost is unknown): the oldest skill as before.
+local function trainerPaid(loss)
+  local live = {}
+  for _, e in ipairs(state.trainerBuys) do
+    if now() - e.at <= QUEUE_AGE then live[#live + 1] = e end
+  end
+  for i = 1, #live do
+    local sum = 0
+    for j = i, #live do
+      if not live[j].cost then break end
+      sum = sum + live[j].cost
+      if sum == loss then
+        local parts = {}
+        for k = i, j do
+          parts[#parts + 1] = { name = live[k].name, paid = live[k].cost }
+          state.trainerPaid[live[k].name] = now()
+        end
+        state.trainerBuys = { unpack(live, j + 1) }
+        probe(string.format("trainer charge %d: %d skills, %d clicks dropped", loss, #parts, i - 1))
+        if #parts == 1 then return parts[1].name end
+        return nil, parts
+      end
+      if sum > loss then break end
+    end
+  end
+  local e = table.remove(live, 1)
+  state.trainerBuys = live
+  if not e then return nil end
+  state.trainerPaid[e.name] = now()
+  probe(string.format("trainer charge %d: no skills add up, %s", loss, e.name))
+  return e.name
 end
 
 local function takeSold(delta)
@@ -677,10 +718,7 @@ local function buildCtx(delta)
   if kind == "auction" and delta < 0 then E.ahLoss(ctx, delta) end
   if delta < 0 then
     if kind == "merchant" and not state.repair then ctx.vendorBuy, ctx.vendorParts = vendorPaid(-delta) end
-    if kind == "trainer" then
-      local b = dequeue(state.trainerBuys)
-      ctx.trainerBuy = b and b.name
-    end
+    if kind == "trainer" then ctx.trainerBuy, ctx.trainerParts = trainerPaid(-delta) end
     if kind == "taxi" then ctx.taxiTo = state.taxiTo end
     if kind == "mail" then ctx.codFrom = state.codFrom end
   end
