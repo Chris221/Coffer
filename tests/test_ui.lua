@@ -721,6 +721,14 @@ test("slash: a saved language code Coffer does not know reads English", function
   eq(w.ns.L("AM"), "AM")
 end)
 
+test("slash: a saved language code Coffer does not know reads the game's own on a translated client", function()
+  local w = new_world({ locale = "deDE", db = { settings = { lang = "xxXX" } } })
+  w.api.DEFAULT_CHAT_FRAME = { AddMessage = function() end }
+  w:login()
+  eq(w.ns.Locale.Code(), "deDE")
+  eq(w.ns.L("Cancel"), "Abbrechen")
+end)
+
 test("slash: lang enUS on a German client reads English after a reload", function()
   local w = new_world({ locale = "deDE" })
   w.api.DEFAULT_CHAT_FRAME = { AddMessage = function() end }

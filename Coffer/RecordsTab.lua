@@ -40,11 +40,14 @@ local function endOf(day)
                                 day = tonumber(day:sub(7, 8)), hour = 23, min = 59, sec = 59 })
 end
 
--- A span of dates: "Dec 15" for one, "Dec 15-21" within a month, "Nov 30-Dec 06" across months.
+-- A span of dates: "Dec 15" for one, "Dec 15-21" within a month, "Nov 30-Dec 06" across months. In a
+-- translated language the end day has no leading zero, like the start (ns.Date): "3.-9. Mai".
 local function spanText(from, to)
   if from == to then return dayText(from) end
   if from:sub(5, 6) == to:sub(5, 6) then
-    return dateOf(L("%b %d-{to}", { to = to:sub(7, 8) }), noon(from))
+    local toDay = to:sub(7, 8)
+    if ns.Locale.Code() then toDay = tostring(tonumber(toDay)) end
+    return dateOf(L("%b %d-{to}", { to = toDay }), noon(from))
   end
   return L("{from}-{to}", { from = dayText(from), to = dayText(to) })
 end

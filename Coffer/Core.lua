@@ -56,7 +56,8 @@ end
 
 -- date(fmt, t) for times shown to the player: on the realm's clock when that is chosen, and on a
 -- 12-hour clock %H:%M reads "9:05 PM" and %H:00 "9 PM". With localClock true the realm's offset is
--- skipped, for a calendar date that is not a time of day.
+-- skipped, for a calendar date that is not a time of day. In a translated language %d is the day
+-- with no leading zero ("3. Mai"); English keeps "May 03".
 function ns.Date(fmt, t, localClock)
   local d, now = date or os.date, (time or os.time)()
   t = t or now
@@ -72,8 +73,10 @@ function ns.Date(fmt, t, localClock)
     fmt = fmt:gsub("%%H:00", function() return layout(false) end)
       :gsub("%%H:%%M", function() return layout(true) end):gsub("%%H", function() return h12 end)
   end
-  if fmt:find("%b", 1, true) then
+  local translated = ns.Locale.Code() ~= nil
+  if fmt:find("%b", 1, true) or (translated and fmt:find("%d", 1, true)) then
     fmt = fmt:gsub("%%(.)", function(c)
+      if c == "d" and translated then return tostring(tonumber(d("%d", t))) end
       if c ~= "b" then return nil end
       local months = {
         function() return ns.L("Jan") end, function() return ns.L("Feb") end, function() return ns.L("Mar") end,

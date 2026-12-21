@@ -992,8 +992,12 @@ function handlers.ADDON_LOADED(addon)
   if addon ~= "Coffer" then return end
   E.api.CofferDB = ns.InitDB(E.api.CofferDB or {})
   -- The text language comes first, before anything builds a window or a page: the preview saved by
-  -- /coffer lang, else the game's own. A code Coffer doesn't know reads English.
-  ns.Locale.Use(E.api.CofferDB.settings.lang or (E.api.GetLocale and E.api.GetLocale()))
+  -- /coffer lang, else the game's own. A saved code Coffer doesn't know falls back to the game's own;
+  -- enUS and enGB are the English preview and read English.
+  local lang, game = E.api.CofferDB.settings.lang, E.api.GetLocale and E.api.GetLocale()
+  if not ns.Locale.Use(lang or game) and lang and lang ~= "enUS" and lang ~= "enGB" then
+    ns.Locale.Use(game)
+  end
   if ns.Comm then ns.Comm.Loaded() end
   -- A probe left on stays on: it comes back at a login or reload, and says so once the character is
   -- known (PLAYER_ENTERING_WORLD).

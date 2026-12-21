@@ -1223,6 +1223,38 @@ test("frame: Best week's dates read as a span, and a translated layout can reord
   end)
 end)
 
+test("frame: a translated week span has no leading zeros; English keeps them", function()
+  recordsWorld(function(w, UI)
+    local function plain(line) return (line.text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") end
+    local Records = w.ns.Records
+    local view = Records.View
+    Records.View = function(...)
+      local r = view(...)
+      r.week = { first = "20260503", last = "20260509", earned = 1000 }
+      return r
+    end
+    -- the row label stays English, so the line is found by it
+    local best = "Best week"
+    w.ns.Locale.add(best, best, best, best, best, best, best, best, best, best)
+    local seen = {}
+    local ok, err = pcall(function()
+      for _, code in ipairs({ "deDE", "koKR" }) do
+        w.ns.Locale.Use(code)
+        UI.Refresh()
+        seen[code] = plain(recordLine(UI, best))
+      end
+    end)
+    w.ns.Locale.Use(nil)
+    UI.Refresh()
+    seen.en = plain(recordLine(UI, best))
+    Records.View = view
+    if not ok then error(err, 0) end
+    truthy(seen.deDE:find("3.-9. Mai", 1, true), seen.deDE)
+    truthy(seen.koKR:find("5월 3일-9일", 1, true), seen.koKR)
+    truthy(seen.en:find("May 03-09", 1, true), seen.en)
+  end)
+end)
+
 test("frame: records ignore the range buttons", function()
   recordsWorld(function(w, UI)
     UI.state.range = "session"
