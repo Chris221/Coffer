@@ -13,12 +13,33 @@ local column = nil
 local markFn = nil
 
 -- English, German, French, Spanish, Portuguese, Italian, Russian, Korean, Simplified and Traditional Chinese
+local duplicates = {}
+local repeated = {}
+local code = nil
+
 function Locale.add(english, ...)
-  rows[english] = { ... }
+  if rows[english] and not repeated[english] then
+    repeated[english] = true
+    duplicates[#duplicates + 1] = english
+  end
+  rows[english] = { n = select("#", ...), ... }
 end
 
-function Locale.Use(code)
-  column = Locale.COLUMNS[code]
+function Locale.Rows()
+  return rows
+end
+
+function Locale.Duplicates()
+  return duplicates
+end
+
+function Locale.Code()
+  return code
+end
+
+function Locale.Use(newCode)
+  column = Locale.COLUMNS[newCode]
+  code = column and newCode or nil
   return column ~= nil
 end
 
