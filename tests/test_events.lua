@@ -3385,7 +3385,7 @@ test("events: a missing balance is not saved", function()
   eq(w:db().warbandGold, nil)
 end)
 
-test("probe: a quiet line is saved without printing, and the save keeps the newest 20000", function()
+test("probe: a quiet line is saved without printing, and the save keeps the newest 300", function()
   local w = new_world()
   local printed = {}
   w.api.DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) printed[#printed + 1] = m end }
@@ -3398,11 +3398,11 @@ test("probe: a quiet line is saved without printing, and the save keeps the newe
   truthy(printed[1]:find("said aloud", 1, true), printed[1])
   truthy(probeHas(w, "said aloud"), "the printed line is saved too")
   truthy(probeHas(w, "kept quiet"), "the quiet line is saved")
-  for i = 1, 20000 do E.probe("line " .. i, true) end
+  for i = 1, 1000 do E.probe("line " .. i, true) end
   local p = w:db().probe
-  eq(#p, 20000)
-  truthy(p[1]:find("line 1$"), p[1])
-  truthy(p[20000]:find("line 20000$"), p[20000])
+  eq(#p, 300)
+  truthy(p[1]:find("line 701$"), p[1])
+  truthy(p[300]:find("line 1000$"), p[300])
   eq(#printed, 1, "none of them printed")
 end)
 
