@@ -123,6 +123,6 @@ Use your addon manager, or download the `Coffer` zip from [GitHub Releases](http
 
 ## Development
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the dev install, tests and releases.
+See [CONTRIBUTING.md](https://github.com/Chris221/Coffer/blob/main/CONTRIBUTING.md) for the dev install, tests and releases.
 
 License: GNU GPL v3.
