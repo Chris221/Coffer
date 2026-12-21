@@ -3,7 +3,11 @@
 local keys = require("keys")
 
 -- Source files whose every key must have a row. Grows as rows are written.
-local COVERED = { ["UI.lua"] = true }
+local COVERED = {
+  ["UI.lua"] = true,
+  ["LogTab.lua"] = true, ["Log.lua"] = true, ["SalesTab.lua"] = true, ["WealthTab.lua"] = true, ["Wealth.lua"] = true,
+  ["RecordsTab.lua"] = true, ["BoardTab.lua"] = true, ["Board.lua"] = true, ["Drops.lua"] = true,
+}
 
 local function scan(text)
   return keys.scanText(text, "T.lua")
