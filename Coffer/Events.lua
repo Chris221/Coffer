@@ -13,9 +13,9 @@ local unpack = unpack or table.unpack
 local L = ns.L
 
 local PREFIX = "|cffffd100Coffer probe:|r"
--- Raised from 300 for in-game testing of the leaderboard (a saved line for every pickup's farming
--- clock step); back to 300 before release.
-local PROBE_CAP = 20000
+-- Lines the probe keeps in CofferDB.probe, oldest dropped first. Raise it for a long in-game test,
+-- and put it back before a release.
+local PROBE_CAP = 300
 local QUEST_WINDOW = 3     -- s: QUEST_TURNED_IN -> money / items
 local TAXI_WINDOW = 3      -- s: TakeTaxiNode -> the flight's money (the map closes before it lands)
 local TOKEN_ARMED = 60     -- s: a WoW Token buy dialog at a known price -> the player's Accept and the gold taken

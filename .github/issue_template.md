@@ -6,14 +6,15 @@ labels: bug
 assignees: Chris221
 ---
 
-<!-- Got a Lua error? Type /snag, copy the report and paste it at https://bugs.chrissiena.com
-as well, so the full error comes with it. -->
+<!-- Quickest way to report: click Report a problem in Coffer's window (or type /coffer bug),
+copy the report Snag makes and paste it at https://bugs.chrissiena.com. It brings Coffer's recent
+activity and any Lua error with it. -->
 
 **Describe the issue**
 A clear and concise description of what the issue is. If gold landed under the wrong activity, say what you did (looted, sold on the AH, opened mail...) and where it showed up.
 
 **Coffer version**
-1.x.x
+1.x.x (in Options → AddOns → Coffer)
 
 **To Reproduce**
 Steps to reproduce the behavior:
@@ -28,7 +29,8 @@ If you got one, paste the full text from Snag, BugSack or the default error fram
 If applicable, add screenshots of the Coffer window.
 
 **Client (please complete the following information):**
- - Game: WoW Forever
+ - Game: WoW Forever, Retail, Mists of Pandaria Classic, Classic Era or Burning Crusade Anniversary
+ - Game language:
  - OS: Windows/Mac
 
 **Additional context**

@@ -1,7 +1,7 @@
 # Coffer
 
 ## Changes
-### Unreleased
+### Changes in 1.1.0
 - Coffer now reads in German, French, Spanish, Portuguese, Italian, Russian, Korean and Chinese (Simplified and Traditional)
 - A one-time note asks players on those languages to report wording with `/coffer bug`
 - Auction House mail is recognised on game languages other than English
