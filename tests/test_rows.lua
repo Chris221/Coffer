@@ -3,7 +3,7 @@
 local keys = require("keys")
 
 -- Source files whose every key must have a row. Grows as rows are written.
-local COVERED = {}
+local COVERED = { ["UI.lua"] = true }
 
 local function scan(text)
   return keys.scanText(text, "T.lua")

@@ -756,6 +756,9 @@ end
 
 test("note: said once on a translated client, then never again", function()
   local w, said = noteWorld({ locale = "deDE" })
+  -- The note's own line has no row here, so its button's label reads English too.
+  local label = "Report a problem"
+  w.ns.Locale.add(label, label, label, label, label, label, label, label, label, label)
   w:login()
   eq(noteCount(said), 1)
   eq(said[#said], "|cffffd100Coffer|r was written in English, and its translations are new. If any wording reads wrong, please report it with the window's Report a problem button or /coffer bug.")
