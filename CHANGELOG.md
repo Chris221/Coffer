@@ -1,18 +1,18 @@
 # Coffer
 
 ## Changes
-### Unreleased
-- On WoW Forever, mobs you loot in a dungeon get their names once you are back outside, where the game no longer hides them. They used to stay Unknown mob; those already recorded get their names too
-- What you get from disenchanting, prospecting and milling counts under Crafted and carries what the item you broke down cost. It used to count as Chests & containers, with its whole sale as profit. What is already recorded stays where it is; click an entry in the Log to move it
+### Changes in 1.2.0
 - Pickpocketing and Lockboxes are activities of their own. What you pickpocket used to count as Mob drops, and what comes out of a lockbox, a junkbox or a chest opened with Pick Lock as Chests & containers. What is already recorded stays where it is; click an entry in the Log to move it
 - On the Board, and in what you share, pickpocketing still counts as Mob drops: it is part of the same run
+- What you get from disenchanting, prospecting and milling counts under Crafted and carries what the item you broke down cost. It used to count as Chests & containers, with its whole sale as profit. What is already recorded stays where it is; click an entry in the Log to move it
 - An item that reaches your bags long after its loot window, such as one won on a group roll, now counts under what it dropped from instead of Already owned. So does an item you win on a roll from a corpse someone else opened, on game versions that show roll results. Items already recorded stay as they are
-- Quest gold that arrives a moment before the game says the quest was turned in now counts under Quests. It used to land in Other income, or in Mob drops while in a group
 - Items under Already owned say when you picked them up, or that Coffer never saw them arrive. Hover one to see the session
-- Buying an item back from a vendor undoes its sale. The item keeps where it came from and what it cost, where it used to come back as Already owned with the sale still counted
-- Training costs name the right skills when you buy several in a row
 - On WoW Forever, gold and items you mail or trade between your own characters are recognised as yours: the gold is a transfer, and items mailed to another of your characters keep where they came from. Surnames used to hide them, so the gold counted as spent and earned and the items as Mail
+- Buying an item back from a vendor undoes its sale. The item keeps where it came from and what it cost, where it used to come back as Already owned with the sale still counted
 - A repair charged at the same moment as your sales, as addons that sell and repair for you do it, shows at its full cost and the items at their full price. It used to come off the items' price, sometimes with no repair shown at all
+- On WoW Forever, mobs you loot in a dungeon get their names once you are back outside, where the game no longer hides them. They used to stay Unknown mob; those already recorded get their names too
+- Quest gold that arrives a moment before the game says the quest was turned in now counts under Quests. It used to land in Other income, or in Mob drops while in a group
+- Training costs name the right skills when you buy several in a row
 - The Log starts a new line of looted coin when you change zones, so each line names the zone its coin came from
 - If you use the Snag Companion app, you can choose there to share Coffer's saved data to help fix bugs that show no error. It is off until you turn it on, and other players' names are never sent. The README's Privacy section says what is
 
