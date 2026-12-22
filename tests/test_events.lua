@@ -3996,3 +3996,65 @@ test("events: probe logs a turn-in with the money the game says it pays", functi
   local p = w:db().probe
   truthy(p[#p]:find("quest 77 turned in, money 250", 1, true), p[#p])
 end)
+
+-- The probe's group roll lines (kept, not printed): they read rolls, and count nothing.
+local CLEAVER = "|cnIQ2:|Hitem:15232::::::::35:1484::1:1:12732::::::|h[Hacking Cleaver of Strength]|h|r"
+
+local function rollLines(w)
+  local out = {}
+  for _, line in ipairs(w:db().probe or {}) do
+    local text = line:match("(roll .*)$")
+    if text then out[#out + 1] = text end
+  end
+  return out
+end
+
+local function historyDrop(w, info)
+  w.api.C_LootHistory = { GetSortedInfoForDrop = function() return info end }
+  w:fire("LOOT_HISTORY_UPDATE_DROP", 2712, 5)
+end
+
+test("events: the probe keeps a group roll's start, win and result", function()
+  local w = rollWorld()
+  w.ns.state.probe = true
+  w.api.GetLootRollItemLink = function(id) return id == 12 and CLEAVER or nil end
+  w:fire("START_LOOT_ROLL", 12, 60000, 77)
+  w:fire("LOOT_ITEM_ROLL_WON", CLEAVER, 1, 2, 88, false)
+  historyDrop(w, { itemHyperlink = CLEAVER, winner = { isSelf = true, playerName = "Someone Else" } })
+  historyDrop(w, { itemHyperlink = CLEAVER, winner = { isSelf = false, playerName = "Someone Else" } })
+  eq(rollLines(w), {
+    "roll 12 started: item 15232, loot 77",
+    "roll won: item 15232 x1, type 2, rolled 88",
+    "roll result: item 15232, drop 5 of encounter 2712, won by you",
+    "roll result: item 15232, drop 5 of encounter 2712, won by another player",
+  })
+end)
+
+test("events: a roll still open, or all passed, adds no result line", function()
+  local w = rollWorld()
+  w.ns.state.probe = true
+  historyDrop(w, { itemHyperlink = CLEAVER })
+  historyDrop(w, { itemHyperlink = CLEAVER, allPassed = true })
+  historyDrop(w, nil)
+  eq(rollLines(w), {})
+end)
+
+test("events: roll lines need the probe, and survive missing or secret values", function()
+  local w = rollWorld()
+  w:fire("START_LOOT_ROLL", 12, 60000, 77)
+  w:fire("LOOT_ITEM_ROLL_WON", CLEAVER, 1, 2, 88, false)
+  historyDrop(w, { itemHyperlink = CLEAVER, winner = { isSelf = true } })
+  eq(rollLines(w), {})
+  w.ns.state.probe = true
+  w.api.C_LootHistory, w.api.GetLootRollItemLink = nil, nil
+  w.api.issecretvalue = function(v) return v == CLEAVER end
+  w:fire("LOOT_HISTORY_UPDATE_DROP", 2712, 5)
+  w:fire("START_LOOT_ROLL", 12, 60000, nil)
+  w:fire("LOOT_ITEM_ROLL_WON", CLEAVER, 1, 2, 88, false)
+  historyDrop(w, { itemHyperlink = CLEAVER, winner = { isSelf = true } })
+  eq(rollLines(w), {
+    "roll 12 started: item ?, loot ?",
+    "roll won: item ? x1, type 2, rolled 88",
+    "roll result: item ?, drop 5 of encounter 2712, won by you",
+  })
+end)

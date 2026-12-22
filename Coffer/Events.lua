@@ -1129,6 +1129,43 @@ function handlers.QUEST_TURNED_IN(questID, _, money)
   probe(string.format("quest %s turned in, money %s", tostring(plain(questID)), tostring(plain(money))))
 end
 
+-- Group rolls, for the probe only: nothing is counted from them. An item won from a corpse someone
+-- else opened never shows in a loot window here, so these lines tell which events name it and how
+-- long before it lands. Kept, not printed; a winner's name is never saved.
+local function linkID(link)
+  link = plain(link)
+  return type(link) == "string" and link:match("item:(%d+)") or "?"
+end
+
+local function shown(v)
+  v = plain(v)
+  return v == nil and "?" or tostring(v)
+end
+
+function handlers.START_LOOT_ROLL(rollID, _, lootHandle)
+  if not state.probe then return end
+  probe(string.format("roll %s started: item %s, loot %s", shown(rollID),
+    linkID(ask(E.api.GetLootRollItemLink, rollID)), shown(lootHandle)), true)
+end
+
+function handlers.LOOT_ITEM_ROLL_WON(link, quantity, rollType, roll)
+  if not state.probe then return end
+  probe(string.format("roll won: item %s x%s, type %s, rolled %s", linkID(link), shown(quantity),
+    shown(rollType), shown(roll)), true)
+end
+
+-- Fires for every change to a drop; only a finished roll is kept.
+function handlers.LOOT_HISTORY_UPDATE_DROP(encounterID, key)
+  if not state.probe then return end
+  local history = E.api.C_LootHistory
+  local info = history and ask(history.GetSortedInfoForDrop, encounterID, key)
+  local winner = type(info) == "table" and plain(info.winner)
+  if type(winner) ~= "table" then return end
+  local mine = plain(winner.isSelf)
+  probe(string.format("roll result: item %s, drop %s of encounter %s, won by %s", linkID(info.itemHyperlink),
+    shown(key), shown(encounterID), mine and "you" or mine == false and "another player" or "?"), true)
+end
+
 -- Equipping moves an item between the bags and a slot; Bags.Carried counts both, so nothing is lost.
 function handlers.PLAYER_EQUIPMENT_CHANGED() handlers.BAG_UPDATE_DELAYED() end
 
