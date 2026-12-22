@@ -150,6 +150,12 @@ local function mergeRows(earned)
         t.costGross = (t.costGross or 0) + it.costGross
         if it.costEst then t.costEst = true end
       end
+      for s, p in pairs(it.picked or {}) do
+        t.picked = t.picked or {}
+        local q = t.picked[s]
+        if not q then q = { n = 0, day = p.day, start = p.start, name = p.name }; t.picked[s] = q end
+        q.n = q.n + p.n
+      end
       for unit, n in pairs(it.prices or {}) do
         t.prices = t.prices or {}
         t.prices[unit] = (t.prices[unit] or 0) + n
@@ -225,7 +231,7 @@ function UI.Lines(view, expanded)
         lines[#lines + 1] = { kind = "item", itemID = it.itemID, n = it.n, text = "item:" .. it.itemID,
                               indent = 1, copper = it.copper, held = it.held, listed = it.listed,
                               costed = it.costed, cost = it.cost, costGross = it.costGross, costEst = it.costEst,
-                              prices = it.prices }
+                              prices = it.prices, picked = it.picked }
         local cost = UI.CostText(it)
         if cost then lines[#lines + 1] = { kind = "detail", indent = 2, text = cost } end
       end
@@ -281,6 +287,47 @@ function UI.CostText(it)
   return text
 end
 
+-- A "YYYYMMDD" date as shown (noon, so a clock change can't move the date).
+local function dayText(fmt, day)
+  return ns.Date(fmt, (_G.time or os.time)({ year = tonumber(day:sub(1, 4)), month = tonumber(day:sub(5, 6)),
+    day = tonumber(day:sub(7, 8)), hour = 12 }), true)
+end
+
+-- When an Already owned item was picked up, for its row: a date or the first and last one, or that
+-- Coffer never saw it arrive. picked is Query's { [session or "none"] = { n, day, start, name } }.
+function UI.PickedText(picked)
+  local from, to
+  for s, p in pairs(picked or {}) do
+    if s ~= "none" then
+      if not from or p.day < from then from = p.day end
+      if not to or p.day > to then to = p.day end
+    end
+  end
+  if not from then return picked and picked.none and L("pickup not seen") or nil end
+  if from == to then return L("picked up {date}", { date = dayText(L("%b %d"), from) }) end
+  return L("picked up {from} to {to}", { from = dayText(L("%b %d"), from), to = dayText(L("%b %d"), to) })
+end
+
+local PICKED_LINES = 5 -- sessions the hover names
+
+-- The same for the hover: each session it was picked up in, newest first, as the Log names them.
+local function pickedLines(picked, add)
+  local list = {}
+  for s, p in pairs(picked or {}) do
+    if s ~= "none" then list[#list + 1] = { s = s, p = p } end
+  end
+  table.sort(list, function(a, b) return a.s > b.s end)
+  local function line(text, n) add(n > 1 and text .. " " .. L("×{n}", { n = n }) or text) end
+  for i = 1, math.min(#list, PICKED_LINES) do
+    local p = list[i].p
+    local where = p.name or p.start and ns.StartText(p) or dayText(L("%b %d %Y"), p.day)
+    line(L("Picked up in {where}", { where = where }), p.n)
+  end
+  local more = #list - PICKED_LINES
+  if more > 0 then add(Ln("and {n} more session", "and {n} more sessions", more)) end
+  if picked and picked.none then line(L("Coffer didn't see this arrive"), picked.none.n) end
+end
+
 -- How a craft's material was priced.
 local function howText(how)
   local names = { bought = L("bought"), crafted = L("crafted"), free = L("free"), market = L("~market"),
@@ -288,13 +335,15 @@ local function howText(how)
   return names[how] or tostring(how)
 end
 
--- Lines for an item's tooltip after the game's own: each price it sold for, what its last craft
+-- Lines for an item's tooltip after the game's own: when an Already owned item was picked up, each
+-- price it sold for, what its last craft
 -- used (db.crafts), cost and profit, what is still listed (char's tally; nil: not shown), and the
 -- mobs it drops from (Drops.TipLines). nameOf(itemID) gives a material's name; zoneName(z) a
 -- zone's name (default UI.ZoneName). Returns { { text, r, g, b } }.
 function UI.ItemTip(line, db, char, nameOf, zoneName)
   local out = {}
   local function add(text, r, g, b) out[#out + 1] = { text = text, r = r or 0.8, g = g or 0.8, b = b or 0.8 } end
+  pickedLines(line.picked, add)
   local units = {}
   for unit in pairs(line.prices or {}) do units[#units + 1] = unit end
   table.sort(units, function(a, b) return a > b end)
@@ -818,6 +867,7 @@ local function makeList(parent, name, x, y, right, bottom)
         if line.n > 0 then counts[#counts + 1] = L("{n} sold", { n = line.n }) end
         if (line.held or 0) > 0 then counts[#counts + 1] = L("{n} held", { n = line.held }) end
         if (line.listed or 0) > 0 then counts[#counts + 1] = L("{n} listed", { n = line.listed }) end
+        counts[#counts + 1] = UI.PickedText(line.picked)
         text = label .. " |cffaaaaaa" .. table.concat(counts, L(" · ")) .. "|r"
         icon = itemIcon
       elseif kind == "row" then

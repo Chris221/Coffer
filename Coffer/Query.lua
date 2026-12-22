@@ -193,6 +193,62 @@ local function cashTotals(buckets)
   return cashIn, spent, spentBy, tin, tout, by, details
 end
 
+-- Adds n units of an Already owned item, picked up in session s (nil: Coffer never saw them arrive),
+-- to picked = { [s or "none"] = { n, day = "YYYYMMDD", start, name } }. A compacted session leaves only
+-- its date; one with not even that is left out.
+local function addPicked(db, picked, s, day, n)
+  local key = s or "none"
+  local p = picked[key]
+  if not p then
+    p = { n = 0 }
+    if s then
+      local run = db.sessions[s]
+      p.day = day or run and (run.startDay or ns.DayKey(run.start))
+        or (db.sessionDay and db.sessionDay[s] or ""):match("^(%d+):")
+      if not p.day then return end
+      if run then p.start, p.name = run.start, run.name end
+    end
+    picked[key] = p
+  end
+  p.n = p.n + n
+end
+
+-- When the Already owned items sold in the selection were picked up, from the log (the activity
+-- cells don't say): { [activity key] = { [itemID] = picked } }.
+local function soldPickups(db, sel)
+  local out = { ["unknown"] = {}, ["unknown*"] = {} }
+  for _, ev in ipairs(db.events or {}) do
+    if ev.o == "unknown" and ev.item and (ev.d or 0) > 0 then
+      local run = db.sessions[ev.sid]
+      local archive = db.sessionDay and db.sessionDay[ev.sid]
+      local shown = run and sel.ids[ev.sid] and sel.include(ns.DayKey(math.max(run.start, ev.t)))
+      if shown or (archive and sel.days[archive]) then
+        local items = out[ev.est and "unknown*" or "unknown"]
+        items[ev.item] = items[ev.item] or {}
+        addPicked(db, items[ev.item], ev.s, ev.day, ev.n or 0)
+      end
+    end
+  end
+  return out
+end
+
+-- Gives each item of the Already owned rows its pickups: sold (the log), held and listed (unsold).
+local function addPickups(db, sel, rows, unsold)
+  local sold
+  for _, row in ipairs(rows) do
+    if row.origin == "unknown" then
+      local key = row.origin .. (row.estimated and "*" or "")
+      sold = sold or soldPickups(db, sel)
+      local stock = unsold[key]
+      for _, it in ipairs(row.items) do
+        local picked = sold[key][it.itemID] or {}
+        for _, h in ipairs(stock and stock.pickups[it.itemID] or {}) do addPicked(db, picked, h.s, h.day, h.n) end
+        if next(picked) then it.picked = picked end
+      end
+    end
+  end
+end
+
 -- Unsold stock per origin key: { [key] = { n = units, items = { [itemID] = units } } }.
 local function unsoldCounts(db, sel)
   local counts = {}
@@ -204,10 +260,15 @@ local function unsoldCounts(db, sel)
       if (sel.ids[s] and sel.include(e.day or sel.ids[s])) or sel.days[archive] then
         local key = (e.o or "unknown") .. (e.est and "*" or "")
         local c = counts[key]
-        if not c then c = { n = 0, items = {}, listed = {} }; counts[key] = c end
+        if not c then c = { n = 0, items = {}, listed = {}, pickups = {} }; counts[key] = c end
         c.n = c.n + (e.n or 0)
         c.items[itemID] = (c.items[itemID] or 0) + (e.n or 0)
         if listed then c.listed[itemID] = (c.listed[itemID] or 0) + e.n end
+        if e.o == nil or e.o == "unknown" then
+          local held = c.pickups[itemID] or {}
+          c.pickups[itemID] = held
+          held[#held + 1] = { s = s, day = e.day, n = e.n or 0 }
+        end
       end
     end
   end
@@ -359,6 +420,7 @@ function Query.View(db, opts)
   for _, b in ipairs(sel.list) do active = active + (b.active or 0) end
   local unsold = unsoldCounts(db, sel)
   local earned, earnedTotal = earnedRows(sel, unsold)
+  addPickups(db, sel, earned, unsold)
   local unsoldValue = priceUnsold(earned, unsold, opts.price)
   local cashIn, spentTotal, spentBy, tin, tout, tby, details = cashTotals(sel.list)
   local spent = {}
