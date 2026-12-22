@@ -46,6 +46,8 @@ local state = {
   taxiAt = nil,       -- TakeTaxiNode called (the flight is paid after TAXIMAP_CLOSED)
   pendingLoot = {},   -- itemID -> { o, est, at, m, z } from the last loot windows (m: npc id of the mob, false when mixed; z: the zone)
   lateLoot = {},      -- loot that has not reached the bags yet, kept longer (Bags.Remember)
+  landed = {},        -- what just reached the bags, for a roll reported after its item (Bags.Won)
+  rolls = {},         -- rolls won this session, once each: "encounter:drop" -> item link
   corpses = { seen = {}, order = {} }, -- this session's looted corpses: seen[guid] = { [itemID] = true }, order = guids oldest first
   mobNames = {},      -- npcID -> name seen this session (target, mouseover)
   lootOrigin = nil, lootClosedAt = nil,
@@ -1129,9 +1131,9 @@ function handlers.QUEST_TURNED_IN(questID, _, money)
   probe(string.format("quest %s turned in, money %s", tostring(plain(questID)), tostring(plain(money))))
 end
 
--- Group rolls, for the probe only: nothing is counted from them. An item won from a corpse someone
--- else opened never shows in a loot window here, so these lines tell which events name it and how
--- long before it lands. Kept, not printed; a winner's name is never saved.
+-- Group rolls. An item won from a corpse someone else opened never shows in a loot window here; the
+-- loot history says who won (Bags.Won). The other two events only leave probe lines, kept, not
+-- printed; a winner's name is never saved.
 local function linkID(link)
   link = plain(link)
   return type(link) == "string" and link:match("item:(%d+)") or "?"
@@ -1154,14 +1156,24 @@ function handlers.LOOT_ITEM_ROLL_WON(link, quantity, rollType, roll)
     shown(rollType), shown(roll)), true)
 end
 
--- Fires for every change to a drop; only a finished roll is kept.
+-- Fires for every change to a drop, also after its roll is over: a win counts once, until the drop is
+-- rolled for again (the client reuses its key).
 function handlers.LOOT_HISTORY_UPDATE_DROP(encounterID, key)
-  if not state.probe then return end
   local history = E.api.C_LootHistory
   local info = history and ask(history.GetSortedInfoForDrop, encounterID, key)
   local winner = type(info) == "table" and plain(info.winner)
-  if type(winner) ~= "table" then return end
+  local drop = shown(encounterID) .. ":" .. shown(key)
+  if type(winner) ~= "table" then
+    if type(info) == "table" then state.rolls[drop] = nil end
+    return
+  end
   local mine = plain(winner.isSelf)
+  local link, char = plain(info.itemHyperlink), charData()
+  local itemID = tonumber(linkID(link))
+  if mine and itemID and char and state.rolls[drop] ~= link then
+    state.rolls[drop] = link
+    ns.Bags.Won(char, itemID, "roll " .. drop)
+  end
   probe(string.format("roll result: item %s, drop %s of encounter %s, won by %s", linkID(info.itemHyperlink),
     shown(key), shown(encounterID), mine and "you" or mine == false and "another player" or "?"), true)
 end

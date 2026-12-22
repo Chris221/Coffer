@@ -8,6 +8,7 @@ ns.Bags = Bags
 
 Bags.LOOT_WINDOW = 3   -- s: loot window entry -> bag increase
 Bags.LATE_WINDOW = 180 -- s: the same for an item nothing else explains (a group roll, a window left open)
+Bags.WIN_WINDOW = 10   -- s: an item in the bags -> its roll reported as won
 Bags.CAST_WINDOW = 1   -- s: own tradeskill cast or container use -> bag increase
 Bags.SPEND_WINDOW = 2  -- s: AH spend -> bag increase
 Bags.TAKE_WINDOW = 3   -- s: inbox take / finished trade -> bag increase
@@ -662,7 +663,7 @@ local function lootFor(st, itemID, t)
 end
 
 -- Loot remembered for LATE_WINDOW (state.lateLoot): what each loot window held and has not reached
--- the bags yet, oldest first: { id, src, win, n, o, m, z, at }. A group roll gives its item long after
+-- the bags yet, oldest first: { id, src, win, n, o, m, z, at, won } (won: a roll, not a window: Bags.Won). A group roll gives its item long after
 -- LOOT_WINDOW. src is the corpse or chest: opened again, it says anew how many are left there.
 -- win is the window itself (any table), so two slots of one item in it add up.
 function Bags.Remember(itemID, src, win, n, p)
@@ -678,7 +679,8 @@ function Bags.Remember(itemID, src, win, n, p)
       return
     end
   end
-  late[#late + 1] = { id = itemID, src = src, win = win, n = n, o = p.o, m = p.m, z = p.z, at = p.at }
+  late[#late + 1] = { id = itemID, src = src, win = win, n = n, o = p.o, m = p.m, z = p.z, at = p.at,
+    won = p.won }
 end
 
 -- Takes up to n of itemID out of the remembered loot, oldest first (newest first for loot that came
@@ -701,6 +703,56 @@ local function takeLate(itemID, n, newest)
   return out, n
 end
 
+-- Keeps what just reached the bags for WIN_WINDOW (state.landed): { id, n, at, o }, o being the guess
+-- it was filed under, or nil when a loot window explained it. A roll's win can be reported after it.
+local function landed(itemID, n, o)
+  local list, t = ns.Events.state.landed, ns.Events.now()
+  for i = #list, 1, -1 do
+    if t - list[i].at > Bags.WIN_WINDOW then table.remove(list, i) end
+  end
+  if n > 0 then list[#list + 1] = { id = itemID, n = n, at = t, o = o } end
+end
+
+-- Takes one unit of itemID, picked up this session and guessed as o, out of the tally (newest first).
+local function takeGuess(char, itemID, o)
+  local st = ns.Events.state
+  local list = char.tally and char.tally.bags and char.tally.bags[itemID] or {}
+  for i = #list, 1, -1 do
+    local e = list[i]
+    if e.o == o and e.est and not e.fx and st.session and e.s == st.session.id and e.c == st.charKey then
+      e.n = e.n - 1
+      if e.n <= 0 then table.remove(list, i) end
+      if #list == 0 then char.tally.bags[itemID] = nil end
+      return true
+    end
+  end
+  return false
+end
+
+-- The player won a roll for one itemID (src names the drop). Loot from a corpse someone else opened
+-- shows in no loot window here, so the win is all that says it dropped. The item may still be on its
+-- way (remember it) or just have come, as a guess (correct it).
+function Bags.Won(char, itemID, src)
+  local E = ns.Events
+  local st, t = E.state, E.now()
+  -- A loot window here held it: that knows the mob, and explains it already.
+  for _, e in ipairs(st.lateLoot) do
+    if e.id == itemID and not e.won and t - e.at <= Bags.LATE_WINDOW then return end
+  end
+  local p = { o = "mob", at = t, z = E.Zone(), won = true }
+  for _, guessed in ipairs({ true, false }) do
+    for i = #st.landed, 1, -1 do
+      local g = st.landed[i]
+      if g.id == itemID and g.n > 0 and (g.o ~= nil) == guessed and t - g.at <= Bags.WIN_WINDOW then
+        g.n = g.n - 1
+        if guessed and takeGuess(char, itemID, g.o) then Bags.Pickup(char, itemID, 1, p) end
+        return
+      end
+    end
+  end
+  Bags.Remember(itemID, src, {}, 1, p)
+end
+
 -- Put a returned auction back: listed entries first, then a guess for the rest.
 local function unlist(char, itemID, n)
   local l = char.tally and char.tally.listed and char.tally.listed[itemID]
@@ -710,7 +762,8 @@ local function unlist(char, itemID, n)
 end
 
 -- One bag increase: n more of itemID than before. Returns nothing; adds to char's tally.
-function Bags.Pickup(char, itemID, n)
+-- won: the roll that explains it (Bags.Won), when that is known.
+function Bags.Pickup(char, itemID, n, won)
   local E = ns.Events
   local st, db = E.state, E.db()
   local t = E.now()
@@ -760,11 +813,14 @@ function Bags.Pickup(char, itemID, n)
     end
   end
 
+  if won then return looted(won, n) end
+
   -- 1. A loot window that held this item.
   local p = lootFor(st, itemID, t)
   if p then
     st.pendingLoot[itemID] = nil
     takeLate(itemID, n, true)
+    landed(itemID, n)
     return looted(p, n)
   end
   -- 2. Own tradeskill cast or a container opened from the bags, just now. A craft's product carries
@@ -863,8 +919,10 @@ function Bags.Pickup(char, itemID, n)
           t - part.p.at, part.p.o))
       end
       looted(part.p, part.n)
+      if not part.p.won then landed(itemID, part.n) end
     end
     n = left
+    landed(itemID, n, E.guess(itemID))
   end
   -- 5. Nothing known: guess from the item type.
   guess(n)

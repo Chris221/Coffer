@@ -4058,3 +4058,131 @@ test("events: roll lines need the probe, and survive missing or secret values", 
     "roll result: item ?, drop 5 of encounter 2712, won by you",
   })
 end)
+
+-- A roll won on a corpse someone else opened: no loot window here ever held the item.
+local BOOTS_LINK = "|cnIQ2:|Hitem:4313::::::::35:1484|h[Red Linen Boots]|h|r"
+local function won(w, key, winner)
+  w.api.C_LootHistory = { GetSortedInfoForDrop = function()
+    return { itemHyperlink = BOOTS_LINK, winner = winner or { isSelf = true } }
+  end }
+  w:fire("LOOT_HISTORY_UPDATE_DROP", 2712, key or 5)
+end
+local function boots(w)
+  local out = {}
+  for _, e in ipairs(w:char().tally.bags[BOOTS] or {}) do out[#out + 1] = e.o .. (e.est and "*" or "") .. " " .. e.n end
+  return out
+end
+
+test("events: a roll won on someone else's corpse is a mob drop, whichever comes first", function()
+  local w = rollWorld()
+  won(w)
+  w:wait(4)
+  w:add(BOOTS, 1)
+  local drop = { { o = "mob", n = 1, s = w:session().id, c = "Mainy-Realm", z = 1436 } }
+  eq(w:char().tally.bags[BOOTS], drop, "the win, then the item")
+  w = rollWorld()
+  w:add(BOOTS, 1)
+  eq(boots(w), { "unknown* 1" })
+  w:wait(2)
+  won(w)
+  eq(w:char().tally.bags[BOOTS], drop, "the item, then the win")
+end)
+
+test("events: a win someone else had, or one long after the item, changes nothing", function()
+  local w = rollWorld()
+  w:add(BOOTS, 1)
+  won(w, 5, { isSelf = false })
+  eq(boots(w), { "unknown* 1" })
+  w:wait(w.ns.Bags.WIN_WINDOW + 1)
+  won(w, 6)
+  eq(boots(w), { "unknown* 1" })
+end)
+
+test("events: a win is used once, however often its drop is reported", function()
+  local w = rollWorld()
+  won(w); won(w)
+  w:add(BOOTS, 1)
+  won(w)
+  w:wait(20)
+  w:add(BOOTS, 1)
+  eq(boots(w), { "mob 1", "unknown* 1" })
+  won(w)
+  eq(boots(w), { "mob 1", "unknown* 1" })
+end)
+
+test("events: two wins of one item cover two", function()
+  local w = rollWorld()
+  won(w, 5); won(w, 6)
+  w:add(BOOTS, 2)
+  eq(boots(w), { "mob 2" })
+  w = rollWorld()
+  w:add(BOOTS, 2)
+  won(w, 5)
+  eq(boots(w), { "unknown* 1", "mob 1" })
+  won(w, 6)
+  eq(boots(w), { "mob 2" })
+end)
+
+test("events: a drop key rolling again for a new drop counts again", function()
+  local w = rollWorld()
+  won(w)
+  w:add(BOOTS, 1)
+  w:wait(20)
+  historyDrop(w, { itemHyperlink = BOOTS_LINK })
+  won(w)
+  w:add(BOOTS, 1)
+  eq(boots(w), { "mob 2" })
+end)
+
+test("events: a win of loot seen in its own window adds nothing to it", function()
+  local w = rollWorld()
+  bootsLooted(w)
+  won(w)
+  w:wait(5)
+  w:add(BOOTS, 1)
+  eq(w:char().tally.bags[BOOTS][1].m, 116, "the window knows the mob")
+  w:wait(20)
+  w:add(BOOTS, 1)
+  eq(boots(w), { "mob 1", "unknown* 1" })
+  w = rollWorld()
+  bootsLooted(w)
+  w:wait(5)
+  w:add(BOOTS, 1)
+  won(w)
+  w:wait(20)
+  w:add(BOOTS, 1)
+  eq(boots(w), { "mob 1", "unknown* 1" }, "the win reported after the item")
+end)
+
+test("events: a win corrects only the unit that just came, never older stock or a sold one", function()
+  local w = rollWorld()
+  w:add(BOOTS, 1)
+  w:wait(60)
+  w:add(BOOTS, 1)
+  won(w)
+  eq(boots(w), { "unknown* 1", "mob 1" })
+  w = rollWorld()
+  w:add(BOOTS, 1)
+  w:remove(BOOTS, 1)
+  won(w)
+  eq(boots(w), {})
+end)
+
+test("events: a win counts with the probe off, and never overrides a purchase", function()
+  local w = rollWorld()
+  won(w)
+  w:fire("MERCHANT_SHOW")
+  w.ns.state.buys[BOOTS] = { cost = 50 }
+  w:add(BOOTS, 1)
+  eq(boots(w), { "bought 1" })
+end)
+
+test("events: a win reported again for a new roll leaves other remembered loot alone", function()
+  local w = rollWorld()
+  won(w)                 -- not landed yet
+  loot(w, { { id = 2589, n = 1, guid = G1 } })
+  w:fire("LOOT_CLOSED")
+  historyDrop(w, { itemHyperlink = BOOTS_LINK })
+  won(w)                 -- the same drop key, rolled again
+  for _, e in ipairs(w.ns.state.lateLoot) do eq(e.won, e.id == BOOTS or nil, tostring(e.id)) end
+end)
