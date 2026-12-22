@@ -245,11 +245,16 @@ function new_world(opts)
     if v then return v.type, v.name, "Buyer", v.bid, v.bid, v.deposit, v.cut, 0, 0, 0, v.count end
   end
   api.GetSendMailMoney = function() return w.sendMoney or 0 end
-  -- Trainer rows (index -> { name, sub }) and flight destinations (index -> name).
+  -- Trainer rows (index -> { name, sub, cost }) and flight destinations (index -> name). A row with
+  -- no cost reads as the client giving none.
   w.trainer, w.taxiNames = {}, {}
   api.GetTrainerServiceInfo = function(i)
     local t = w.trainer[i]
     if t then return t.name, "available", 0, 1, t.sub end
+  end
+  api.GetTrainerServiceCost = function(i)
+    local t = w.trainer[i]
+    if t and t.cost then return t.cost, 0, 0 end
   end
   api.TaxiNodeName = function(i) return w.taxiNames[i] end
   api.GetSendMailItem = function(i)

@@ -230,6 +230,11 @@ function Money.Attribute(delta, ctx, char, alts)
     for _, p in ipairs(ctx.vendorParts) do
       out[#out + 1] = { t = t, d = -p.paid, cat = "vendorbuy", item = p.id, n = p.n }
     end
+  elseif delta < 0 and ctx.trainerParts and negativeCat(ctx, alts) == "training" then
+    -- One money change paid for several trainer skills: a record each, at its cost.
+    for _, p in ipairs(ctx.trainerParts) do
+      out[#out + 1] = { t = t, d = -p.paid, cat = "training", ch = p.name }
+    end
   elseif delta < 0 then
     out[1] = negative(t, delta, ctx, alts)
   else

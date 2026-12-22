@@ -129,12 +129,19 @@ function hooks.TakeTaxiNode(index)
   state.taxiTo = type(name) == "string" and name ~= "" and name or nil
 end
 
--- A skill bought at a trainer: its name (and rank), for the money it takes.
+-- A skill bought at a trainer: its name (and rank) and cost, for the money it takes (Events.lua:
+-- trainerPaid). Train clicked again before the list catches up reads the same skill, which the
+-- server refuses: a skill waiting for its money, or paid for moments ago, is not queued twice. A
+-- free skill takes no money and is not queued.
 function hooks.BuyTrainerService(index)
   local name, _, _, _, sub = ask(E.api.GetTrainerServiceInfo, index)
   if type(name) ~= "string" or name == "" then return end
   if type(sub) == "string" and sub ~= "" then name = name .. " (" .. sub .. ")" end
-  E.queue(state.trainerBuys, { name = name })
+  if E.trainerPending(name) then return end
+  local cost = tonumber(plain(ask(E.api.GetTrainerServiceCost, index)))
+  if cost == 0 then return end
+  E.queue(state.trainerBuys, { name = name, cost = cost })
+  probe(string.format("trainer buy queued: %s for %s", name, tostring(cost)))
 end
 
 -- Gold to or from the warband bank or guild bank: a transfer, if money of the expected sign moves

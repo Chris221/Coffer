@@ -757,6 +757,69 @@ test("events: training, flights and vendor buys keep what was bought", function(
   eq({ vb[1].item, vb[1].n, vb[2].item, vb[2].n }, { 2318, 1, 159, 5 })
 end)
 
+-- The training records as "name=copper", in order.
+local function trainingNames(w)
+  local out = {}
+  for _, e in ipairs(w:events("training")) do out[#out + 1] = tostring(e.ch) .. "=" .. -e.d end
+  return out
+end
+-- A world at an open trainer whose rows are { name, rank, cost }.
+local function trainerWorld(rows)
+  local w = new_world({ money = 100000, client = "forever" })
+  w:login()
+  for i, r in ipairs(rows) do w.trainer[i] = { name = r[1], sub = r[2] or "", cost = r[3] } end
+  w:fire("TRAINER_SHOW")
+  return w
+end
+
+test("events: two skills charged as one money change get a record each", function()
+  local w = trainerWorld({ { "Hammer of Justice", "Rank 2", 4320 }, { "Redemption", "Rank 2", 4320 },
+    { "Seal of Fury", "Rank 3", 5490 } })
+  w.hooks.BuyTrainerService(1)
+  w.hooks.BuyTrainerService(2)
+  w.hooks.BuyTrainerService(3)
+  w:pay(-8640)
+  w:pay(-5490)
+  eq(trainingNames(w), { "Hammer of Justice (Rank 2)=4320", "Redemption (Rank 2)=4320", "Seal of Fury (Rank 3)=5490" })
+  eq(w:recordedSum(), -8640 - 5490)
+end)
+
+test("events: three skills in one money change", function()
+  local w = trainerWorld({ { "Concentration Aura", "", 3060 }, { "Holy Light", "Rank 4", 3060 },
+    { "Seal of the Crusader", "Rank 2", 3060 } })
+  for i = 1, 3 do w.hooks.BuyTrainerService(i) end
+  w:pay(-9180)
+  eq(trainingNames(w), { "Concentration Aura=3060", "Holy Light (Rank 4)=3060", "Seal of the Crusader (Rank 2)=3060" })
+end)
+
+test("events: Train clicked twice on one skill charges and names it once", function()
+  local w = trainerWorld({ { "Blessing of Wisdom", "Rank 2", 4320 }, { "Hammer of Justice", "Rank 2", 4320 } })
+  w.hooks.BuyTrainerService(1)
+  w.hooks.BuyTrainerService(1) -- the list hadn't caught up; the server refuses this one
+  w:pay(-4320)
+  w.hooks.BuyTrainerService(1) -- again, after its money came
+  w.hooks.BuyTrainerService(2)
+  w:pay(-4320)
+  eq(trainingNames(w), { "Blessing of Wisdom (Rank 2)=4320", "Hammer of Justice (Rank 2)=4320" })
+end)
+
+test("events: a refused skill before the paid ones is dropped", function()
+  local w = trainerWorld({ { "Divine Intervention", "", 8100 }, { "Exorcism", "Rank 2", 7200 } })
+  w.hooks.BuyTrainerService(1) -- too low a level: no money moves
+  w.hooks.BuyTrainerService(2)
+  w:pay(-7200)
+  eq(trainingNames(w), { "Exorcism (Rank 2)=7200" })
+end)
+
+test("events: with no cost from the client, training names go oldest first", function()
+  local w = trainerWorld({ { "Tailoring", "Journeyman" }, { "Red Woolen Boots" } })
+  w.hooks.BuyTrainerService(1)
+  w.hooks.BuyTrainerService(2)
+  w:pay(-500)
+  w:pay(-200)
+  eq(trainingNames(w), { "Tailoring (Journeyman)=500", "Red Woolen Boots=200" })
+end)
+
 -- A world past its login's settling window, with a merchant row per { id, price, stack } bought once.
 local function crafter(buys)
   local w = new_world({ money = 100000, client = "forever" })
