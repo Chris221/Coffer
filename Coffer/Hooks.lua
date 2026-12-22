@@ -129,6 +129,13 @@ function hooks.TakeTaxiNode(index)
   state.taxiTo = type(name) == "string" and name ~= "" and name or nil
 end
 
+-- The Complete Quest click: the reward's money can land before QUEST_TURNED_IN, so the quest window
+-- (QUEST_WINDOW) opens here and starts again at the event.
+function hooks.GetQuestReward()
+  state.questAt = now()
+  E.probe("quest reward asked for")
+end
+
 -- A skill bought at a trainer: its name (and rank) and cost, for the money it takes (Events.lua:
 -- trainerPaid). Train clicked again before the list catches up reads the same skill, which the
 -- server refuses: a skill waiting for its money, or paid for moments ago, is not queued twice. A

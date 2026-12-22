@@ -46,6 +46,12 @@ local function fakeView(range)
   row("skinning").unsold = 3                          -- unsold stock with no price
   row("bought").copper, row("bought").unsold, row("bought").unsoldValue = 0, 3, 5000  -- only unsold stock
   row("mob").items = { { itemID = 2589, n = 9, copper = 1170 }, { itemID = 4865, n = 2, copper = 6 } }
+  row("unknown").items = {
+    { itemID = 13057, n = 2, copper = 9460, picked = { [40] = { n = 1, day = "20261217", start = 1797565894 },
+      [41] = { n = 2, day = "20261218" }, none = { n = 1 } } },
+    { itemID = 2997, n = 1, copper = 5, picked = { [40] = { n = 1, day = "20261217" } } },
+    { itemID = 2320, n = 1, copper = 4, picked = { none = { n = 1 } } } }
+  for i = 42, 46 do row("unknown").items[1].picked[i] = { n = 1, day = "202612" .. (i - 23) } end
   row("crafted").unsold = 1
   row("crafted").items = {
     { itemID = 4313, n = 5, copper = 11005, held = 1, listed = 3, costed = 5, cost = 8680, costGross = 11005, costEst = true,
@@ -218,6 +224,16 @@ test("marked: hovers on the Earned tab", function()
     text = hover(wool)
     truthy(text:find("along with 1 other item", 1, true), text)
     marked.check(tip.lines, ALLOW)
+    -- Already owned rows: the dates picked up, one date, and never seen to arrive
+    local owned = find(function(l) return l.kind == "item" and l.itemID == 13057 end)
+    truthy(owned.label:GetText():find("picked up", 1, true), owned.label:GetText())
+    text = hover(owned)
+    truthy(text:find("Picked up in", 1, true) and text:find("and 2 more sessions", 1, true), text)
+    truthy(text:find("Coffer didn't see this arrive", 1, true), text)
+    marked.check(tip.lines, ALLOW)
+    for _, id in ipairs({ 13057, 2997, 2320 }) do
+      marked.check({ find(function(l) return l.kind == "item" and l.itemID == id end).label:GetText() }, ALLOW)
+    end
     local cost = find(function(l) return l.kind == "detail" and l.text:find("cost unknown", 1, true) end)
     truthy(cost, "a cost line with an unknown cost")
     marked.check({ cost.label:GetText() }, ALLOW)

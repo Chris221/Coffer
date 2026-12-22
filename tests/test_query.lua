@@ -495,3 +495,72 @@ test("coins: the client's own letters, g s c when absent", function()
   for _, k in ipairs(keys) do _G[k] = saved[k] end
   if not ok then error(err, 0) end
 end)
+
+-- Already owned: each item says when it was picked up.
+local function pickedDb()
+  local db = newdb()
+  local old = S.Begin(db, "A-R", NOW - 3 * DAY, true, false)
+  local s = S.Begin(db, "A-R", NOW - 3600, true, false)
+  return db, s, old
+end
+local function unknownItem(db, opts, id)
+  for _, row in ipairs(Q.View(db, opts).earned) do
+    for _, it in ipairs(row.items) do
+      if row.origin == "unknown" and it.itemID == id then return it end
+    end
+  end
+end
+
+test("query: an Already owned sale says which session it was picked up in", function()
+  local db, s, old = pickedDb()
+  S.Record(db, s, { rec(94, "vendor", "vendor", 13057, 1, "unknown", { t = NOW, est = true, s = old.id, h = true, c = "A-R" }) })
+  local it = unknownItem(db, { range = "today", now = NOW }, 13057)
+  eq(it.picked, { [old.id] = { n = 1, day = old.startDay, start = old.start } })
+end)
+
+test("query: an Already owned sale Coffer never saw arrive says so", function()
+  local db, s = pickedDb()
+  S.Record(db, s, { rec(14, "vendor", "vendor", 13057, 2, "unknown", { t = NOW, est = true }) })
+  eq(unknownItem(db, { range = "today", now = NOW }, 13057).picked, { none = { n = 2 } })
+end)
+
+test("query: sales outside the range shown don't add their pickups", function()
+  local db, s, old = pickedDb()
+  S.Record(db, old, { rec(14, "vendor", "vendor", 13057, 1, "unknown", { t = NOW - 3 * DAY, est = true }) })
+  S.Record(db, s, { rec(14, "vendor", "vendor", 13057, 1, "unknown", { t = NOW, est = true, s = s.id, h = true }) })
+  local it = unknownItem(db, { range = "today", now = NOW }, 13057)
+  eq(it.picked, { [s.id] = { n = 1, day = s.startDay, start = s.start } })
+end)
+
+test("query: held and listed Already owned items carry their pickup too", function()
+  local db, s = pickedDb()
+  db.chars["A-R"] = { tally = {
+    bags = { [4313] = { { o = "unknown", n = 1, est = true, s = s.id } } },
+    listed = { [4313] = { name = "Boots", entries = { { o = "unknown", n = 2, est = true, s = s.id } } } } } }
+  local it = unknownItem(db, { range = "today", now = NOW }, 4313)
+  eq(it.picked, { [s.id] = { n = 3, day = s.startDay, start = s.start } })
+end)
+
+test("query: only Already owned items carry their pickup", function()
+  local db, s = pickedDb()
+  S.Record(db, s, { rec(14, "vendor", "vendor", 13057, 1, "mob", { t = NOW, s = s.id, h = true }) })
+  for _, row in ipairs(Q.View(db, { range = "today", now = NOW }).earned) do
+    for _, it in ipairs(row.items) do eq(it.picked, nil) end
+  end
+end)
+
+test("query: a pickup whose session was compacted keeps its date", function()
+  local db, s = pickedDb()
+  db.sessionDay = { [77] = "20261117:A-R" }
+  S.Record(db, s, { rec(14, "vendor", "vendor", 13057, 1, "unknown", { t = NOW, est = true, s = 77, h = true }) })
+  eq(unknownItem(db, { range = "today", now = NOW }, 13057).picked, { [77] = { n = 1, day = "20261117" } })
+end)
+
+test("query: guessed and corrected Already owned sales each keep their own pickups", function()
+  local db, s, old = pickedDb()
+  S.Record(db, s, { rec(500, "vendor", "vendor", 13057, 1, "unknown", { t = NOW, est = true, s = old.id, h = true }),
+    rec(14, "vendor", "vendor", 4313, 1, "unknown", { t = NOW, s = s.id, h = true }) })
+  local opts = { range = "today", now = NOW }
+  eq(unknownItem(db, opts, 13057).picked[old.id].n, 1)
+  eq(unknownItem(db, opts, 4313).picked[s.id].n, 1)
+end)

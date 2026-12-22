@@ -816,3 +816,43 @@ test("note: waits out combat, then is said once at PLAYER_REGEN_ENABLED", functi
   w:fire("PLAYER_REGEN_ENABLED")
   eq(noteCount(said), 1)
 end)
+
+-- Already owned: when each item was picked up.
+local DEC17 = os.time({ year = 2026, month = 12, day = 17, hour = 22, min = 51, sec = 0 })
+test("ui: an Already owned item's pickup date, span and unseen pickup", function()
+  eq(UI.PickedText(nil), nil)
+  eq(UI.PickedText({}), nil)
+  eq(UI.PickedText({ [40] = { n = 1, day = "20261217", start = DEC17 } }), "picked up Dec 17")
+  eq(UI.PickedText({ [40] = { n = 1, day = "20261217" }, [41] = { n = 2, day = "20261217" } }), "picked up Dec 17")
+  eq(UI.PickedText({ [40] = { n = 1, day = "20261217" }, [50] = { n = 1, day = "20261221" }, [45] = { n = 1, day = "20261219" } }),
+    "picked up Dec 17 to Dec 21")
+  eq(UI.PickedText({ none = { n = 1 } }), "pickup not seen")
+  eq(UI.PickedText({ none = { n = 1 }, [40] = { n = 1, day = "20261217" } }), "picked up Dec 17")
+end)
+
+test("ui: the pickups of guessed and corrected Already owned rows add up on one line", function()
+  local a = { itemID = 4313, n = 1, copper = 5, picked = { [40] = { n = 1, day = "20261217" } } }
+  local b = { itemID = 4313, n = 2, copper = 5, picked = { [40] = { n = 2, day = "20261217" }, none = { n = 1 } } }
+  local v = view({ row("unknown", 5, { est = true, items = { a } }), row("unknown", 5, { items = { b } }) })
+  local lines = UI.Lines(v, { unknown = true })
+  eq(lines[2].picked, { [40] = { n = 3, day = "20261217" }, none = { n = 1 } })
+  eq(a.picked[40].n, 1, "the view is left alone")
+end)
+
+test("ui: the item tooltip lists the sessions an item was picked up in, newest first", function()
+  local line = { kind = "item", itemID = 4313, n = 4, picked = { none = { n = 1 },
+    [30] = { n = 2, day = "20261117" }, [40] = { n = 1, day = "20261217", start = DEC17 },
+    [41] = { n = 1, day = "20261218", start = DEC17 + 86400, name = "Gnomeregan" } } }
+  local texts = {}
+  for _, l in ipairs(UI.ItemTip(line, {}, nil, function() end)) do texts[#texts + 1] = l.text end
+  eq(texts, { "Picked up in Gnomeregan", "Picked up in Dec 17 22:51", "Picked up in Nov 17 2026 \195\1512",
+    "Coffer didn't see this arrive" })
+end)
+
+test("ui: the item tooltip shows five pickup sessions, then how many more", function()
+  local picked = {}
+  for i = 1, 7 do picked[i] = { n = 1, day = "2026121" .. i } end
+  local lines = UI.ItemTip({ kind = "item", itemID = 4313, n = 7, picked = picked }, {}, nil, function() end)
+  eq(#lines, 6)
+  eq({ lines[1].text, lines[6].text }, { "Picked up in Dec 17 2026", "and 2 more sessions" })
+end)

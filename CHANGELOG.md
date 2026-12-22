@@ -1,6 +1,12 @@
 # Coffer
 
 ## Changes
+### Unreleased
+- An item that reaches your bags long after its loot window, such as one won on a group roll, now counts under what it dropped from instead of Already owned. So does an item you win on a roll from a corpse someone else opened, on game versions that show roll results. Items already recorded stay as they are
+- Quest gold that arrives a moment before the game says the quest was turned in now counts under Quests. It used to land in Other income, or in Mob drops while in a group
+- Items under Already owned say when you picked them up, or that Coffer never saw them arrive. Hover one to see the session
+- Training costs name the right skills when you buy several in a row
+
 ### Changes in 1.1.0
 - Coffer now reads in German, French, Spanish, Portuguese, Italian, Russian, Korean and Chinese (Simplified and Traditional)
 - A one-time note asks players on those languages to report wording with `/coffer bug`
