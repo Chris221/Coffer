@@ -510,7 +510,7 @@ local function handleLoot()
     if origin == "mob" and not est and not sourceLives({ src }) then m = recordDrop(win, itemID, src) end
     if itemID then
       local p = { o = origin, est = est, at = now(), m = m }
-      if ns.Farm.BOARD[origin] and not est then p.z = E.windowZone(win) end
+      if ns.Farm.For(origin) and not est then p.z = E.windowZone(win) end
       state.pendingLoot[itemID] = p
       -- A guessed origin is not worth remembering: a late pickup is guessed the same way.
       if not est and type(guid) == "string" then
@@ -917,7 +917,7 @@ end
 -- Looted coin of a farming activity carries the zone it was looted in; coin from a chest gets none,
 -- which keeps the log small. A guessed origin gets none either: guesses don't count on the board.
 local function farmZone(ctx)
-  if ns.Farm.BOARD[ctx.lootOrigin] and not ctx.lootEst then ctx.zone = E.Zone() end
+  if ns.Farm.For(ctx.lootOrigin) and not ctx.lootEst then ctx.zone = E.Zone() end
   return ctx
 end
 

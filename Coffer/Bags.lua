@@ -821,7 +821,7 @@ function Bags.Pickup(char, itemID, n, won)
     -- A sure pickup is a tick of the farming clock (Farm); one of a farming activity keeps its zone,
     -- so a sale later credits the zone it was picked in.
     if p.est then return add(p.o, count, extra) end
-    if ns.Farm.BOARD[p.o] then extra.z = p.z end
+    if ns.Farm.For(p.o) then extra.z = p.z end
     -- The mob it dropped from (a number), or false when the window mixed several (Events).
     if p.m ~= nil then extra.m = p.m end
     add(p.o, count, extra)

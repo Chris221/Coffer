@@ -234,26 +234,47 @@ test("lockboxes: a junkbox is pickpocket loot, and what is in it Lockboxes", fun
   eq(origin(w, WOOL), "lockbox")
 end)
 
-test("pockets: neither activity is timed or ranked on the Board, or shared", function()
+test("pockets: on the Board pickpocketing is Mob drops, time and gold, and stays Pickpocketing elsewhere", function()
   local w = rogue()
+  w:wait(90)
   cast(w, PICK_POCKET)
-  loot(w, { { n = 0, guid = MOB } })
+  loot(w, { { n = 0, guid = MOB }, { id = LINEN, n = 2, guid = MOB } })
   w:pay(40)
   w:fire("LOOT_CLOSED")
+  w:add(LINEN, 2)
+  w:wait(60)
+  eq(coinOf(w, OTHER), "mob")
+  local function farmed()
+    local days = w:db().farm[w.ns.state.charKey]
+    local _, acts = next(days)
+    eq(next(days, next(days)), nil, "one day")
+    return acts
+  end
+  eq(farmed(), { mob = { [1436] = { 150, 45 } } }, "90 s to the pocket and 60 to the corpse, one run")
+  w:fire("MERCHANT_SHOW")
+  w:sell(LINEN)
+  w:fire("MERCHANT_CLOSED")
+  eq(farmed().mob[1436][2], 45 + 26, "the item's sale, in the zone it was picked up")
+  local sale = w:events("vendor")[1]
+  eq({ sale.o, sale.z }, { "pickpocket", 1436 })
+  eq(w:events("loot")[1].o, "pickpocket")
+end)
+
+test("lockboxes: a box's loot is not on the Board", function()
+  local w = rogue()
+  w:wait(90)
   open(w, LOCKBOX)
   loot(w, { { n = 0, guid = BOX } })
   w:pay(60)
+  eq(next(w:db().farm), nil)
+end)
+
+test("pockets: neither has a Board line or a shared code of its own, or costs a craft anything", function()
+  local ns = rogue().ns
   for _, o in ipairs({ "pickpocket", "lockbox" }) do
-    eq(w.ns.Farm.BOARD[o], nil, o)
-    eq(w.ns.Share.CODES[o], nil, o)
-    eq(w.ns.Craft.FREE[o], true, o .. " costs a craft nothing")
-  end
-  for _, days in pairs(w:db().farm) do
-    for _, acts in pairs(days) do
-      eq(acts.mob, nil, "no mob credit")
-      eq(acts.pickpocket, nil)
-      eq(acts.lockbox, nil)
-    end
+    eq(ns.Farm.BOARD[o], nil, o)
+    eq(ns.Share.CODES[o], nil, o)
+    eq(ns.Craft.FREE[o], true, o)
   end
 end)
 

@@ -19,8 +19,8 @@ correctly, because it only holds the result.
 ## Non-goals
 
 - Changing what is already recorded. Old entries stay; the Log can move them by hand.
-- Rates on the Board. An older Coffer refuses a whole shared update that holds an activity it doesn't know, so
-  a new code would hide the player from everyone who hasn't updated.
+- Lines of their own on the Board. An older Coffer refuses a whole shared update that holds an activity it doesn't
+  know, so a new code would hide the player from everyone who hasn't updated.
 - Pickpocket chances per mob in the Drops data. Pickpocketing still never counts as a mob drop or a kill.
 - Lockpicking skill, or tips for unlocking other players' boxes (tips arrive by trade and stay there).
 
@@ -74,8 +74,9 @@ window the rule just missed is there to see.
 `Labels` (origins, `Labels.Origin`, icons, colors) and `Locale.lua`. Not `Farm.ORDER` or `Share.CODES`. An older
 version that meets the new keys shows the key itself as the label, which is acceptable.
 
-**What players will notice.** From this version on, Mob drops on the Board no longer includes pickpocketed gold,
-so a rogue's rate there can fall. The changelog says so.
+**On the Board.** Pickpocketing counts as Mob drops, time and gold, on the player's own Board and in what is shared.
+It happens on the same run as the kills: leaving its gold out while its minutes sit between two kills would make a
+rogue's rate too low. Everywhere else it is Pickpocketing. Lockboxes are not on the Board, like other containers.
 
 ## Not yet seen in game
 
