@@ -61,7 +61,7 @@ function hooks.UseContainerItem(bag, slot)
     n = tonumber(n) or 1
     state.sold[#state.sold + 1] = { id, n, (tonumber(sell) or 0) * n }
   elseif plain(info.hasLoot) then
-    state.openedAt, state.openedID, state.openedNoted = now(), id, nil
+    state.openedAt, state.openedID, state.openedNoted, state.openedSeen = now(), id, nil, nil
   end
 end
 

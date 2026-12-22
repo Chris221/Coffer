@@ -43,7 +43,8 @@ or, for a rogue, its source is a creature that is still alive. That is today's `
 - One cast claims one window. A corpse looted right after a pickpocket is a mob drop, and so is any creature the
   client says is dead.
 - The last Pick Pocket counts even when another cast followed it, as in a macro.
-- A living source without the cast is a pickpocket only for a rogue. For anyone else it stays a mob drop that the
+- When the client says which mobs the cast can have been on (target, mouseover), a window from another mob isn't it.
+- A living source without the cast is a pickpocket only for a rogue, and not right after an Opening cast. For anyone else it stays a mob drop that the
   Drops data doesn't count, as today.
 - It is decided before the window's coin origin is set (`state.lootOrigin` in `handleLoot`), for the whole
   window. Decided per slot afterwards, the items would move and the coin would stay in Mob drops.
@@ -51,7 +52,7 @@ or, for a rogue, its source is a creature that is still alive. That is today's `
 **Lockboxes from the bags.** The item used is known when the box is opened (`hooks.UseContainerItem`), so it is
 kept with `openedAt`. If it is a lockbox, the loot is `lockbox`. Loot reaches Coffer two ways, the loot window
 (`handleLoot`) and the bag change with no window seen (`Bags.lua`, step 2), and both must ask the same function.
-Any other opened item stays `container`.
+Any other opened item stays `container`. A box counts for one window, within 2 seconds of the click.
 
 **What a lockbox is.** A fixed list of item IDs: every item whose lock Lockpicking can open, read from the game's
 own item and lock tables. When a box is opened it is already unlocked, perhaps an hour earlier or by someone

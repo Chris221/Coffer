@@ -677,6 +677,8 @@ function Bags.Remember(itemID, src, win, n, p)
     if e.id == itemID and e.src == src then
       e.n = e.win == win and e.n + n or n
       e.win, e.at = win, p.at
+      -- The same mob can be pickpocketed first and looted dead later.
+      e.o, e.m, e.z, e.won = p.o, p.m, p.z, p.won
       return
     end
   end

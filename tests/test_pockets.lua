@@ -40,6 +40,15 @@ local function open(w, id)
   w.hooks.UseContainerItem(0, slot)
 end
 
+-- A window's coin origin, for a window of coin only.
+local function coinOf(w, guid)
+  loot(w, { { n = 0, guid = guid } })
+  w:pay(5)
+  w:fire("LOOT_CLOSED")
+  local e = w:events("loot")
+  return e[#e].o
+end
+
 test("pockets: a pickpocket's coin and items are Pickpocketing, and so is the sale", function()
   local w = rogue()
   cast(w, PICK_POCKET)
@@ -328,4 +337,129 @@ test("pockets: a save from before the notes gets an empty list", function()
   local w = new_world({ db = { v = 2 } })
   w:login()
   eq(w:db().picks, {})
+end)
+
+test("pockets: an item left in the pocket and taken from the corpse is a mob drop, however late", function()
+  local w = rogue()
+  w.units.target = { guid = MOB, name = "Defias Pillager", dead = false }
+  cast(w, PICK_POCKET)
+  loot(w, { { id = LINEN, n = 1, guid = MOB } }) -- the bags were full
+  w:fire("LOOT_CLOSED")
+  w:wait(20)
+  w.units.target.dead = true
+  loot(w, { { id = LINEN, n = 1, guid = MOB } })
+  w:fire("LOOT_CLOSED")
+  w:wait(w.ns.Bags.LOOT_WINDOW + 1)
+  w:add(LINEN, 1)
+  local e = w:char().tally.bags[LINEN][1]
+  eq(e.o, "mob")
+  eq(e.m, 116)
+  eq(e.z, 1436)
+end)
+
+test("pockets: a cast on one mob says nothing about another's window", function()
+  local w = rogue()
+  w.units.target = { guid = MOB, name = "Defias Pillager" }
+  cast(w, PICK_POCKET) -- resisted: no window came
+  w.units.target = nil
+  eq(coinOf(w, OTHER), "mob")
+  eq(w:db().mobs[117].n, 1)
+  eq(coinOf(w, MOB), "pickpocket", "the cast is still good for its own mob")
+end)
+
+test("pockets: a mouseover macro's cast is known by the mouseover", function()
+  local w = rogue()
+  w.units.target = { guid = OTHER, name = "Defias Thug" }
+  w.units.mouseover = { guid = MOB, name = "Defias Pillager" }
+  cast(w, PICK_POCKET)
+  w.units.mouseover = nil
+  eq(coinOf(w, MOB), "pickpocket")
+end)
+
+test("pockets: the cast is good for 2 seconds", function()
+  local w = rogue()
+  cast(w, PICK_POCKET)
+  w:wait(1.9)
+  eq(coinOf(w, MOB), "pickpocket")
+  cast(w, PICK_POCKET)
+  w:wait(2.2)
+  eq(coinOf(w, MOB), "mob")
+end)
+
+test("pockets: a living thing a rogue opened is no pickpocket", function()
+  local w = rogue()
+  w.units.target = { guid = MOB, name = "Treasure Goblin", dead = false }
+  cast(w, OPENING)
+  w:wait(0.2)
+  eq(coinOf(w, MOB), "mob")
+end)
+
+test("pockets: among several corpses one that reads as alive changes nothing for the rest", function()
+  local w = rogue()
+  w.units.target = { guid = MOB, name = "Defias Pillager", dead = false }
+  w.units.mouseover = { guid = OTHER, name = "Defias Thug", dead = true }
+  for _, slots in ipairs({
+    { { id = LINEN, n = 1, guid = MOB }, { id = WOOL, n = 1, guid = OTHER } },
+    { { id = WOOL, n = 1, guid = OTHER }, { id = LINEN, n = 1, guid = MOB } },
+  }) do
+    loot(w, slots)
+    w:fire("LOOT_CLOSED")
+    w:add(WOOL, 1)
+    eq(origin(w, WOOL), "mob")
+  end
+  eq(w:db().mobs[117].n, 1, "the corpse counts")
+  eq(w:db().mobs[116], nil, "the living one doesn't")
+end)
+
+test("lockboxes: a box counts for one window, and for 2 seconds", function()
+  local w = rogue()
+  open(w, LOCKBOX)
+  eq(coinOf(w, nil), "lockbox")
+  w:wait(0.5)
+  eq(coinOf(w, nil) ~= "lockbox", true, "a second window with a hidden source")
+  open(w, LOCKBOX)
+  w:wait(2.5)
+  eq(coinOf(w, nil) ~= "lockbox", true, "too long after the click")
+  eq(coinOf(w, BOX), "container", "an item, but not known to be the box")
+end)
+
+test("lockboxes: the box's own GUID beats the last click", function()
+  local w = rogue()
+  w.api.C_Item.GetItemIDByGUID = function() return CLAM end
+  open(w, LOCKBOX)
+  eq(coinOf(w, BOX), "container")
+end)
+
+test("lockboxes: every box gets its own note, with nothing but numbers and known words in it", function()
+  local w = rogue()
+  local function box(id)
+    open(w, id)
+    w:add(WOOL, 1)
+    w:wait(3)
+  end
+  box(LOCKBOX)
+  box(JUNKBOX)
+  open(w, LOCKBOX)
+  loot(w, { { id = LINEN, n = 1, guid = BOX } })
+  local picks = w:db().picks
+  eq({ picks[1].box, picks[2].box, picks[3].box, #picks }, { LOCKBOX, JUNKBOX, LOCKBOX, 3 })
+  local WORDS = { bags = true, Item = true, lockbox = true }
+  for _, p in ipairs(picks) do
+    for k, v in pairs(p) do
+      truthy(type(v) ~= "table" and (type(v) ~= "string" or WORDS[v]), k)
+    end
+  end
+end)
+
+test("pockets: what the Board shares holds neither activity, even from a save that timed them", function()
+  local w = rogue()
+  local acts = { mob = { [1436] = { 3600, 500 } }, pickpocket = { [1436] = { 3600, 77777 } }, lockbox = { [1436] = { 3600, 88888 } } }
+  local day = w.ns.DayKey(w.api.time())
+  w:db().farm = { [w.ns.state.charKey] = { [day] = acts } }
+  local payload = w.ns.Share.Payload(w:db(), w.api.time(), w.ns.state.charKey)
+  local text = w.ns.Share.Encode(payload)
+  truthy(text:find("500", 1, true), text)
+  eq(text:find("77777", 1, true), nil)
+  eq(text:find("88888", 1, true), nil)
+  truthy(w.ns.Share.Decode(text), "an older Coffer can read it")
 end)
