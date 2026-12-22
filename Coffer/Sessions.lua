@@ -166,8 +166,10 @@ local function coinRun(db, session, rec)
   end
 end
 
+-- Returns the log entry each record went to, in order.
 function Sessions.Record(db, session, records)
   db.events = db.events or {}
+  local logged = {}
   for _, rec in ipairs(records) do
     local ch, item, n = rec.ch or "-", rec.item or 0, rec.n or 0
     local day = ns.DayKey(math.max(session.start, rec.t or session.last))
@@ -191,11 +193,13 @@ function Sessions.Record(db, session, records)
       into.d = into.d + rec.d
       into.coins = (into.coins or 1) + 1
       into.tLast = rec.t
+      logged[#logged + 1] = into
     else
       local copy = {}
       for k, v in pairs(rec) do copy[k] = v end
       copy.sid = session.id
       db.events[#db.events + 1] = copy
+      logged[#logged + 1] = copy
     end
   end
   local cap = Sessions.EVENT_CAP
@@ -205,6 +209,7 @@ function Sessions.Record(db, session, records)
     for i = 1, cap do ev[i] = ev[i + over] end
     for i = n, cap + 1, -1 do ev[i] = nil end
   end
+  return logged
 end
 
 -- Drop log entries older than the log's age, keeping the order of the rest.

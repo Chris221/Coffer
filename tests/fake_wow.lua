@@ -78,7 +78,7 @@ function client_api(name)
     CreateFrame = function() return { RegisterEvent = noop, SetScript = noop } end,
     hooksecurefunc = noop, ChatFrame_AddMessageEventFilter = noop,
     C_Container = fns({ "UseContainerItem" }),
-    BuyMerchantItem = noop, PickupMerchantItem = noop, RepairAllItems = noop, TakeInboxMoney = noop,
+    BuyMerchantItem = noop, PickupMerchantItem = noop, BuybackItem = noop, RepairAllItems = noop, TakeInboxMoney = noop,
     TakeInboxItem = noop, AutoLootMailItem = noop, SetSendMailMoney = noop, SendMail = noop,
     TakeTaxiNode = noop, BuyTrainerService = noop, GetQuestReward = noop,
   }
@@ -121,6 +121,7 @@ function new_world(opts)
     name = opts.name or "Mainy", realm = "Realm",
     bag = {},        -- slot -> { id, n, hasLoot }
     merchant = {},   -- index -> { id, price, stack }
+    sold = {},       -- the merchant's buyback list, oldest first: index -> { id, n, price }
     inbox = {},      -- index -> { sender, subject, money, cod, invoice = {...}, items = { {id, n} } }
     loot = {},       -- slot -> { id = nil for coin, n, guid }
     send = {},       -- attachment index -> { id, n }
@@ -234,6 +235,15 @@ function new_world(opts)
   api.GetMerchantItemInfo = function(i)
     local m = w.merchant[i]
     if m then return ITEMS[m.id].name, 0, m.price, m.stack end
+  end
+
+  api.GetNumBuybackItems = function() return #w.sold end
+  api.GetBuybackItemInfo = function(i)
+    local b = w.sold[i]
+    if b then return ITEMS[b.id].name, 0, b.price, b.n, 0, true end
+  end
+  api.GetBuybackItemLink = function(i)
+    return w.sold[i] and "|cffffffff|Hitem:" .. w.sold[i].id .. "::::::::20:::::::|h[" .. ITEMS[w.sold[i].id].name .. "]|h|r"
   end
 
   api.GetInboxHeaderInfo = function(i)
@@ -423,8 +433,19 @@ function new_world(opts)
     local n = self.bag[slot].n
     self.hooks.UseContainerItem(0, slot)
     self:remove(id, n, false)
+    self.sold[#self.sold + 1] = { id = id, n = n, price = ITEMS[id].sell * n }
     self:pay(ITEMS[id].sell * n)
     self:fire("BAG_UPDATE_DELAYED")
+  end
+  -- Buy back row i of the merchant's list (the newest by default). bagFirst: the item lands before
+  -- its money moves.
+  function w:buyback(i, bagFirst)
+    i = i or #self.sold
+    self.hooks.BuybackItem(i)
+    local b = table.remove(self.sold, i)
+    if bagFirst then self:add(b.id, b.n) end
+    self:pay(-b.price)
+    if not bagFirst then self:add(b.id, b.n) end
   end
   -- Equip an item from the bag into an equipment slot, and take it off again (the client fires both events).
   function w:equip(id, slot)

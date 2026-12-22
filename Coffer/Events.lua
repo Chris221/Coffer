@@ -57,7 +57,9 @@ local state = {
   repair = false, lastSpend = nil,
   ahBuy = nil,        -- the AH purchase under way: { id, n, total, at } (Hooks.lua: buying)
   cancels = {},       -- itemID -> { n, at }: auctions cancelled, their items not back yet
-  vendorBuys = {},    -- merchant purchases waiting for their money: { id, cost, at } (FIFO)
+  vendorBuys = {},    -- merchant purchases waiting for their money: { id, cost, at } (FIFO); back = the buyback it is
+  vendorLots = {},    -- the last vendor sales, oldest first, for a buyback: Money's lots with evs, their log entries
+  backs = {},         -- buybacks clicked, waiting for their item: { id, n, lot, at } (Bags.Pickup)
   trainerBuys = {},   -- trainer purchases waiting for their money: { name, cost, at } (FIFO)
   trainerPaid = {},   -- skill name -> when its money came (a late second click is no purchase)
   taxiTo = nil, codFrom = nil,
@@ -470,10 +472,11 @@ local function vendorPaid(loss)
         local parts, byID = {}, {}
         for k = i, j do
           local e = live[k]
-          local p = byID[e.id]
+          local key = e.back or e.id -- a buyback stays apart from a purchase of the same item
+          local p = byID[key]
           if not p then
-            p = { id = e.id, n = 0, lo = 0, hi = 0 }
-            byID[e.id], parts[#parts + 1] = p, p
+            p = { id = e.id, n = 0, lo = 0, hi = 0, back = e.back }
+            byID[key], parts[#parts + 1] = p, p
           end
           p.n, p.lo, p.hi = p.n + e.n, p.lo + e.lo, p.hi + e.hi
         end
@@ -489,7 +492,7 @@ local function vendorPaid(loss)
         state.vendorBuys = { unpack(live, j + 1) }
         probe(string.format("vendor charge %d (listed %d): %d clicks, %d items, %d clicks dropped", loss, hi,
           j - i + 1, #parts, i - 1))
-        if #parts == 1 then return { id = parts[1].id, n = parts[1].n } end
+        if #parts == 1 then return { id = parts[1].id, n = parts[1].n, back = parts[1].back } end
         return nil, parts
       end
       if lo > loss then break end
@@ -500,6 +503,73 @@ local function vendorPaid(loss)
   if not e then return nil end
   probe(string.format("vendor charge %d: no clicks add up, item %d", loss, e.id))
   return { id = e.id, cost = e.cost }
+end
+
+-- Buybacks. The merchant keeps the last LOTS sales; buying one back undoes it, as if never sold.
+local LOTS = 12
+
+-- Remember what a money change sold (lots: Money.Attribute's, evs: the log entries, in order).
+local function keepLots(lots, evs)
+  for _, lot in ipairs(lots) do
+    lot.evs = { unpack(evs, lot.first, lot.first + #lot.recs - 1) }
+    table.insert(state.vendorLots, lot)
+    if #state.vendorLots > LOTS then table.remove(state.vendorLots, 1) end
+  end
+end
+
+-- The sale a buyback of n itemID for price is of: the newest that sold for that, else the newest.
+-- One already clicked is only picked when no other fits (the first click was refused).
+function E.lotFor(itemID, n, price)
+  local best, score
+  for i = #state.vendorLots, 1, -1 do
+    local lot = state.vendorLots[i]
+    if lot.id == itemID and lot.n == n then
+      local clicked = false
+      for _, b in ipairs(state.backs) do
+        if b.lot == lot and now() - b.at <= QUEUE_AGE then clicked = true end
+      end
+      local s = (clicked and 0 or 2) + (lot.d == price and 1 or 0)
+      if not score or s > score then best, score = lot, s end
+    end
+  end
+  return best
+end
+
+-- A sale moved to another activity in the Log since (Log.Fix) comes back as that. A cost keeps its own.
+local function labelled(e, ev)
+  if e.mp then e.mc, e.mp = nil, nil end -- its craft is over: the cost is unknown
+  if ev.fx and ev.o then
+    e.o, e.est, e.fx = ev.o, ev.est, { o = ev.fx.o, est = ev.fx.est }
+  elseif e.fx and not ev.fx then
+    e.o, e.est, e.fx = e.fx.o, e.fx.est, nil
+  end
+  return e
+end
+
+-- The money for a buyback moved: its sale leaves the log and the totals, and the item's entries are
+-- back in the tally. Returns the copper the sale had brought in, or nil when it can't be undone.
+local function undoSale(back)
+  local lot, d, char = back and back.lot, db(), charData()
+  if not lot or lot.undone or not ns.Log.Unsell(d, lot.evs, lot.recs) then return nil end
+  lot.undone = true
+  for i = #state.vendorLots, 1, -1 do
+    if state.vendorLots[i] == lot then table.remove(state.vendorLots, i) end
+  end
+  for i, e in ipairs(lot.entries) do ns.Tally.Add(char, lot.id, labelled(e, lot.evs[i])) end
+  probe(string.format("bought back: item %d x%d, its sale for %d undone", lot.id, lot.n, lot.d))
+  return lot.d
+end
+
+-- Takes the buybacks out of a loss at the merchant: what is left of it was spent.
+local function boughtBack(ctx, delta)
+  if ctx.vendorBuy then return delta + (undoSale(ctx.vendorBuy.back) or 0) end
+  local left = {}
+  for _, p in ipairs(ctx.vendorParts or {}) do
+    local d = undoSale(p.back)
+    if d then delta = delta + d else left[#left + 1] = p end
+  end
+  if ctx.vendorParts then ctx.vendorParts = left end
+  return delta
 end
 
 -- Is this skill already bought: waiting for its money, or paid for moments ago?
@@ -825,8 +895,9 @@ local function onMoney()
     local ctx = buildCtx(delta)
     probe(string.format("money %+d copper, context=%s%s%s", delta, ctx.kind or "none",
       ctx.share and " (group share)" or "", ctx.mails and (" (" .. #ctx.mails .. " mails)") or ""))
-    local records, sales = ns.Money.Attribute(delta, ctx, char, isAlt)
-    ns.Sessions.Record(d, state.session, records)
+    local spent = delta < 0 and boughtBack(ctx, delta) or delta
+    local records, sales, lots = ns.Money.Attribute(spent, ctx, char, isAlt)
+    keepLots(lots, ns.Sessions.Record(d, state.session, records))
     -- Looted coin with a zone is a pickup of its activity: a tick of the farming clock (Farm). Its
     -- gold was credited in Sessions.Record.
     for _, r in ipairs(records) do
@@ -1459,7 +1530,7 @@ end
 -- hooked as a global of the same name. The hook handler is hooks[name]; a target with no handler
 -- yet is harmless (E.RunHook returns).
 E.HOOK_TARGETS = {
-  { name = "BuyMerchantItem" }, { name = "PickupMerchantItem" }, { name = "RepairAllItems" },
+  { name = "BuyMerchantItem" }, { name = "PickupMerchantItem" }, { name = "BuybackItem" }, { name = "RepairAllItems" },
   { name = "TakeInboxMoney" }, { name = "TakeInboxItem" }, { name = "AutoLootMailItem" },
   { name = "SetSendMailMoney" }, { name = "SendMail" }, { name = "TakeTaxiNode" }, { name = "BuyTrainerService" },
   { name = "GetQuestReward" },

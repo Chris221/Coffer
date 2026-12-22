@@ -5,6 +5,7 @@
 - An item that reaches your bags long after its loot window, such as one won on a group roll, now counts under what it dropped from instead of Already owned. So does an item you win on a roll from a corpse someone else opened, on game versions that show roll results. Items already recorded stay as they are
 - Quest gold that arrives a moment before the game says the quest was turned in now counts under Quests. It used to land in Other income, or in Mob drops while in a group
 - Items under Already owned say when you picked them up, or that Coffer never saw them arrive. Hover one to see the session
+- Buying an item back from a vendor undoes its sale. The item keeps where it came from and what it cost, where it used to come back as Already owned with the sale still counted
 - Training costs name the right skills when you buy several in a row
 
 ### Changes in 1.1.0

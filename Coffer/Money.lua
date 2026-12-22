@@ -3,6 +3,7 @@
 local _, ns = ...
 local Money = {}
 ns.Money = Money
+local unpack = unpack or table.unpack
 
 local function now(ctx)
   if ctx and ctx.now then return ctx.now end
@@ -67,13 +68,18 @@ local function fromEntries(out, t, copper, itemID, entries, cat)
   end
 end
 
-local function vendorSale(out, t, delta, ctx, char)
+-- lots: one per line sold, with the tally entries it took and its records (one per entry), so a
+-- buyback can undo it (Events.lua: boughtBack).
+local function vendorSale(out, lots, t, delta, ctx, char)
   local weights = {}
   for i, line in ipairs(ctx.sold) do weights[i] = line[3] or 0 end
   local lines = split(delta, weights)
   for i, line in ipairs(ctx.sold) do
     local itemID, n = line[1], line[2]
-    fromEntries(out, t, lines[i], itemID, ns.Tally.Take(char, "bags", itemID, n), "vendor")
+    local entries, first = ns.Tally.Take(char, "bags", itemID, n), #out + 1
+    fromEntries(out, t, lines[i], itemID, entries, "vendor")
+    lots[#lots + 1] = { id = itemID, n = n, d = lines[i], entries = entries, first = first,
+      recs = { unpack(out, first) } }
   end
 end
 
@@ -178,7 +184,7 @@ local function mailRecord(t, copper, mail, alts)
 end
 
 -- Returns a single record for a positive delta, or nil when a multi-record path applies.
-local function positive(out, sales, t, delta, ctx, char, alts)
+local function positive(out, sales, lots, t, delta, ctx, char, alts)
   local k = ctx.kind
   if k == "loot" then
     -- zone: where coin of a farming activity was looted (nil for any other).
@@ -188,7 +194,7 @@ local function positive(out, sales, t, delta, ctx, char, alts)
     return { t = t, d = delta, cat = "quest", ch = "reward", o = "quest", s = ctx.session }
   elseif k == "merchant" then
     if ctx.sold and #ctx.sold > 0 then
-      vendorSale(out, t, delta, ctx, char)
+      vendorSale(out, lots, t, delta, ctx, char)
       return nil
     end
     return { t = t, d = delta, cat = "vendor", ch = "vendor", o = "unknown" }
@@ -211,11 +217,12 @@ local function positive(out, sales, t, delta, ctx, char, alts)
 end
 
 -- delta: signed copper. ctx: open context (see brief). char: per-character saved table.
--- alts: predicate alts(name) -> bool, or nil. Records' d always sums to delta.
+-- alts: predicate alts(name) -> bool, or nil. Records' d always sums to delta. Returns the records,
+-- the AH sale summaries and the vendor lots sold (vendorSale).
 function Money.Attribute(delta, ctx, char, alts)
   local t = now(ctx)
-  local out, sales = {}, {}
-  if delta == 0 then return out, sales end
+  local out, sales, lots = {}, {}, {}
+  if delta == 0 then return out, sales, lots end
   if not ctx or not ctx.kind then
     out[1] = { t = t, d = delta, cat = "other" }
   elseif ctx.kind == "bankmoney" then
@@ -238,7 +245,7 @@ function Money.Attribute(delta, ctx, char, alts)
   elseif delta < 0 then
     out[1] = negative(t, delta, ctx, alts)
   else
-    local r = positive(out, sales, t, delta, ctx, char or {}, alts)
+    local r = positive(out, sales, lots, t, delta, ctx, char or {}, alts)
     if r then out[#out + 1] = r end
   end
   local sum = 0
@@ -246,5 +253,5 @@ function Money.Attribute(delta, ctx, char, alts)
   if sum ~= delta then
     out[#out + 1] = { t = t, d = delta - sum, cat = "other" }
   end
-  return out, sales
+  return out, sales, lots
 end
