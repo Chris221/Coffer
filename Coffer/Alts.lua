@@ -1,5 +1,7 @@
 -- Alt list: characters of the player's own, so moves between them are transfers.
--- Keys are "Name-Realm" (realm spaces removed, name first letter uppercased).
+-- Keys are "Name-Realm" (realm spaces removed, name first letter uppercased). WoW: Forever characters
+-- have surnames, which keys leave out: mail and trades name "Name Surname", and the character's saved
+-- surname (db.chars[key].surname, kept at login) tells it from another player's with the same name.
 local _, ns = ...
 local Alts = {}
 ns.Alts = Alts
@@ -54,7 +56,18 @@ function Alts.Remove(db, input, defaultRealm)
   return false
 end
 
-function Alts.Is(db, name, realm)
+-- The key of the player's own character that mail or a trade names, or nil when it is not theirs. A
+-- character with no saved surname yet (not logged in since they are kept) matches by name alone.
+function Alts.Find(db, name, realm)
   local key = makeKey(name, realm)
-  return key ~= nil and db.alts[key] == true
+  if not key then return nil end
+  local first, surname, rest = key:match("^([^%s%-]+)%s+([^%-]+)(%-.+)$")
+  if first and db.alts[first .. rest] then
+    local char = db.chars and db.chars[first .. rest]
+    local known = char and char.surname
+    if not known or known:lower() == surname:lower() then return first .. rest end
+  end
+  return db.alts[key] and key or nil
 end
+
+function Alts.Is(db, name, realm) return Alts.Find(db, name, realm) ~= nil end

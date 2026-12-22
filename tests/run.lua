@@ -24,6 +24,7 @@ local FILES = {
   "test_chars",
   "test_events",
   "test_buyback",
+  "test_real_play",
   "test_comm",
   "test_report",
   "test_ui",

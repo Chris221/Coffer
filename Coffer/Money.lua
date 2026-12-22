@@ -232,6 +232,10 @@ function Money.Attribute(delta, ctx, char, alts)
     if attached > 0 then out[#out + 1] = { t = t, d = -attached, cat = "transfer" } end
     local fee = -delta - attached
     if fee > 0 then out[#out + 1] = { t = t, d = -fee, cat = "postage", ch = ctx.recipient } end
+  elseif ctx.kind == "merchant" and ctx.repairPaid then
+    -- A repair charged in the same money change as sales: each at its own amount.
+    vendorSale(out, lots, t, delta + ctx.repairPaid, ctx, char or {})
+    out[#out + 1] = { t = t, d = -ctx.repairPaid, cat = "repair" }
   elseif delta < 0 and ctx.vendorParts and negativeCat(ctx, alts) == "vendorbuy" then
     -- One money change paid for several vendor items: a record each, at what its clicks charged.
     for _, p in ipairs(ctx.vendorParts) do

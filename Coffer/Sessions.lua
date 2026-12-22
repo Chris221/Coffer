@@ -148,7 +148,7 @@ function Sessions.Target(db, current, rec)
   return db.days[key] or current
 end
 
--- The coin entry a new coin folds into: the newest of the last few entries, same session, activity
+-- The coin entry a new coin folds into: the newest of the last few entries, same session, activity, zone
 -- and guess flag, never a fixed one, within COIN_GAP of its latest coin and in the same local hour.
 local function coinRun(db, session, rec)
   local ev = db.events
@@ -157,6 +157,7 @@ local function coinRun(db, session, rec)
     local e = ev[i]
     if e.cat == "loot" and e.ch == "coin" then
       if e.sid == session.id and e.o == rec.o and (e.est or false) == (rec.est or false) and not e.fx
+        and e.z == rec.z
         and rec.t - (e.tLast or e.t) <= COIN_GAP
         and fmt("%Y%m%d%H", rec.t) == fmt("%Y%m%d%H", e.t) then
         return e
