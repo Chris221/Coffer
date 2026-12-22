@@ -3628,6 +3628,76 @@ test("events: the name fills in when that kind of mob is targeted later", functi
   eq(w:db().mobs[999], nil, "a name never makes an entry")
 end)
 
+-- A client that knows creatures by npc id (names: id -> name). The first time it is asked for one it only starts
+-- loading it, and inside an instance what it gives is secret, as are a unit's guid and name.
+local function namedWorld(names)
+  local w = dropWorld()
+  local SECRET, asked = "a secret name", {}
+  w:wait(15) -- past the pass a login makes
+  w.asked = asked
+  w.api.RETRIEVING_DATA, w.api.UNKNOWNOBJECT = "Retrieving data", "Unknown"
+  w.api.issecretvalue = function(v) return v == SECRET end
+  w.api.C_TooltipInfo = { GetHyperlink = function(link)
+    local id = tonumber(link:match("^unit:Creature%-0%-0%-0%-0%-(%d+)%-0000000000$"))
+    asked[id] = (asked[id] or 0) + 1
+    if w.api.IsInInstance() then return { lines = { { leftText = SECRET } } } end
+    if asked[id] == 1 then return { lines = { { leftText = "Retrieving data" } } } end
+    return { lines = { { leftText = names[id] or "Unknown" }, { leftText = "Level 20" } } }
+  end }
+  return w
+end
+
+test("events: a mob looted in a dungeon gets its name once outside", function()
+  local w = namedWorld({ [116] = "Mana Phantom" })
+  w.instance = { name = "Scarlet Monastery", type = "party", id = 189 }
+  loot(w, { { n = 0, guid = G1 } })
+  w:fire("LOOT_CLOSED")
+  w.ns.Events.Tick()
+  eq(w:db().mobs[116], { n = 1 }, "hidden in there")
+  eq(w.asked[116], nil, "so it is not asked")
+  w.instance = nil
+  w:fire("PLAYER_ENTERING_WORLD", false, false)
+  w:wait(15)
+  eq(w:db().mobs[116].name, nil, "asked, and loading")
+  w.ns.Events.Tick()
+  eq(w:db().mobs[116], { n = 1, name = "Mana Phantom" })
+  w.ns.Events.Tick()
+  eq(w.asked[116], 2, "named: not asked again")
+  w.instance = { name = "Scarlet Monastery", type = "party", id = 189 }
+  loot(w, { { n = 0, guid = G2 } })
+  eq(w:db().mobs[116], { n = 2, name = "Mana Phantom" })
+end)
+
+test("events: a mob the client has no name for is asked for a few times, then left for the next login", function()
+  local w = namedWorld({})
+  loot(w, { { n = 0, guid = G1 } })
+  for _ = 1, 20 do w.ns.Events.Tick() end
+  eq(w:db().mobs[116], { n = 1 })
+  eq(w.asked[116], 5)
+end)
+
+test("events: many nameless mobs are asked for a part at a time", function()
+  local w = namedWorld({})
+  for id = 1, 100 do w:db().mobs[id] = { n = 1 } end
+  local function count() local n = 0; for _ in pairs(w.asked) do n = n + 1 end return n end
+  w.ns.Events.Tick()
+  eq(count(), 40)
+  for _ = 1, 20 do w.ns.Events.Tick() end
+  eq(count(), 100)
+end)
+
+test("events: a client without the lookup, or one whose answer is odd, leaves a mob nameless", function()
+  local w = dropWorld()
+  loot(w, { { n = 0, guid = G1 } })
+  w.api.C_TooltipInfo = nil
+  w.ns.Events.Tick()
+  for _, answer in ipairs({ {}, { lines = {} }, { lines = { {} } }, { lines = { { leftText = "" } } }, "text" }) do
+    w.api.C_TooltipInfo = { GetHyperlink = function() return answer end }
+    w.ns.Events.Tick()
+  end
+  eq(w:db().mobs[116], { n = 1 })
+end)
+
 test("events: area loot counts each corpse for its own mob, and mixes the pickup's mob", function()
   local w = dropWorld()
   loot(w, { { id = 2589, n = 3, sources = { G1, 1, GB, 2 } } })
