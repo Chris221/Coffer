@@ -95,7 +95,8 @@ local function cutoff(now)
   return ns.Records.DayOf(ns.Records.Serial(ns.DayKey(now)) - (Farm.DAYS - 1))
 end
 
-function Farm.Credit(db, session, rec)
+-- sign: -1 takes the credit back (a sale undone), else it is added.
+function Farm.Credit(db, session, rec, sign)
   if not (Farm.BOARD[rec.o] and not rec.est and rec.z and rec.d and rec.d > 0) then return end
   local char, day
   if rec.item then
@@ -112,7 +113,7 @@ function Farm.Credit(db, session, rec)
   if not (char and day and db.chars and db.chars[char]) then return end
   if day < cutoff(rec.t) then return end
   local c = cell(db, char, day, rec.o, rec.z)
-  c[2] = c[2] + (rec.profit or rec.d)
+  c[2] = c[2] + (sign or 1) * (rec.profit or rec.d)
 end
 
 function Farm.Prune(db, now)

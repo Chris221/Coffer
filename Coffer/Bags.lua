@@ -8,6 +8,7 @@ ns.Bags = Bags
 
 Bags.LOOT_WINDOW = 3   -- s: loot window entry -> bag increase
 Bags.LATE_WINDOW = 180 -- s: the same for an item nothing else explains (a group roll, a window left open)
+Bags.BACK_WINDOW = 5   -- s: a vendor buyback clicked -> its item in the bags
 Bags.WIN_WINDOW = 10   -- s: an item in the bags -> its roll reported as won
 Bags.CAST_WINDOW = 1   -- s: own tradeskill cast or container use -> bag increase
 Bags.SPEND_WINDOW = 2  -- s: AH spend -> bag increase
@@ -761,6 +762,22 @@ local function unlist(char, itemID, n)
   return n - back
 end
 
+-- Takes up to n of itemID that a buyback brings (state.backs): how many are a known sale's, whose
+-- entries come back with its money (Events.lua: undoSale), and how many come from one Coffer never saw.
+local function takeBack(itemID, n)
+  local st, t = ns.Events.state, ns.Events.now()
+  local known, unseen = 0, 0
+  for i = #st.backs, 1, -1 do
+    if t - st.backs[i].at > Bags.BACK_WINDOW then table.remove(st.backs, i) end
+  end
+  for _, b in ipairs(st.backs) do
+    local k = b.id == itemID and math.min(n - known - unseen, b.n) or 0
+    b.n = b.n - k
+    if b.lot then known = known + k else unseen = unseen + k end
+  end
+  return known, unseen
+end
+
 -- One bag increase: n more of itemID than before. Returns nothing; adds to char's tally.
 -- won: the roll that explains it (Bags.Won), when that is known.
 function Bags.Pickup(char, itemID, n, won)
@@ -814,6 +831,11 @@ function Bags.Pickup(char, itemID, n, won)
   end
 
   if won then return looted(won, n) end
+
+  local known, unseen = takeBack(itemID, n)
+  guess(unseen)
+  n = n - known - unseen
+  if n <= 0 then return end
 
   -- 1. A loot window that held this item.
   local p = lootFor(st, itemID, t)

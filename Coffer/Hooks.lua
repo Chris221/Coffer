@@ -122,6 +122,29 @@ function hooks.PickupMerchantItem(index)
   captureBuy(index)
 end
 
+-- Buying back something sold: the charge undoes that sale (Events.lua: boughtBack), and the item is
+-- no new pickup (Bags.Pickup). A click the game refuses takes no money, so it changes nothing.
+function hooks.BuybackItem(index)
+  local api = E.api
+  if not state.context.merchant then return end
+  local _, _, price, n = ask(api.GetBuybackItemInfo, index)
+  local link = ask(api.GetBuybackItemLink, index)
+  local id = tonumber(ask(api.C_MerchantFrame and api.C_MerchantFrame.GetBuybackItemID, index))
+    or type(link) == "string" and tonumber(link:match("item:(%d+)"))
+  price, n = tonumber(price), math.max(tonumber(n) or 1, 1)
+  if not id or not price then
+    probe("buyback: the item can't be read")
+    return
+  end
+  local lot = E.lotFor(id, n, price)
+  probe(string.format("buyback queued: item %d x%d for %d, %s", id, n, price, lot and "sale known" or "sale not seen"))
+  local back = { id = id, n = n, lot = lot }
+  E.queue(state.backs, back)
+  if price > 0 then
+    E.queue(state.vendorBuys, { id = id, n = n, lo = price, hi = price, cost = price / n, back = back })
+  end
+end
+
 -- Taking a flight: the map closes before the money moves, so open a short taxi window.
 function hooks.TakeTaxiNode(index)
   state.taxiAt = now()

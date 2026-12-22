@@ -256,7 +256,8 @@ local function holds(root, a, b, c, copper, n)
 end
 
 -- True when every cell the entry sits in is there and holds at least the entry's share. Changes
--- nothing, creates nothing.
+-- nothing, creates nothing. A sale with a cost counts its profit, and a cell adds profits and
+-- losses up, so there only the units say anything.
 local function placed(db, ev)
   local Sessions = ns.Sessions
   local session = db.sessions[ev.sid]
@@ -271,7 +272,7 @@ local function placed(db, ev)
   if ev.o then
     local target = peekTarget(db, bucket, ev)
     return target ~= nil and holds(target.activity, ev.o .. (ev.est and "*" or ""),
-      ev.ch or ev.cat, ev.item or 0, ev.profit or ev.d, n)
+      ev.ch or ev.cat, ev.item or 0, ev.cost and 0 or ev.profit or ev.d, n)
   elseif ev.d > 0 and ev.cat ~= "transfer" then
     return holds(bucket.activity, Sessions.INCOME, ev.cat, 0, ev.d, n)
   end
@@ -424,6 +425,32 @@ local function takeCost(cell, cost)
       if next(p) == nil then cell.p = nil end
     end
   end
+end
+
+-- Undoes a vendor sale the player bought back: its entries (evs) leave the log and every total they
+-- count in. recs are the records they were logged from: the farming board keeps those, whatever the
+-- entries were moved to since (Log.Fix). False, changing nothing, when any of it isn't there.
+function Log.Unsell(db, evs, recs)
+  local at = {}
+  for i, ev in ipairs(evs) do
+    for k = #db.events, 1, -1 do
+      if db.events[k] == ev then at[i] = k; break end
+    end
+    if not at[i] or not placed(db, ev) then return false end
+  end
+  for i, ev in ipairs(evs) do
+    local session = db.sessions[ev.sid]
+    local cost = ev.o and costOf(ev)
+    if cost then -- first, so an emptied cell goes
+      local bucket = peekBucket(session, ns.DayKey(math.max(session.start, ev.t)))
+      takeCost(activityCell(peekTarget(db, bucket, ev).activity, ev), cost)
+    end
+    place(db, ev, -1)
+    if ns.Farm then ns.Farm.Credit(db, session, recs[i], -1) end
+  end
+  table.sort(at)
+  for i = #at, 1, -1 do table.remove(db.events, at[i]) end
+  return true
 end
 
 -- Sales logged before a sale counted where it was sold still count where their items were picked

@@ -32,6 +32,10 @@ test("clients: the Complete Quest click is hooked on every client", function()
   for _, c in ipairs(CLIENTS) do truthy(wired(c).GetQuestReward, c) end
 end)
 
+test("clients: a vendor buyback is hooked on every client", function()
+  for _, c in ipairs(CLIENTS) do truthy(wired(c).BuybackItem, c) end
+end)
+
 -- Another addon's global of the same name is not the client's C_Bank/C_AuctionHouse/C_CraftingOrders
 -- function: a target with an owner is hooked in that table or not at all.
 test("clients: a target's owner missing never falls back to a same-named global", function()
