@@ -1,7 +1,7 @@
 # Coffer
 
 ## Changes
-### Changes in 1.2.0
+### Unreleased
 - An item that reaches your bags long after its loot window, such as one won on a group roll, now counts under what it dropped from instead of Already owned. Items already recorded stay as they are
 - Quest gold that arrives a moment before the game says the quest was turned in now counts under Quests. It used to land in Other income, or in Mob drops while in a group
 - Items under Already owned say when you picked them up, or that Coffer never saw them arrive. Hover one to see the session
