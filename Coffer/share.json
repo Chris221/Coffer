@@ -1,13 +1,13 @@
 {
   "format": 1,
   "about": [
-    "Your gold changes from the last 30 days: how much, what for and which item",
-    "Your play sessions: when, how long, and what each activity earned and cost",
-    "Your auction house sales: which item, how many and for how much",
-    "The items you picked up lately and the ones Coffer tracks in your bags: where they came from and what they cost",
+    "Your gold changes of the last 30 days, one by one: how much, what for and which item",
+    "Your play sessions: when, how long, and what each activity and item earned and cost",
+    "Your auction house sales, and what you have listed now with your asking prices",
+    "Items you picked up lately, and those you carry, wear or keep in your bank: where from and what they cost",
     "What your last craft of each item used and cost",
     "The mobs you looted, what they dropped and where",
-    "Your time spent gathering and killing mobs, by zone and day",
+    "Your gathering and mob killing by zone and day: time spent and gold earned",
     "Why Coffer counted a loot window as pickpocketing or a lockbox",
     "Each of your characters' class and level"
   ],

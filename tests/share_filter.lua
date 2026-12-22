@@ -58,11 +58,40 @@ function M.json(text)
   return out
 end
 
+-- Every kind and key the app knows; it refuses the whole list over one it doesn't.
+local KINDS = { number = true, flag = true, character = true, ["game text"] = true }
+local function check(list, rule, path)
+  if type(rule) == "string" then
+    if not (KINDS[rule] or list.words[rule]) then error("share.json: unknown kind " .. rule .. " at " .. path) end
+    return
+  end
+  if rule[1] ~= nil then
+    if #rule ~= 1 or type(rule[1]) ~= "table" then error("share.json: a list holds one object, at " .. path) end
+    return check(list, rule[1], path)
+  end
+  for k, r in pairs(rule) do
+    if k:find("<", 1, true) then
+      for part in (k .. ":"):gmatch("([^:]*):") do
+        local name = part:match("^<(.+)>$")
+        if not name or name == "flag" or not (KINDS[name] or list.words[name]) then
+          error("share.json: unknown kind of key " .. k .. " at " .. path)
+        end
+      end
+    end
+    check(list, r, path .. "." .. k)
+  end
+end
+
 function M.load()
   local f = assert(io.open("Coffer/share.json", "rb"))
   local text = f:read("*a")
   f:close()
-  return M.json(text)
+  local list = M.json(text)
+  for name in pairs(list.words) do
+    if KINDS[name] then error("share.json: words can't be called " .. name) end
+  end
+  check(list, list.data, "data")
+  return list
 end
 
 local function has(list, word)

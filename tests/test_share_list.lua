@@ -22,7 +22,8 @@ local LEFT_OUT = {
   "CofferDB.chars.<character>.bankCounts", "CofferDB.warband", "CofferDB.warbandCounts", "CofferDB.warbandGold",
   -- Settings and window places.
   "CofferDB.settings", "CofferDB.ui", "CofferDB.minimap",
-  -- Sums of what is sent, days written as text (the times are sent), and bookkeeping.
+  -- Sums of what is sent, bookkeeping, and pickup days: saved as text, which the list has no kind for (the
+  -- pickup's session is sent).
   "CofferDB.days", "CofferDB.sessionDay", "CofferDB.records", "CofferDB.open", "CofferDB.nextSession",
   "CofferDB.salesSeeded", "CofferDB.salesMoved", "CofferDB.transit", "CofferDB.transitAt",
   "CofferDB.chars.<character>.lots",
@@ -115,7 +116,10 @@ test("share list: a name in any text or key of the saved data is not sent", func
   end
   local saved = planted(list.data.CofferDB)
   saved.mobs = { [116] = { name = "Defias Bandit", n = 1 } } -- the one text that is the game's
-  saved.chars = { ["Own-1"] = { class = NAME, surname = NAME, level = NAME } }
+  -- One character is the player's own, with the name in everything it holds.
+  local own = planted(list.data.CofferDB.chars["<character>"])
+  own.surname = NAME
+  saved.chars = { ["Own-1"] = own }
   for path in pairs(leftOut) do
     local key = path:match("^CofferDB%.(%a+)$")
     if key then saved[key] = { [NAME] = NAME, NAME } end
@@ -177,4 +181,6 @@ test("share list: everything Coffer saves is in the list or left out on purpose"
   for m in pairs(missing) do names[#names + 1] = m end
   table.sort(names)
   eq(names, {}, count .. " saves")
+  -- Run alone, this file has only its own few saves to look at.
+  if not (arg and arg[1]) then truthy(count > 500, "saves of the other tests, " .. count) end
 end)
