@@ -8,7 +8,7 @@ ns.Craft = Craft
 
 -- Origins that cost nothing when Coffer saw them happen (not guessed).
 Craft.FREE = { mob = true, herbing = true, mining = true, skinning = true, fishing = true,
-               container = true, quest = true }
+               container = true, quest = true, pickpocket = true, lockbox = true }
 
 -- The copper an entry's n units are worth to a craft, and how that was decided: "bought",
 -- "crafted", "free", "market" or "unpriced". price(itemID) -> copper|nil, or nil for no prices.

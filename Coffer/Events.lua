@@ -28,9 +28,12 @@ local LEGACY_POST_WINDOW = 5  -- s: a legacy AH post owes a deposit this long af
 E.BUY_WINDOW = 10          -- s: an AH purchase call -> the money it takes
 E.CANCEL_WINDOW = 10       -- s: an auction cancelled -> its item back in the bags
 local TICK = 30
-local PICK_POCKET = 921   -- spell id: its loot window is not a drop
+local PICK_POCKET = 921   -- spell id
 -- s: Pick Pocket is instant, so its loot window opens only after the server answers.
 local PICK_WINDOW = 2
+local OPEN_WINDOW = 2      -- s: an item in the bags opened -> its loot window
+local NOTE_WINDOW = 10     -- s: a loot window this soon after Pick Pocket or Pick Lock is noted (CofferDB.picks)
+local NOTES = 200          -- of those kept, newest last
 local CORPSES = 200        -- corpse GUIDs remembered per session (Drops: each counts once)
 
 local state = {
@@ -38,6 +41,8 @@ local state = {
   lootOpen = false,   -- a loot window is open and already handled (LOOT_READY and LOOT_OPENED both fire)
   lastSpell = nil,    -- { kind, at }
   lastCast = nil,     -- { id, name, at }: the player's last spell cast, recognised or not (probe)
+  lastPick = nil,     -- { id, at, on, claimed }: the last Pick Pocket or Pick Lock; on: GUIDs it can have been cast on
+                      -- (nil when none could be read); claimed once a window was its pickpocket
   context = {},       -- open windows: merchant, mail, auction, trade, taxi, trainer, loot, bank, tradeskill
   questAt = nil,      -- a quest was just turned in: the click (GetQuestReward), then QUEST_TURNED_IN
   bankMoney = nil,    -- warband/guild bank gold moved: { at, ch = "warband" | "guild", sign = -1 deposit | 1 withdrawal }
@@ -76,7 +81,10 @@ local state = {
   mailTake = nil,     -- last inbox item take: { at, ahReturn, buyCost, alt }
   recipient = nil, cod = nil, sendMoney = nil,
   tradePartner = nil, tradeSnap = nil, tradeDoneAt = nil,
-  craftAt = nil, openedAt = nil,
+  craftAt = nil,
+  openedAt = nil, openedID = nil, -- the last item opened from the bags
+  openedNoted = nil,  -- its line in CofferDB.picks is written
+  openedSeen = nil,   -- its loot window has come
   craft = nil,        -- the craft under way: its materials so far (Craft.New), from the cast on
   craftMade = nil,    -- products tallied before their materials showed: { { id, n } } (Bags.CraftUse)
   craftShares = nil,  -- during one bag update: each product's share of a craft that made several (Bags.Update)
@@ -311,6 +319,7 @@ local function lootSources(slot)
 end
 
 local NAME_UNITS = { "target", "mouseover", "softinteract" }
+local CAST_UNITS = { "target", "mouseover", "softenemy", "softinteract" } -- what a cast can have been on
 
 -- A creature's name: from the target, mouseover or soft-interact unit when it is that very creature,
 -- else the last name seen for its kind.
@@ -324,20 +333,73 @@ local function mobName(guid, npc)
   return state.mobNames[npc]
 end
 
--- True when this slot's window is a pickpocket (the player just cast Pick Pocket) or one of its
--- sources is a mob that is still alive; neither is a drop.
-local function pocketed(src)
-  local c = state.lastCast
-  if c and c.id == PICK_POCKET and now() - c.at <= PICK_WINDOW then return true end
-  for i = 1, src.n, 2 do
-    local guid = src[i]
-    if type(guid) == "string" then
-      for _, unit in ipairs(NAME_UNITS) do
-        if ask(E.api.UnitGUID, unit) == guid and ask(E.api.UnitIsDead, unit) == false then return true end
+-- Whether the creatures these loot slots come from are alive: false when one is known to be dead (several corpses
+-- at once, whatever else is among them), else true when one is alive, nil when nothing says.
+local function sourceLives(sources)
+  local lives
+  for _, src in ipairs(sources) do
+    for i = 1, src.n, 2 do
+      if guidKind(src[i]) == "Creature" then
+        for _, unit in ipairs(NAME_UNITS) do
+          if ask(E.api.UnitGUID, unit) == src[i] then
+            local dead = ask(E.api.UnitIsDead, unit)
+            if dead == true then return false end
+            if dead == false then lives = true end
+          end
+        end
       end
     end
   end
-  return false
+  return lives
+end
+
+-- The units a cast can have been on (a macro's mouseover too), as a set of GUIDs, or nil when none can be read.
+local function castOn()
+  local on
+  for _, unit in ipairs(CAST_UNITS) do
+    local guid = ask(E.api.UnitGUID, unit)
+    if type(guid) == "string" then
+      on = on or {}
+      on[guid] = true
+    end
+  end
+  return on
+end
+
+-- Is the window that just opened a pickpocket? guid and lives are its source's, opening: an Opening cast just
+-- opened it. The player just cast Pick Pocket, on this mob as far as can be told, and that cast has had no window
+-- yet; or the player is a rogue and the mob is still alive. A corpse never is.
+local function pocketed(guid, lives, opening)
+  local kind = guidKind(guid)
+  if lives == false or not (kind == "Creature" or kind == nil) then return false end
+  local p = state.lastPick
+  if p and p.id == PICK_POCKET and not p.claimed and now() - p.at <= PICK_WINDOW
+    and (kind == nil or not p.on or p.on[guid]) then
+    p.claimed = true
+    return true
+  end
+  local char = charData()
+  return lives == true and not opening and char ~= nil and char.class == "ROGUE"
+end
+
+-- Keeps why a pickpocket, a lockbox or a window close to one was filed as it was (CofferDB.picks), so a saved
+-- file can show a wrong guess. IDs, times and Coffer's own words only, never a name.
+local function note(line)
+  local d = db()
+  if not (d and d.picks) then return end
+  local c, p = state.lastCast, state.lastPick
+  line.t = epoch()
+  line.cast = c and c.id
+  if p then line.pick, line.age = p.id, math.floor((now() - p.at) * 10 + 0.5) / 10 end
+  d.picks[#d.picks + 1] = line
+  while #d.picks > NOTES do table.remove(d.picks, 1) end
+end
+
+-- A lockbox whose loot reached the bags with no window seen: one line per box.
+function E.NoteBox(o)
+  if state.openedNoted then return end
+  state.openedNoted = true
+  note({ k = "bags", box = state.openedID, o = o })
 end
 
 -- Counts a mob corpse the first time it is looted this session; past CORPSES the oldest is forgotten.
@@ -411,26 +473,44 @@ local function handleLoot()
   local cast = state.lastCast and string.format("cast=%d %s", state.lastCast.id, state.lastCast.name or "?")
     or "cast=none"
 
+  local sources = {}
+  for slot = 1, n do sources[slot] = lootSources(slot) end
+  local first = n > 0 and sources[1][1] or nil
+  local firstKind = guidKind(first)
+  local lives = sourceLives(sources)
+  local box = firstKind == "Item" and api.C_Item and ask(api.C_Item.GetItemIDByGUID, first) or nil
+  -- An opened box has one window.
+  if n > 0 and (firstKind == "Item" or firstKind == nil) and state.openedAt and not state.openedSeen
+    and now() - state.openedAt <= OPEN_WINDOW then
+    box = box or state.openedID
+    state.openedSeen = true
+  end
+  -- One answer for the whole window: its coin takes the first slot's origin.
+  local fresh = spell and age <= ns.Origin.SPELL_WINDOW and spell or nil
+  local gathered = fresh and fresh ~= "open" and fresh ~= "lock"
+  local pocket = n > 0 and not fishing and not gathered and pocketed(first, lives, fresh == "open")
+
   local win = { m = {} }
   for slot = 1, n do
     local link = ask(api.GetLootSlotLink, slot)
     local _, _, qty, r4, r5 = ask(api.GetLootSlotInfo, slot)
     -- Retail: icon, name, qty, currencyID, quality; older: icon, name, qty, quality, locked.
     local quality = (type(r4) == "number" and r4) or (type(r5) == "number" and r5) or nil
-    local src = lootSources(slot)
+    local src = sources[slot]
     local guid = src[1]
     local kind = guidKind(guid)
     local itemID, class, sub = itemInfo(link)
     local origin, est = ns.Origin.FromLoot({
       guidKind = kind, spell = spell, spellAge = age, isFishing = fishing,
+      pocket = pocket, opened = box,
       itemClass = class, itemSubClass = sub, quality = quality, itemID = itemID,
     })
     if not state.lootOrigin then state.lootOrigin, state.lootEst = origin, est or nil end
     local m
-    if origin == "mob" and not est and not pocketed(src) then m = recordDrop(win, itemID, src) end
+    if origin == "mob" and not est and not sourceLives({ src }) then m = recordDrop(win, itemID, src) end
     if itemID then
       local p = { o = origin, est = est, at = now(), m = m }
-      if ns.Farm.BOARD[origin] and not est then p.z = E.windowZone(win) end
+      if ns.Farm.For(origin) and not est then p.z = E.windowZone(win) end
       state.pendingLoot[itemID] = p
       -- A guessed origin is not worth remembering: a late pickup is guessed the same way.
       if not est and type(guid) == "string" then
@@ -442,7 +522,15 @@ local function handleLoot()
       age and string.format("%.1fs", age) or "n/a", tostring(fishing),
       origin, est and " (est)" or "", link or "(coin)", cast, state.probe and lootMobText(src) or ""))
   end
-  if n == 0 then probe("loot window: no slots readable") end
+  if n == 0 then
+    probe("loot window: no slots readable")
+    return
+  end
+  local boxed = state.lootOrigin == "lockbox" and firstKind ~= "GameObject" and box or nil
+  if boxed then state.openedNoted = true end
+  if boxed or lives or (state.lastPick and now() - state.lastPick.at <= NOTE_WINDOW) then
+    note({ k = firstKind, box = boxed, live = lives, n = n, o = state.lootOrigin, est = state.lootEst })
+  end
 end
 
 -- Merchant sales the money covers: from the front until their prices reach delta (at least one),
@@ -829,7 +917,7 @@ end
 -- Looted coin of a farming activity carries the zone it was looted in; coin from a chest gets none,
 -- which keeps the log small. A guessed origin gets none either: guesses don't count on the board.
 local function farmZone(ctx)
-  if ns.Farm.BOARD[ctx.lootOrigin] and not ctx.lootEst then ctx.zone = E.Zone() end
+  if ns.Farm.For(ctx.lootOrigin) and not ctx.lootEst then ctx.zone = E.Zone() end
   return ctx
 end
 
@@ -1225,6 +1313,7 @@ function handlers.UNIT_SPELLCAST_SUCCEEDED(unit, _, spellID)
   local name = spellName(spellID)
   state.lastCast = { id = spellID, name = name, at = now() }
   local kind = ns.Origin.SpellKind(spellID, name)
+  if spellID == PICK_POCKET or kind == "lock" then state.lastPick = { id = spellID, at = now(), on = castOn() } end
   -- Saved, not printed: a fight casts spell after spell, and a mob run would bury the chat.
   probe(string.format("cast %d %s -> %s", spellID, name or "?", kind or "-"), true)
   if kind then

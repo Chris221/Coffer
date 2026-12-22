@@ -8,7 +8,8 @@ ns.Log = Log
 
 local L = ns.L
 
-Log.ACTIVITIES = { "herbing", "mining", "skinning", "fishing", "mob", "container", "quest", "crafted", "trade", "mail", "unknown" }
+Log.ACTIVITIES = { "herbing", "mining", "skinning", "fishing", "mob", "pickpocket", "lockbox", "container", "quest", "crafted",
+                   "trade", "mail", "unknown" }
 Log.SPENT = {
   "vendorbuy", "repair", "ahdeposit", "ahbuy", "postage", "cod", "training", "flight", "trade", "mail",
   "transmog", "barber", "reforge", "token", "craftorder", "other",

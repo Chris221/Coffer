@@ -11,6 +11,13 @@ ns.Farm = Farm
 Farm.ORDER = { "herbing", "mining", "skinning", "fishing", "mob" }
 Farm.BOARD = {}
 for _, o in ipairs(Farm.ORDER) do Farm.BOARD[o] = true end
+-- Pickpocketing is part of a mob run: its time and gold count as Mob drops here, and so in what is shared (an
+-- older Coffer refuses an update with an activity it doesn't know).
+local PART_OF = { pickpocket = "mob" }
+-- The Board activity an origin counts for, or nil when it is not on the Board.
+function Farm.For(o)
+  return PART_OF[o] or (Farm.BOARD[o] and o) or nil
+end
 Farm.GAP = 300   -- pickups of one activity this close are one stretch; also caps a lead-in
 Farm.DAYS = 30   -- the window: today and the 29 dates before
 Farm.MIN = 1800  -- seconds of farming a ranking needs
@@ -68,6 +75,7 @@ end
 -- pickup or the start, capped at GAP) or "first" (nothing before it, so 0). An activity off the
 -- board adds 0 whatever the why.
 function Farm.Clock(db, char, o, z, t)
+  o = Farm.For(o) or o
   local st = state[char]
   if not st then
     st = { last = {} }
@@ -97,7 +105,8 @@ end
 
 -- sign: -1 takes the credit back (a sale undone), else it is added.
 function Farm.Credit(db, session, rec, sign)
-  if not (Farm.BOARD[rec.o] and not rec.est and rec.z and rec.d and rec.d > 0) then return end
+  local o = Farm.For(rec.o)
+  if not (o and not rec.est and rec.z and rec.d and rec.d > 0) then return end
   local char, day
   if rec.item then
     char = rec.c
@@ -112,7 +121,7 @@ function Farm.Credit(db, session, rec, sign)
   end
   if not (char and day and db.chars and db.chars[char]) then return end
   if day < cutoff(rec.t) then return end
-  local c = cell(db, char, day, rec.o, rec.z)
+  local c = cell(db, char, day, o, rec.z)
   c[2] = c[2] + (sign or 1) * (rec.profit or rec.d)
 end
 

@@ -677,6 +677,8 @@ function Bags.Remember(itemID, src, win, n, p)
     if e.id == itemID and e.src == src then
       e.n = e.win == win and e.n + n or n
       e.win, e.at = win, p.at
+      -- The same mob can be pickpocketed first and looted dead later.
+      e.o, e.m, e.z, e.won = p.o, p.m, p.z, p.won
       return
     end
   end
@@ -819,7 +821,7 @@ function Bags.Pickup(char, itemID, n, won)
     -- A sure pickup is a tick of the farming clock (Farm); one of a farming activity keeps its zone,
     -- so a sale later credits the zone it was picked in.
     if p.est then return add(p.o, count, extra) end
-    if ns.Farm.BOARD[p.o] then extra.z = p.z end
+    if ns.Farm.For(p.o) then extra.z = p.z end
     -- The mob it dropped from (a number), or false when the window mixed several (Events).
     if p.m ~= nil then extra.m = p.m end
     add(p.o, count, extra)
@@ -869,7 +871,11 @@ function Bags.Pickup(char, itemID, n, won)
     if waiting then waiting.n = waiting.n + n else st.craftMade[#st.craftMade + 1] = { id = itemID, n = n } end
     return add("crafted", n, { mc = 0, mp = true })
   end
-  if st.openedAt and t - st.openedAt <= Bags.CAST_WINDOW then return add("container", n) end
+  if st.openedAt and t - st.openedAt <= Bags.CAST_WINDOW then
+    local o = ns.Origin.Opened(st.openedID)
+    if o == "lockbox" then E.NoteBox(o) end
+    return add(o, n)
+  end
   -- 3. The open context.
   local kind = E.contextKind()
   if kind == "merchant" then
