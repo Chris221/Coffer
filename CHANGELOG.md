@@ -2,6 +2,7 @@
 
 ## Changes
 ### Unreleased
+- What you get from disenchanting, prospecting and milling counts under Crafted and carries what the item you broke down cost. It used to count as Chests & containers, with its whole sale as profit. What is already recorded stays where it is; click an entry in the Log to move it
 - Pickpocketing and Lockboxes are activities of their own. What you pickpocket used to count as Mob drops, and what comes out of a lockbox, a junkbox or a chest opened with Pick Lock as Chests & containers. What is already recorded stays where it is; click an entry in the Log to move it
 - On the Board, and in what you share, pickpocketing still counts as Mob drops: it is part of the same run
 - An item that reaches your bags long after its loot window, such as one won on a group roll, now counts under what it dropped from instead of Already owned. So does an item you win on a roll from a corpse someone else opened, on game versions that show roll results. Items already recorded stay as they are

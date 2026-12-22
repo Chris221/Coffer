@@ -600,18 +600,18 @@ function Bags.Busy()
 end
 
 -- What went down in the bags within the craft window is what the craft used (less what is busy
--- elsewhere, Bags.Busy): taken from the tally (oldest first) into the craft under way. Products
--- already tallied with their cost pending (they showed before their materials) get it now, sharing
--- it with this update's new products, incoming = { { id, n } } (not yet picked up). Returns the
+-- elsewhere, Bags.Busy; of an item broken down, only that item, when the client said which): taken
+-- from the tally (oldest first) into the craft under way. Products already tallied with their cost
+-- pending (they showed before their materials) get it now, sharing it with this update's new products, incoming = { { id, n } } (not yet picked up). Returns the
 -- new products' shares by item ID when it shared, for Bags.Pickup (state.craftShares).
 function Bags.CraftUse(char, decreases, busy, incoming)
   local st = ns.Events.state
   local pool = st.craft
   if not pool then return end
   local price = ns.Prices and ns.Prices.Value
-  local used = false
+  local used, only = false, st.broke and st.broke.id
   for id, n in pairs(decreases) do
-    if not (busy and busy[id]) then
+    if not (busy and busy[id]) and (not only or id == only) then
       ns.Craft.Use(pool, id, ns.Tally.Take(char, "bags", id, n), price)
       used = true
     end
@@ -656,11 +656,30 @@ function Bags.CraftSettle(char)
   end
 end
 
+-- The item being broken down (state.broke: disenchanted, prospected or milled), from its loot window on: what
+-- comes out can wait in that window, and the item itself can leave the bags only after it closed. A window whose
+-- closing was never heard is over after LATE_WINDOW.
+function Bags.Breaking(t)
+  local b = ns.Events.state.broke
+  if not (b and b.win) then return nil end
+  if b.closedAt then return t - b.closedAt <= Bags.LOOT_WINDOW and b or nil end
+  return t - b.at <= Bags.LATE_WINDOW and b or nil
+end
+
 -- A loot window that held this item, recently enough to explain an increase of it.
 local function lootFor(st, itemID, t)
   local p = st.pendingLoot[itemID]
+  if p and p.broke then return p.broke == Bags.Breaking(t) and p or nil end
   if p and t - p.at <= Bags.LOOT_WINDOW then return p end
   return nil
+end
+
+-- Whether an increase of this item is what the craft under way made: from the window of an item broken down, or
+-- just after an own tradeskill cast.
+local function made(st, itemID, t)
+  local p = lootFor(st, itemID, t)
+  if p then return p.broke ~= nil end
+  return not Bags.Breaking(t) and st.craftAt ~= nil and t - st.craftAt <= Bags.CAST_WINDOW
 end
 
 -- Loot remembered for LATE_WINDOW (state.lateLoot): what each loot window held and has not reached
@@ -841,7 +860,7 @@ function Bags.Pickup(char, itemID, n, won)
 
   -- 1. A loot window that held this item.
   local p = lootFor(st, itemID, t)
-  if p then
+  if p and not p.broke then
     st.pendingLoot[itemID] = nil
     takeLate(itemID, n, true)
     landed(itemID, n)
@@ -849,7 +868,7 @@ function Bags.Pickup(char, itemID, n, won)
   end
   -- 2. Own tradeskill cast or a container opened from the bags, just now. A craft's product carries
   -- the cost of the materials it used (Bags.CraftUse), or waits for them (mp).
-  if st.craftAt and t - st.craftAt <= Bags.CAST_WINDOW then
+  if made(st, itemID, t) then
     -- This update brought several products: their shares were worked out together (Bags.Update).
     local share = st.craftShares and st.craftShares[itemID]
     if share then
@@ -985,12 +1004,12 @@ function Bags.Update(char)
     local st = E.state
     local increases = Bags.Increases(char.bagCounts, bags)
     local t = E.now()
-    if st.craftAt and t - st.craftAt <= Bags.CAST_WINDOW then
+    if Bags.Breaking(t) or (st.craftAt and t - st.craftAt <= Bags.CAST_WINDOW) then
       -- Several kinds of item from one craft (mass milling, a bonus item) share its cost, with any
       -- product of it still waiting for its materials.
       local products = {}
       for id, n in pairs(increases) do
-        if not lootFor(st, id, t) then products[#products + 1] = { id = id, n = n } end
+        if made(st, id, t) then products[#products + 1] = { id = id, n = n } end
       end
       table.sort(products, function(a, b) return a.id < b.id end)
       st.craftShares = Bags.CraftUse(char, Bags.Decreases(char.bagCounts, bags), Bags.Busy(), products)

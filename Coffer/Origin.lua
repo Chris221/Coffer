@@ -38,6 +38,8 @@ add("mine", { 195122, 423341, 471013 })
 add("fish", { 131476 })
 add("open", { 3365, 6247, 6477, 6478, 21651 })
 add("lock", { 1804 })
+-- Disenchant, Prospecting and Milling: an item in the bags broken down into what a loot window then holds.
+add("break", { 13262, 31252, 51005 })
 
 local SPELL_NAMES = {
   ["Herb Gathering"] = "herb",
@@ -46,6 +48,9 @@ local SPELL_NAMES = {
   ["Fishing"] = "fish",
   ["Opening"] = "open",
   ["Pick Lock"] = "lock",
+  ["Disenchant"] = "break",
+  ["Prospecting"] = "break",
+  ["Milling"] = "break",
 }
 
 function Origin.SpellKind(spellID, spellName)
@@ -77,12 +82,14 @@ end
 
 local SPELL_ORIGIN = { herb = "herbing", mine = "mining", skin = "skinning", fish = "fishing" }
 
--- info = { guidKind, spell, spellAge, isFishing, pocket, opened, itemClass, itemSubClass, quality, itemID }
--- pocket: the window is a pickpocket. opened: the item opened from the bags just now.
+-- info = { guidKind, spell, spellAge, isFishing, broke, pocket, opened, itemClass, itemSubClass, quality, itemID }
+-- broke: the window holds what an item was broken down into. pocket: it is a pickpocket.
+-- opened: the item opened from the bags just now.
 -- Returns origin, estimated.
 function Origin.FromLoot(info)
   info = info or {}
   if info.isFishing then return "fishing", false end
+  if info.broke then return "crafted", false end
   local fresh = info.spell and info.spellAge and info.spellAge <= Origin.SPELL_WINDOW
   if fresh and SPELL_ORIGIN[info.spell] then return SPELL_ORIGIN[info.spell], false end
   if info.pocket then return "pickpocket", false end

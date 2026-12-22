@@ -123,6 +123,10 @@ test); entries saved before this change lack it and are priced.
   pending); materials taken later in the window are added to the `mp` entries of the last
   product and `mp` cleared. `Tally.Add` never merges into or from an entry with `mp`.
 - An enchant or anything with no product: the pool expires with the window, as today.
+- Added 2026-12-22: disenchanting, prospecting and milling. Their products come from a loot window whose
+  source is the item itself, and the client can take that item only after the window closes. The cast
+  starts a craft (`state.broke`) that lasts from that window until `LOOT_WINDOW` after it closes
+  (`Bags.Breaking`); only the window's own item is a material, only what the window held is a product.
 - Crafted entries never carry `cost`: `cost` means "bought" to `Money.fromEntries` and to
   `Bags.MarkWorn`. `Tally.Add`'s merge test compares `mc`, `mest` and `mun` too.
 - Transit to alts, bank moves, listing and unlisting already copy whole entries, so `mc` travels
