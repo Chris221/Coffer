@@ -1,0 +1,127 @@
+{
+  "format": 1,
+  "about": [
+    "Your gold changes from the last 30 days: how much, what for and which item",
+    "Your play sessions: when, how long, and what each activity earned and cost",
+    "Your auction house sales: which item, how many and for how much",
+    "The items you picked up lately and the ones Coffer tracks in your bags: where they came from and what they cost",
+    "What your last craft of each item used and cost",
+    "The mobs you looted, what they dropped and where",
+    "Your time spent gathering and killing mobs, by zone and day",
+    "Why Coffer counted a loot window as pickpocketing or a lockbox",
+    "Each of your characters' class and level"
+  ],
+  "characters": { "table": "CofferDB.chars", "class": "class" },
+  "words": {
+    "class": ["WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "DEATHKNIGHT", "SHAMAN", "MAGE", "WARLOCK", "MONK",
+      "DRUID", "DEMONHUNTER", "EVOKER"],
+    "origin": ["herbing", "mining", "skinning", "fishing", "mob", "pickpocket", "lockbox", "container", "quest", "bought",
+      "crafted", "trade", "mail", "loot", "unknown", "income", "gear"],
+    "activity": ["herbing", "mining", "skinning", "fishing", "mob", "pickpocket", "lockbox", "container", "quest", "bought",
+      "crafted", "trade", "mail", "loot", "unknown", "income", "gear",
+      "herbing*", "mining*", "skinning*", "fishing*", "mob*", "pickpocket*", "lockbox*", "container*", "quest*", "bought*",
+      "crafted*", "trade*", "mail*", "loot*", "unknown*", "income*", "gear*"],
+    "category": ["loot", "vendor", "ah", "quest", "mail", "trade", "other", "transfer", "vendorbuy", "repair", "ahdeposit",
+      "ahbuy", "postage", "cod", "training", "flight", "transmog", "barber", "reforge", "token", "craftorder"],
+    "channel": ["-", "vendor", "ah", "coin", "reward", "mail", "trade", "other", "transfer", "ahdeposit", "ahbuy", "token",
+      "commission", "craftorder", "loot", "quest", "warband", "guild"],
+    "way": ["in", "out"],
+    "price": ["bought", "crafted", "free", "market", "unpriced", "mixed"],
+    "source": ["Creature", "Vehicle", "GameObject", "Item", "Corpse", "Player", "Pet", "bags"]
+  },
+  "data": {
+    "CofferDB": {
+      "v": "number",
+      "chars": {
+        "<character>": {
+          "class": "class",
+          "level": "number",
+          "tally": {
+            "bags": {
+              "<number>": [{
+                "o": "origin", "est": "flag", "n": "number", "s": "number", "c": "character", "z": "number", "m": "number",
+                "cost": "number", "mc": "number", "mest": "flag", "mun": "flag", "mp": "flag", "p": "number",
+                "worn": "flag", "loot": "flag", "fx": { "o": "origin", "est": "flag" }
+              }]
+            },
+            "listed": {
+              "<number>": {
+                "entries": [{
+                  "o": "origin", "est": "flag", "n": "number", "s": "number", "c": "character", "z": "number", "m": "number",
+                  "cost": "number", "mc": "number", "mest": "flag", "mun": "flag", "mp": "flag", "p": "number",
+                  "worn": "flag", "loot": "flag", "fx": { "o": "origin", "est": "flag" }
+                }]
+              }
+            }
+          }
+        }
+      },
+      "events": [{
+        "t": "number", "tLast": "number", "sid": "number", "d": "number", "cat": "category", "ch": "channel", "o": "origin",
+        "est": "flag", "item": "number", "n": "number", "coins": "number", "c": "character", "s": "number", "h": "flag",
+        "z": "number", "m": "number", "p": "number", "cost": "number", "costEst": "flag", "profit": "number",
+        "fx": { "o": "origin", "est": "flag", "cat": "category", "ch": "channel" }
+      }],
+      "sessions": {
+        "<number>": {
+          "id": "number", "char": "character", "start": "number", "last": "number", "lastActivity": "number",
+          "end": "number", "active": "number",
+          "cash": {
+            "<way>": { "<category>": { "<channel>": { "<number>": {
+              "<number>": "number", "k": { "n": "number", "c": "number", "g": "number", "e": "flag" },
+              "p": { "<number>": "number" }
+            } } } }
+          },
+          "activity": {
+            "<activity>": { "<channel>": { "<number>": {
+              "<number>": "number", "k": { "n": "number", "c": "number", "g": "number", "e": "flag" },
+              "p": { "<number>": "number" }
+            } } }
+          },
+          "extraDays": {
+            "<number>": {
+              "active": "number",
+              "cash": {
+                "<way>": { "<category>": { "<channel>": { "<number>": {
+                  "<number>": "number", "k": { "n": "number", "c": "number", "g": "number", "e": "flag" },
+                  "p": { "<number>": "number" }
+                } } } }
+              },
+              "activity": {
+                "<activity>": { "<channel>": { "<number>": {
+                  "<number>": "number", "k": { "n": "number", "c": "number", "g": "number", "e": "flag" },
+                  "p": { "<number>": "number" }
+                } } }
+              }
+            }
+          }
+        }
+      },
+      "sales": [{
+        "t": "number", "i": "number", "n": "number", "d": "number", "k": "number", "kn": "number", "kd": "number",
+        "e": "flag", "c": "character", "sid": "number"
+      }],
+      "recentPickups": [{ "t": "number", "item": "number", "n": "number", "o": "origin", "est": "flag" }],
+      "crafts": {
+        "<number>": {
+          "t": "number", "n": "number", "cost": "number", "est": "flag", "unpriced": "flag", "others": "number",
+          "mats": [{ "id": "number", "n": "number", "copper": "number", "how": "price" }]
+        }
+      },
+      "mobs": { "<number>": { "name": "game text", "n": "number" } },
+      "drops": {
+        "<number>": {
+          "<number>": {
+            "k": "number", "n": "number", "t": "number",
+            "w": { "<number>:<game text>": { "k": "number", "t": "number" } }
+          }
+        }
+      },
+      "farm": { "<character>": { "<number>": { "<origin>": { "<number>": { "<number>": "number" } } } } },
+      "picks": [{
+        "t": "number", "k": "source", "box": "number", "live": "flag", "n": "number", "o": "origin", "est": "flag",
+        "cast": "number", "pick": "number", "age": "number"
+      }]
+    }
+  }
+}

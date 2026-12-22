@@ -33,6 +33,7 @@ local FILES = {
   "test_clock",
   "test_clients",
   "test_marked",
+  "test_share_list", -- last: it looks at what every test before it saved
 }
 
 local tests = {}

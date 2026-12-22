@@ -107,7 +107,20 @@ The probe commands are only for working out why something was filed under the wr
 
 ## Privacy
 
-Everything stays on your computer, in the `CofferDB` saved variable, unless you turn on leaderboard sharing. Then Coffer sends your guild and your online friends who use Coffer (the boxes in settings choose which) what the Board shows of your characters: class, level and, for herbing, mining, skinning, fishing and mob drops, the last 30 days' time and gold in each zone, with a random player id that ties your lines together. It never sends your gold, items, auctions or your alts' names. With sharing off, the only messages sent are /coffer board check's test, to your guild and to yourself, and the one stop that goes out as you turn sharing off, telling others to drop your lines. A report you paste includes Coffer's recent gold changes and pickups (amounts, categories, item IDs, times), with no character or player names, and nothing is sent unless you paste it.
+Everything stays on your computer, in the `CofferDB` saved variable, unless you turn on one of two things. Both are off until you do.
+
+**Leaderboard sharing**, in Coffer. Coffer then sends your guild and your online friends who use Coffer (the boxes in settings choose which) what the Board shows of your characters: class, level and, for herbing, mining, skinning, fishing and mob drops, the last 30 days' time and gold in each zone, with a random player id that ties your lines together. It never sends your gold, items, auctions or your alts' names. With leaderboard sharing off, the only messages sent are /coffer board check's test, to your guild and to yourself, and the one stop that goes out as you turn sharing off, telling others to drop your lines.
+
+**Help fix bugs**, in Snag Companion, a separate Windows app that updates addons and sends bug reports. Coffer itself can't send anything to a website. If you use the app and turn this on for Coffer, the app sends Coffer's author a copy of these parts of your saved data after you play, to find bugs that show no error:
+
+- **What goes out:** your gold changes, sessions, auction sales, recent pickups, last crafts, the items Coffer tracks for you and where they came from, the mobs you looted and what they dropped where, your farming times, why a loot window counted as pickpocketing or a lockbox, and each character's class and level. The app shows you the exact data.
+- **What never does:** the names of other players, such as who you mail or trade with, your characters' surnames, how much gold you have, your settings, and anything you typed.
+- **Your characters** go as "Rogue 1" and the like, unless you choose in the app to send your name. Someone who knows you could still recognize you from your levels and play times.
+- **Who sees it:** Coffer's author, on [bugs.chrissiena.com](https://bugs.chrissiena.com). You can stop or delete what you sent in the app at any time; a copy that isn't replaced is deleted after 180 days.
+
+The list of what may be sent is [`share.json`](Coffer/share.json). The app sends nothing that isn't in it.
+
+**A report you paste** includes Coffer's recent gold changes and pickups (amounts, categories, item IDs, times), with no character or player names, and nothing is sent unless you paste it.
 
 ## Unsold loot (optional auction addons)
 
