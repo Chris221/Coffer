@@ -13,6 +13,7 @@
 - On WoW Forever, gold and items you mail or trade between your own characters are recognised as yours: the gold is a transfer, and items mailed to another of your characters keep where they came from. Surnames used to hide them, so the gold counted as spent and earned and the items as Mail
 - A repair charged at the same moment as your sales, as addons that sell and repair for you do it, shows at its full cost and the items at their full price. It used to come off the items' price, sometimes with no repair shown at all
 - The Log starts a new line of looted coin when you change zones, so each line names the zone its coin came from
+- If you use the Snag Companion app, you can choose there to share Coffer's saved data to help fix bugs that show no error. It is off until you turn it on, and other players' names are never sent. The README's Privacy section says what is
 
 ### Changes in 1.1.0
 - Coffer now reads in German, French, Spanish, Portuguese, Italian, Russian, Korean and Chinese (Simplified and Traditional)
