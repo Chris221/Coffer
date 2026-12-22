@@ -11,10 +11,12 @@ local fullInfo, probe = E.fullInfo, E.probe
 -- Trade: the partner at TRADE_SHOW; money read once both accepted (before close). Items traded
 -- to an alt do not go into transit: a trade partner is online at the same time, so on another
 -- account, whose CofferDB never reads this one's transit.
+-- The second part UnitName gives is the partner's realm, or on WoW: Forever, which has no realm name,
+-- the surname.
 local function partnerName()
   local name, realm = ask(E.api.UnitName, "NPC")
   if type(name) ~= "string" then return nil end
-  if type(realm) == "string" and realm ~= "" then return name .. "-" .. realm end
+  if type(realm) == "string" and realm ~= "" then return name .. (E.HasRealm() and "-" or " ") .. realm end
   return name
 end
 
@@ -244,9 +246,14 @@ function hooks.PlaceNewOrder()
   state.orderAt = now()
 end
 
--- A guild-paid repair moves no money of ours.
+-- A guild-paid repair moves no money of ours. The bill is read here, before the server answers, or as
+-- the merchant opened when the client already reads 0: its charge can come in one money change with
+-- sales (Events.lua: takeSold).
 function hooks.RepairAllItems(guildBank)
-  if not guildBank then state.repair = true end
+  if guildBank then return end
+  local bill = E.repairBill() or state.repairBill
+  state.repair = { bill = bill }
+  probe("repair asked for: " .. tostring(bill or "cost unknown"))
 end
 
 -- Auction mail without an invoice that brings a lot back (expired / cancelled), by the client's
@@ -520,7 +527,7 @@ function hooks.SendMail(recipient)
   local d, char = db(), charData()
   if not (d and char and isAlt(recipient)) then return end
   local api = E.api
-  local stage = { key = ns.Alts.Key(recipient, state.realm), items = {} }
+  local stage = { key = ns.Alts.Find(d, recipient, state.realm), items = {} }
   for i = 1, (tonumber(api.ATTACHMENTS_MAX_SEND) or 12) do
     local _, id, _, count = ask(api.GetSendMailItem, i)
     if type(id) == "number" then stage.items[#stage.items + 1] = { id, tonumber(count) or 1 } end

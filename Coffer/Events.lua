@@ -54,7 +54,9 @@ local state = {
   lootEst = nil,      -- lootOrigin is a guess (Origin.FromLoot): its coin gets no zone (Farm)
   sold = {},          -- merchant sales waiting for their money: { itemID, n, price } (FIFO)
   buys = {},          -- itemID -> { cost } bought at the open merchant
-  repair = false, lastSpend = nil,
+  repair = false,     -- a repair waiting for its charge: { bill = copper or nil }
+  repairBill = nil,   -- what repairing everything cost as the merchant opened
+  lastSpend = nil,
   ahBuy = nil,        -- the AH purchase under way: { id, n, total, at } (Hooks.lua: buying)
   cancels = {},       -- itemID -> { n, at }: auctions cancelled, their items not back yet
   vendorBuys = {},    -- merchant purchases waiting for their money: { id, cost, at } (FIFO); back = the buyback it is
@@ -618,14 +620,58 @@ local function trainerPaid(loss)
   return e.name
 end
 
+-- What repairing everything costs at the open merchant, or nil (nothing to repair, or unknown).
+function E.repairBill()
+  local cost = tonumber(plain(ask(E.api.GetRepairAllCost)))
+  return cost and cost > 0 and cost or nil
+end
+
+-- The queued sales a gain at the merchant paid for, and the repair bill it also paid (nil when none).
+-- Sales are paid in the order they were made, but a repair asked for right after them can be charged in
+-- the same money change as some, which then reads as their price less the bill (a loss when the bill is
+-- more). So: the first sales that add up to the change; else, with a repair waiting, the first that
+-- add up to the change and its bill; else a later run that adds up, the sales before it being
+-- refused or paid inside a repair of unknown cost. None adds up: sales are taken until they cover a
+-- gain, as before; for a loss, nil.
 local function takeSold(delta)
-  local out, sum = {}, 0
-  while #state.sold > 0 and (#out == 0 or sum < delta) do
-    local line = table.remove(state.sold, 1)
-    out[#out + 1] = line
-    sum = sum + (line[3] or 0)
+  local q = state.sold
+  local function run(first, total)
+    local sum = 0
+    for last = first, #q do
+      local price = q[last][3] or 0
+      if price <= 0 then return nil end
+      sum = sum + price
+      if sum == total then return last end
+      if sum > total then return nil end
+    end
   end
-  return out
+  local function take(first, last)
+    local out = { unpack(q, first, last) }
+    state.sold = { unpack(q, last + 1) }
+    return out
+  end
+  local last = delta > 0 and run(1, delta)
+  if last then return take(1, last) end
+  local bill = state.repair and state.repair.bill
+  last = bill and delta + bill > 0 and run(1, delta + bill)
+  if last then
+    probe(string.format("repair of %d and %d sales in one change of %+d", bill, last, delta))
+    return take(1, last), bill
+  end
+  if delta < 0 then return nil end
+  for first = 2, #q do
+    last = run(first, delta)
+    if last then
+      probe(string.format("sales: %d skipped, no money of their own", first - 1))
+      return take(first, last)
+    end
+  end
+  local sum = 0
+  for i, line in ipairs(q) do
+    sum = sum + (line[3] or 0)
+    if sum >= delta or i == #q then return take(1, i) end
+  end
+  return {}
 end
 
 -- The queued mail takes this money pays for: the one mail that held exactly this much, else the
@@ -802,7 +848,7 @@ local function buildCtx(delta)
     bankCh = kind == "bankmoney" and state.bankMoney.ch or nil,
   }
   if kind == "loot" then farmZone(ctx) end
-  if kind == "merchant" and delta > 0 then ctx.sold = takeSold(delta) end
+  if kind == "merchant" and (delta > 0 or state.repair) then ctx.sold, ctx.repairPaid = takeSold(delta) end
   if kind == "auction" and delta < 0 then E.ahLoss(ctx, delta) end
   if delta < 0 then
     if kind == "merchant" and not state.repair then ctx.vendorBuy, ctx.vendorParts = vendorPaid(-delta) end
@@ -925,7 +971,7 @@ local function onMoney()
         if left then state.lastSpend = { at = now(), delta = delta } end
       end
     end
-    if delta < 0 and ctx.kind == "merchant" then state.repair = false end
+    if ctx.kind == "merchant" and (delta < 0 or ctx.repairPaid) then state.repair = false end
     if delta > 0 and ctx.kind == "mail" then
       if ctx.ahRefund then ns.Bags.DropLot(char, delta) end
       for _, m in ipairs(ctx.mails or {}) do
@@ -962,6 +1008,9 @@ local function nonEmpty(s)
   s = s:gsub("%s+", "")
   return s ~= "" and s or nil
 end
+-- Does this client name its realm? WoW: Forever does not, and gives surnames where others give realms.
+function E.HasRealm() return nonEmpty(ask(E.api.GetNormalizedRealmName)) ~= nil or nonEmpty(ask(E.api.GetRealmName)) ~= nil end
+
 function E.RealmName()
   local api = E.api
   local realm = nonEmpty(ask(api.GetNormalizedRealmName)) or nonEmpty(ask(api.GetRealmName))
@@ -1055,6 +1104,9 @@ function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
   end
   d.chars[key] = d.chars[key] or {}
   local char = d.chars[key]
+  -- The surname, to know this character by when mail or a trade names it (Alts.Find).
+  local _, surname = ask(api.UnitName, "player")
+  if type(surname) == "string" and surname ~= "" and not E.HasRealm() then char.surname = surname end
   -- Class and level, for the board. A client that gives none keeps what was saved.
   local _, class = ask(api.UnitClass, "player")
   if type(class) == "string" then char.class = class end
@@ -1274,7 +1326,10 @@ local OPEN = {
 }
 
 local function clearMerchant() state.sold, state.buys, state.repair, state.vendorBuys = {}, {}, false, {} end
-handlers.MERCHANT_SHOW = clearMerchant
+function handlers.MERCHANT_SHOW()
+  clearMerchant()
+  state.repairBill = E.repairBill()
+end
 handlers.MERCHANT_CLOSED = clearMerchant
 local function clearMail()
   state.mailQueue, state.mailTake, state.recipient, state.cod, state.mailStage = {}, nil, nil, nil, nil

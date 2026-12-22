@@ -7,6 +7,9 @@
 - Items under Already owned say when you picked them up, or that Coffer never saw them arrive. Hover one to see the session
 - Buying an item back from a vendor undoes its sale. The item keeps where it came from and what it cost, where it used to come back as Already owned with the sale still counted
 - Training costs name the right skills when you buy several in a row
+- On WoW Forever, gold and items you mail or trade between your own characters are recognised as yours: the gold is a transfer, and items mailed to another of your characters keep where they came from. Surnames used to hide them, so the gold counted as spent and earned and the items as Mail
+- A repair charged at the same moment as your sales, as addons that sell and repair for you do it, shows at its full cost and the items at their full price. It used to come off the items' price, sometimes with no repair shown at all
+- The Log starts a new line of looted coin when you change zones, so each line names the zone its coin came from
 
 ### Changes in 1.1.0
 - Coffer now reads in German, French, Spanish, Portuguese, Italian, Russian, Korean and Chinese (Simplified and Traditional)
