@@ -24,6 +24,7 @@ local FILES = {
   "test_chars",
   "test_events",
   "test_pockets",
+  "test_disenchant",
   "test_buyback",
   "test_real_play",
   "test_comm",

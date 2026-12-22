@@ -87,6 +87,7 @@ local state = {
   openedSeen = nil,   -- its loot window has come
   craft = nil,        -- the craft under way: its materials so far (Craft.New), from the cast on
   craftMade = nil,    -- products tallied before their materials showed: { { id, n } } (Bags.CraftUse)
+  broke = nil,        -- the item last disenchanted, prospected or milled: { at, id, win, closedAt } (Bags.Breaking)
   craftShares = nil,  -- during one bag update: each product's share of a craft that made several (Bags.Update)
   settleUntil = nil,  -- loading screen: bag reads never lower the bags as last seen till then (Bags.Settle)
   bagsRead = nil,     -- the last carried read's { slots, units }, for the probe (Bags.Settle)
@@ -216,7 +217,8 @@ E.contextKind = contextKind
 function E.lootWaiting()
   local t, waiting = now(), false
   for id, p in pairs(state.pendingLoot) do
-    if t - p.at <= ns.Bags.LOOT_WINDOW then waiting = true else state.pendingLoot[id] = nil end
+    local open = p.broke and p.broke == ns.Bags.Breaking(t) -- what came out of an item waits in its window
+    if open or t - p.at <= ns.Bags.LOOT_WINDOW then waiting = true else state.pendingLoot[id] = nil end
   end
   return waiting
 end
@@ -479,8 +481,16 @@ local function handleLoot()
   local firstKind = guidKind(first)
   local lives = sourceLives(sources)
   local box = firstKind == "Item" and api.C_Item and ask(api.C_Item.GetItemIDByGUID, first) or nil
+  -- An item just broken down (disenchanted, say) has one window too, unless a box was opened since.
+  local ofItem = n > 0 and not fishing and (firstKind == "Item" or firstKind == nil)
+  local b, broke = state.broke, nil
+  if b and ofItem and not b.win and now() - b.at <= OPEN_WINDOW and not (state.openedAt and state.openedAt >= b.at) then
+    b.win, b.id, broke = true, box, b
+  elseif b and n > 0 and b.win and not b.closedAt then
+    b.closedAt = now() -- another window: that one is gone, whether or not its closing was heard
+  end
   -- An opened box has one window.
-  if n > 0 and (firstKind == "Item" or firstKind == nil) and state.openedAt and not state.openedSeen
+  if not broke and n > 0 and (firstKind == "Item" or firstKind == nil) and state.openedAt and not state.openedSeen
     and now() - state.openedAt <= OPEN_WINDOW then
     box = box or state.openedID
     state.openedSeen = true
@@ -502,18 +512,18 @@ local function handleLoot()
     local itemID, class, sub = itemInfo(link)
     local origin, est = ns.Origin.FromLoot({
       guidKind = kind, spell = spell, spellAge = age, isFishing = fishing,
-      pocket = pocket, opened = box,
+      broke = broke ~= nil, pocket = pocket, opened = box,
       itemClass = class, itemSubClass = sub, quality = quality, itemID = itemID,
     })
     if not state.lootOrigin then state.lootOrigin, state.lootEst = origin, est or nil end
     local m
     if origin == "mob" and not est and not sourceLives({ src }) then m = recordDrop(win, itemID, src) end
     if itemID then
-      local p = { o = origin, est = est, at = now(), m = m }
+      local p = { o = origin, est = est, at = now(), m = m, broke = broke }
       if ns.Farm.For(origin) and not est then p.z = E.windowZone(win) end
       state.pendingLoot[itemID] = p
       -- A guessed origin is not worth remembering: a late pickup is guessed the same way.
-      if not est and type(guid) == "string" then
+      if not est and not broke and type(guid) == "string" then
         ns.Bags.Remember(itemID, guid, win, math.max(1, tonumber(qty) or 1), p)
       end
     end
@@ -1298,6 +1308,8 @@ function handlers.LOOT_CLOSED()
   state.lootOpen = false
   state.context.loot = nil
   state.lootClosedAt = now()
+  local b = state.broke
+  if b and b.win and not b.closedAt then b.closedAt = now() end
 end
 
 local namesLearned = false -- the localized gathering names are read once, on the first cast
@@ -1316,16 +1328,17 @@ function handlers.UNIT_SPELLCAST_SUCCEEDED(unit, _, spellID)
   if spellID == PICK_POCKET or kind == "lock" then state.lastPick = { id = spellID, at = now(), on = castOn() } end
   -- Saved, not printed: a fight casts spell after spell, and a mob run would bury the chat.
   probe(string.format("cast %d %s -> %s", spellID, name or "?", kind or "-"), true)
-  if kind then
+  if kind and kind ~= "break" then
     state.lastSpell = { kind = kind, at = now() }
   else
     local tsu = E.api.C_TradeSkillUI
     local recipe = tsu and type(ask(tsu.GetRecipeInfo, spellID)) == "table"
-    if state.context.tradeskill or recipe then
+    if kind or state.context.tradeskill or recipe then
       local char = charData()
       if char then ns.Bags.CraftSettle(char) end
       state.craftAt = now()
       state.craft = ns.Craft.New(now())
+      state.broke = kind and { at = now() } or nil
     end
   end
   activity()
