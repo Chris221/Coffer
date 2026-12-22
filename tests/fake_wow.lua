@@ -22,6 +22,9 @@ local ITEMS = {
   [2997] = { name = "Bolt of Woolen Cloth", class = 7, sub = 5, quality = 1, sell = 100 },
   [4313] = { name = "Red Woolen Boots", class = 4, sub = 1, quality = 2, sell = 220 },
   [6260] = { name = "Blue Dye", class = 7, sub = 11, quality = 1, sell = 12 },
+  [4632] = { name = "Ornate Bronze Lockbox", class = 15, sub = 0, quality = 2, sell = 0 },
+  [16882] = { name = "Battered Junkbox", class = 15, sub = 0, quality = 1, sell = 0 },
+  [5523] = { name = "Small Barnacled Clam", class = 15, sub = 0, quality = 1, sell = 16 },
   [2321] = { name = "Fine Thread", class = 7, sub = 5, quality = 1, sell = 25 },
 }
 

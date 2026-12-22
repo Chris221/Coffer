@@ -38,9 +38,13 @@ correctly, because it only holds the result.
 **Origin keys:** `pickpocket` and `lockbox`. Labels "Pickpocketing" and "Lockboxes".
 
 **Pickpocketing.** A loot window is a pickpocket when Pick Pocket (spell 921) was cast at most 2 seconds before,
-or its source is a creature that is still alive. That is today's `pocketed` test, with two changes:
+or, for a rogue, its source is a creature that is still alive. That is today's `pocketed` test, with these changes:
 
-- One cast claims one window. A corpse looted right after a pickpocket is a mob drop.
+- One cast claims one window. A corpse looted right after a pickpocket is a mob drop, and so is any creature the
+  client says is dead.
+- The last Pick Pocket counts even when another cast followed it, as in a macro.
+- A living source without the cast is a pickpocket only for a rogue. For anyone else it stays a mob drop that the
+  Drops data doesn't count, as today.
 - It is decided before the window's coin origin is set (`state.lootOrigin` in `handleLoot`), for the whole
   window. Decided per slot afterwards, the items would move and the coin would stay in Mob drops.
 
@@ -52,11 +56,11 @@ Any other opened item stays `container`.
 **What a lockbox is.** A fixed list of item IDs: every item whose lock Lockpicking can open, read from the game's
 own item and lock tables. When a box is opened it is already unlocked, perhaps an hour earlier or by someone
 else, so the Pick Lock cast can't tell. On WoW Forever 1.60.1 and Classic Era 1.15.9 the tables give the same 27
-items, among them 4632 to 4634, 4636 to 4638, 5758 to 5760 and the junkboxes 16882 to 16885. The builder makes one
-list covering all five clients, with the builds it was read from in a comment.
+items, among them 4632 to 4634, 4636 to 4638, 5758 to 5760 and the junkboxes 16882 to 16885. One list of 52 covers
+all five clients (two test items left out), with the builds it was read from in a comment.
 
 **Locked chests in the world.** `lockbox` when Pick Lock (spell 1804, or its localized name) was the cast that
-opened the window and the source is a game object. Pick Lock shares the kind `open` with the ordinary "Opening"
+opened the window and the source is a game object, or one the client hides. Pick Lock shares the kind `open` with the ordinary "Opening"
 today; it gets its own kind. An ordinary chest stays `container`.
 
 **Why it was filed so.** `CofferDB.picks`, always on, the newest 200, no names of anyone. One entry per loot

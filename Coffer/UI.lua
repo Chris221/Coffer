@@ -14,7 +14,8 @@ local L, Ln = ns.L, ns.Ln
 -- Labels.Origin, Spent, Channel and Transfer below, which look the text up each time it is shown.
 Labels.origins = {
   herbing = "Herbing", mining = "Mining", skinning = "Skinning", fishing = "Fishing",
-  mob = "Mob drops", container = "Chests & containers", quest = "Quests", bought = "Flipping",
+  mob = "Mob drops", pickpocket = "Pickpocketing", lockbox = "Lockboxes",
+  container = "Chests & containers", quest = "Quests", bought = "Flipping",
   crafted = "Crafted", trade = "Trades", mail = "Mail", loot = "Looted coin", unknown = "Already owned",
   income = "Other income", gear = "Gear resold",
 }
@@ -40,7 +41,8 @@ local FALLBACK_ICON = I .. "INV_Misc_QuestionMark"
 Labels.icons = {
   herbing = I .. "INV_Misc_Herb_07", mining = I .. "INV_Ore_Copper_01",
   skinning = I .. "INV_Misc_LeatherScrap_02", fishing = I .. "Trade_Fishing",
-  mob = I .. "INV_Sword_04", container = I .. "INV_Box_01", quest = I .. "INV_Scroll_03",
+  mob = I .. "INV_Sword_04", pickpocket = I .. "INV_Misc_Bag_11", lockbox = I .. "INV_Misc_Key_03",
+  container = I .. "INV_Box_01", quest = I .. "INV_Scroll_03",
   bought = I .. "INV_Misc_Coin_04", crafted = I .. "Trade_BlackSmithing", trade = I .. "INV_Misc_Bag_07",
   mail = I .. "INV_Letter_15", loot = I .. "INV_Misc_Coin_01", unknown = FALLBACK_ICON,
   income = I .. "INV_Misc_Coin_17", gear = I .. "INV_Chest_Chain_05",
@@ -56,7 +58,8 @@ Labels.icons = {
 -- Bar colour per activity ({r, g, b}); spending bars share one muted red.
 Labels.colors = {
   herbing = { 0.28, 0.62, 0.28 }, mining = { 0.55, 0.45, 0.35 }, skinning = { 0.62, 0.42, 0.24 },
-  fishing = { 0.24, 0.48, 0.72 }, mob = { 0.70, 0.24, 0.20 }, container = { 0.60, 0.50, 0.25 },
+  fishing = { 0.24, 0.48, 0.72 }, mob = { 0.70, 0.24, 0.20 },
+  pickpocket = { 0.62, 0.30, 0.52 }, lockbox = { 0.50, 0.54, 0.62 }, container = { 0.60, 0.50, 0.25 },
   quest = { 0.85, 0.68, 0.12 }, bought = { 0.52, 0.34, 0.68 }, crafted = { 0.30, 0.55, 0.62 },
   trade = { 0.40, 0.55, 0.40 }, mail = { 0.45, 0.45, 0.60 }, loot = { 0.80, 0.62, 0.20 },
   unknown = { 0.45, 0.45, 0.45 }, income = { 0.55, 0.55, 0.35 }, gear = { 0.35, 0.50, 0.70 },
@@ -72,7 +75,8 @@ function Labels.Color(key) return Labels.colors[key] or FALLBACK_COLOR end
 function Labels.Origin(origin, estimated)
   local names = {
     herbing = L("Herbing"), mining = L("Mining"), skinning = L("Skinning"), fishing = L("Fishing"),
-    mob = L("Mob drops"), container = L("Chests & containers"), quest = L("Quests"), bought = L("Flipping"),
+    mob = L("Mob drops"), pickpocket = L("Pickpocketing"), lockbox = L("Lockboxes"),
+    container = L("Chests & containers"), quest = L("Quests"), bought = L("Flipping"),
     crafted = L("Crafted"), trade = L("Trades"), mail = L("Mail"), loot = L("Looted coin"),
     unknown = L("Already owned"), income = L("Other income"), gear = L("Gear resold"),
   }
