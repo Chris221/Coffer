@@ -34,6 +34,8 @@ local PICK_WINDOW = 2
 local OPEN_WINDOW = 2      -- s: an item in the bags opened -> its loot window
 local NOTE_WINDOW = 10     -- s: a loot window this soon after Pick Pocket or Pick Lock is noted (CofferDB.picks)
 local NOTES = 200          -- of those kept, newest last
+local NAME_BATCH = 40      -- nameless mobs asked for at once (E.NameMobs)
+local NAME_TRIES = 5       -- times one is asked for before it is left till the next login or reload
 local CORPSES = 200        -- corpse GUIDs remembered per session (Drops: each counts once)
 
 local state = {
@@ -53,6 +55,7 @@ local state = {
   lateLoot = {},      -- loot that has not reached the bags yet, kept longer (Bags.Remember)
   landed = {},        -- what just reached the bags, for a roll reported after its item (Bags.Won)
   rolls = {},         -- rolls won this session, once each: "encounter:drop" -> item link
+  nameTries = {},     -- npcID -> times its name was asked for (E.NameMobs)
   corpses = { seen = {}, order = {} }, -- this session's looted corpses: seen[guid] = { [itemID] = true }, order = guids oldest first
   mobNames = {},      -- npcID -> name seen this session (target, mouseover)
   lootOrigin = nil, lootClosedAt = nil,
@@ -295,6 +298,7 @@ local function tick()
     if ns.UI and ns.UI.frame and ns.UI.frame:IsShown() then ns.UI.Refresh() end
   end
   if ns.Comm then ns.Comm.Tick() end
+  E.NameMobs()
 end
 E.Tick = tick
 
@@ -1186,6 +1190,7 @@ function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
   state.settleUntil = now() + ns.Bags.SETTLE
   if api.C_Timer and type(api.C_Timer.After) == "function" then
     api.C_Timer.After(ns.Bags.SETTLE + 0.1, function() handlers.BAG_UPDATE_DELAYED() end)
+    api.C_Timer.After(ns.Bags.SETTLE + 0.1, function() E.NameMobs() end)
   end
   for _, k in ipairs(ENDED_BY_LOADING) do state.context[k] = nil end
   E.requestToken()
@@ -1301,6 +1306,40 @@ local function learnName(unit)
   state.mobNames[npc] = name
   ns.Drops.Name(d, npc, name)
 end
+
+-- The client's own name for a kind of creature, from its npc id alone: the tooltip of a creature link. Only ever a
+-- creature's name, never a player's or a pet's. nil while the client is still loading it, or has none.
+local function creatureName(npc)
+  local api = E.api
+  local info = api.C_TooltipInfo
+  local data = info and ask(info.GetHyperlink, string.format("unit:Creature-0-0-0-0-%d-0000000000", npc))
+  local lines = type(data) == "table" and plain(data.lines)
+  local line = type(lines) == "table" and plain(lines[1])
+  local name = type(line) == "table" and plain(line.leftText)
+  if type(name) ~= "string" or name == "" then return nil end
+  if name == api.RETRIEVING_DATA or name == api.UNKNOWNOBJECT or name == api.UNKNOWN then return nil end
+  return name
+end
+
+-- Names the mobs looted without one. WoW: Forever hides every creature's name inside an instance, so a dungeon's
+-- mobs are looked up by id once outside. The first ask only starts the client loading it; the next tick asks again.
+function E.NameMobs()
+  local d = db()
+  if not d or not d.mobs or ask(E.api.IsInInstance) then return end
+  local asked = 0
+  for npc, m in pairs(d.mobs) do
+    local tries = state.nameTries[npc] or 0
+    if not m.name and tries < NAME_TRIES and asked < NAME_BATCH then
+      asked, state.nameTries[npc] = asked + 1, tries + 1
+      local name = creatureName(npc)
+      if name then
+        state.mobNames[npc] = name
+        ns.Drops.Name(d, npc, name)
+      end
+    end
+  end
+end
+
 function handlers.PLAYER_TARGET_CHANGED() learnName("target") end
 function handlers.UPDATE_MOUSEOVER_UNIT() learnName("mouseover") end
 

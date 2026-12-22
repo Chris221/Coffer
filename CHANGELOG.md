@@ -2,6 +2,7 @@
 
 ## Changes
 ### Unreleased
+- On WoW Forever, mobs you loot in a dungeon get their names once you are back outside, where the game no longer hides them. They used to stay Unknown mob; those already recorded get their names too
 - What you get from disenchanting, prospecting and milling counts under Crafted and carries what the item you broke down cost. It used to count as Chests & containers, with its whole sale as profit. What is already recorded stays where it is; click an entry in the Log to move it
 - Pickpocketing and Lockboxes are activities of their own. What you pickpocket used to count as Mob drops, and what comes out of a lockbox, a junkbox or a chest opened with Pick Lock as Chests & containers. What is already recorded stays where it is; click an entry in the Log to move it
 - On the Board, and in what you share, pickpocketing still counts as Mob drops: it is part of the same run
