@@ -16,7 +16,7 @@ local PREFIX = "|cffffd100Coffer probe:|r"
 -- Lines the probe keeps in CofferDB.probe, oldest dropped first. Raise it for a long in-game test,
 -- and put it back before a release.
 local PROBE_CAP = 300
-local QUEST_WINDOW = 3     -- s: QUEST_TURNED_IN -> money / items
+local QUEST_WINDOW = 3     -- s: the Complete Quest click or QUEST_TURNED_IN -> money / items
 local TAXI_WINDOW = 3      -- s: TakeTaxiNode -> the flight's money (the map closes before it lands)
 local TOKEN_ARMED = 60     -- s: a WoW Token buy dialog at a known price -> the player's Accept and the gold taken
 local TOKEN_WINDOW = 5     -- s: the same with no price known (any loss then is taken for the token)
@@ -39,12 +39,13 @@ local state = {
   lastSpell = nil,    -- { kind, at }
   lastCast = nil,     -- { id, name, at }: the player's last spell cast, recognised or not (probe)
   context = {},       -- open windows: merchant, mail, auction, trade, taxi, trainer, loot, bank, tradeskill
-  questAt = nil,
+  questAt = nil,      -- a quest was just turned in: the click (GetQuestReward), then QUEST_TURNED_IN
   bankMoney = nil,    -- warband/guild bank gold moved: { at, ch = "warband" | "guild", sign = -1 deposit | 1 withdrawal }
   tokenBuy = nil,     -- a WoW Token buy dialog shown: { at, price } (price nil when unknown)
   orderAt = nil,      -- a crafting order was placed (C_CraftingOrders.PlaceNewOrder)
   taxiAt = nil,       -- TakeTaxiNode called (the flight is paid after TAXIMAP_CLOSED)
-  pendingLoot = {},   -- itemID -> { o, est, at, m } from the last loot windows (m: npc id of the mob, false when mixed)
+  pendingLoot = {},   -- itemID -> { o, est, at, m, z } from the last loot windows (m: npc id of the mob, false when mixed; z: the zone)
+  lateLoot = {},      -- loot that has not reached the bags yet, kept longer (Bags.Remember)
   corpses = { seen = {}, order = {} }, -- this session's looted corpses: seen[guid] = { [itemID] = true }, order = guids oldest first
   mobNames = {},      -- npcID -> name seen this session (target, mouseover)
   lootOrigin = nil, lootClosedAt = nil,
@@ -164,7 +165,8 @@ end
 --   1. bankmoney: a warband or guild bank gold call within BANK_MONEY_WINDOW. Given a money change
 --      (delta), only of the sign the call expects: a deposit claims a loss, a withdrawal a gain;
 --      the other sign goes on down this list;
---   2. quest: QUEST_TURNED_IN within QUEST_WINDOW;
+--   2. quest: the Complete Quest click (GetQuestReward: the money can land before the event) or
+--      QUEST_TURNED_IN within QUEST_WINDOW;
 --   3. an open window, in CONTEXT_ORDER;
 --   4. a window just closed: taxi (TakeTaxiNode within TAXI_WINDOW, the map shuts before the
 --      flight is paid), trade (a finished trade within Bags.TAKE_WINDOW), loot (LOOT_CLOSED within
@@ -342,6 +344,12 @@ local function noteCorpse(d, guid, npc)
   ns.Drops.Corpse(d, npc, mobName(guid, npc))
 end
 
+-- The zone a loot window opened in, read once per window.
+function E.windowZone(win)
+  if not win.z then win.z = E.Zone() end
+  return win.z
+end
+
 -- Records one mob loot slot (itemID nil for coin) in the drop record: each creature source is one
 -- corpse, once, and its item once. win holds the window's place (read once, only when an item is written) and each item's mob.
 -- Returns the npc id every source of the item in this window shares, false when they differ, nil
@@ -360,7 +368,7 @@ local function recordDrop(win, itemID, src)
         if seen and not seen[itemID] then
           seen[itemID] = true
           if not win.place then
-            win.place = ns.Drops.Place((E.Zone()), ask(E.api.GetSubZoneText) or "")
+            win.place = ns.Drops.Place(E.windowZone(win), ask(E.api.GetSubZoneText) or "")
           end
           ns.Drops.Item(d, itemID, npc, tonumber(src[i + 1]) or 1, win.place, epoch())
         end
@@ -400,7 +408,7 @@ local function handleLoot()
   local win = { m = {} }
   for slot = 1, n do
     local link = ask(api.GetLootSlotLink, slot)
-    local _, _, _, r4, r5 = ask(api.GetLootSlotInfo, slot)
+    local _, _, qty, r4, r5 = ask(api.GetLootSlotInfo, slot)
     -- Retail: icon, name, qty, currencyID, quality; older: icon, name, qty, quality, locked.
     local quality = (type(r4) == "number" and r4) or (type(r5) == "number" and r5) or nil
     local src = lootSources(slot)
@@ -414,7 +422,15 @@ local function handleLoot()
     if not state.lootOrigin then state.lootOrigin, state.lootEst = origin, est or nil end
     local m
     if origin == "mob" and not est and not pocketed(src) then m = recordDrop(win, itemID, src) end
-    if itemID then state.pendingLoot[itemID] = { o = origin, est = est, at = now(), m = m } end
+    if itemID then
+      local p = { o = origin, est = est, at = now(), m = m }
+      if ns.Farm.BOARD[origin] and not est then p.z = E.windowZone(win) end
+      state.pendingLoot[itemID] = p
+      -- A guessed origin is not worth remembering: a late pickup is guessed the same way.
+      if not est and type(guid) == "string" then
+        ns.Bags.Remember(itemID, guid, win, math.max(1, tonumber(qty) or 1), p)
+      end
+    end
     probe(string.format("loot slot %d: guid=%s spell=%s age=%s fishing=%s -> %s%s  %s %s %s",
       slot, tostring(kind or "unreadable"), tostring(spell or "none"),
       age and string.format("%.1fs", age) or "n/a", tostring(fishing),
@@ -1108,7 +1124,10 @@ function handlers.PLAYER_LEVEL_UP(level)
 end
 
 -- Only the turn-in: QUEST_COMPLETE fires when the reward dialog opens.
-function handlers.QUEST_TURNED_IN() state.questAt = now() end
+function handlers.QUEST_TURNED_IN(questID, _, money)
+  state.questAt = now()
+  probe(string.format("quest %s turned in, money %s", tostring(plain(questID)), tostring(plain(money))))
+end
 
 -- Equipping moves an item between the bags and a slot; Bags.Carried counts both, so nothing is lost.
 function handlers.PLAYER_EQUIPMENT_CHANGED() handlers.BAG_UPDATE_DELAYED() end
@@ -1394,6 +1413,7 @@ E.HOOK_TARGETS = {
   { name = "BuyMerchantItem" }, { name = "PickupMerchantItem" }, { name = "RepairAllItems" },
   { name = "TakeInboxMoney" }, { name = "TakeInboxItem" }, { name = "AutoLootMailItem" },
   { name = "SetSendMailMoney" }, { name = "SendMail" }, { name = "TakeTaxiNode" }, { name = "BuyTrainerService" },
+  { name = "GetQuestReward" },
   { owner = "C_MerchantFrame", name = "SellAllJunkItems" },
   { owner = "C_AuctionHouse", name = "PostItem" }, { owner = "C_AuctionHouse", name = "PostCommodity" },
   { owner = "C_AuctionHouse", name = "ConfirmPostItem" }, { owner = "C_AuctionHouse", name = "ConfirmPostCommodity" },

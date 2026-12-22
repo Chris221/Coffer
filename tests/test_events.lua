@@ -3829,3 +3829,170 @@ test("AH mail: a numbered-blank subject marks an item return", function()
   truthy(other:char().tally.listed[765], "a format that does not match leaves the listing")
   eq(other:char().tally.bags[765][1].o, "mail")
 end)
+
+-- Items that reach the bags long after their loot window: a group roll, a window left open.
+local BOOTS = 4313 -- a green, which E.guess cannot place
+local function rollWorld()
+  local w = dropWorld()
+  settle(w)
+  w:char().bankCounts = {} -- the bank seen, so a reconcile lowers the tally too
+  return w
+end
+local function bootsLooted(w, n)
+  loot(w, { { id = BOOTS, n = n or 1, guid = G1 } })
+  w:fire("LOOT_CLOSED")
+end
+
+test("events: an item won on a roll keeps the mob it dropped from", function()
+  for _, delay in ipairs({ 6, 18, 60 }) do
+    local w = rollWorld()
+    bootsLooted(w)
+    w:wait(delay)
+    w:add(BOOTS, 1)
+    eq(w:char().tally.bags[BOOTS], { { o = "mob", n = 1, s = w:session().id, c = "Mainy-Realm", z = 1436, m = 116 } },
+      delay .. " s after the window")
+  end
+end)
+
+test("events: an item taken from a loot window left open keeps its mob", function()
+  local w = rollWorld()
+  loot(w, { { id = BOOTS, n = 1, guid = G1 } })
+  w:wait(20)
+  w:add(BOOTS, 1)
+  w:fire("LOOT_CLOSED")
+  eq(w:char().tally.bags[BOOTS][1].o, "mob")
+end)
+
+test("events: loot remembered too long ago is a guess again", function()
+  local w = rollWorld()
+  bootsLooted(w)
+  w:wait(w.ns.Bags.LATE_WINDOW + 1)
+  w:add(BOOTS, 1)
+  eq(w:char().tally.bags[BOOTS][1].o, "unknown")
+end)
+
+test("events: remembered loot covers only as many as the window held", function()
+  local w = rollWorld()
+  bootsLooted(w)
+  w:wait(10)
+  w:add(BOOTS, 3)
+  local list = w:char().tally.bags[BOOTS]
+  eq({ list[1].o, list[1].n, list[2].o, list[2].n }, { "mob", 1, "unknown", 2 })
+  w:wait(10)
+  w:add(BOOTS, 1)
+  eq(list[2].n, 3, "the drop is used up")
+end)
+
+test("events: loot already in the bags is not remembered for a later pickup", function()
+  local w = rollWorld()
+  loot(w, { { id = BOOTS, n = 1, guid = G1 } })
+  w:add(BOOTS, 1)
+  w:fire("LOOT_CLOSED")
+  w:wait(10)
+  w:add(BOOTS, 1)
+  local list = w:char().tally.bags[BOOTS]
+  eq({ list[1].o, list[1].n, list[2].o, list[2].n }, { "mob", 1, "unknown", 1 })
+end)
+
+test("events: a corpse opened again while its roll runs is remembered once", function()
+  local w = rollWorld()
+  bootsLooted(w)
+  w:wait(5)
+  bootsLooted(w)
+  w:wait(10)
+  w:add(BOOTS, 2)
+  local list = w:char().tally.bags[BOOTS]
+  eq({ list[1].o, list[1].n, list[2].o, list[2].n }, { "mob", 1, "unknown", 1 })
+end)
+
+test("events: two rolls for the same item each keep their own mob, oldest first", function()
+  local w = rollWorld()
+  bootsLooted(w)
+  w:wait(5)
+  loot(w, { { id = BOOTS, n = 1, guid = GB } })
+  w:fire("LOOT_CLOSED")
+  w:wait(10)
+  w:add(BOOTS, 1)
+  eq(w:char().tally.bags[BOOTS][1].m, 116)
+  w:remove(BOOTS, 1)
+  w:add(BOOTS, 1)
+  eq(w:char().tally.bags[BOOTS][1].m, 117)
+end)
+
+test("events: late loot is credited to the zone it dropped in", function()
+  local w = rollWorld()
+  bootsLooted(w)
+  w.map = 1440
+  w:wait(30)
+  w:add(BOOTS, 1)
+  eq(w:char().tally.bags[BOOTS][1].z, 1436)
+end)
+
+test("events: late loot ticks the farming clock when it lands, in its own zone", function()
+  local w = rollWorld()
+  bootsLooted(w)
+  w:wait(30)
+  w:add(BOOTS, 1)
+  local days = w:db().farm["Mainy-Realm"]
+  local day = days[next(days)]
+  eq(day.mob[1436][1], 30 + w.ns.Bags.SETTLE + 1)
+end)
+
+test("events: a lost roll does not claim the same item bought back or traded", function()
+  local w = rollWorld()
+  bootsLooted(w)
+  w:wait(10)
+  w:fire("MERCHANT_SHOW")
+  w:add(BOOTS, 1)
+  w:fire("MERCHANT_CLOSED")
+  eq(w:char().tally.bags[BOOTS][1].o, "unknown")
+end)
+
+test("events: waiting for a roll does not hold up the reconcile", function()
+  local w = rollWorld()
+  w:add(2589, 5)
+  bootsLooted(w)
+  w:wait(5)
+  w:remove(2589, 5)
+  eq(w:char().tally.bags[2589], nil)
+end)
+
+-- Quest gold can land before QUEST_TURNED_IN. GetQuestReward (the Complete Quest click) comes first.
+test("events: quest gold paid before the turn-in event is quest gold", function()
+  for _, grouped in ipairs({ false, true }) do
+    local w = new_world({ money = 0 })
+    w.api.IsInGroup = function() return grouped end
+    w:login()
+    w.hooks.GetQuestReward(1)
+    w:wait(0.5)
+    w:pay(10000)
+    w:wait(1)
+    w:fire("QUEST_TURNED_IN", 1, 100, 10000)
+    w:add(2318, 1)
+    local who = grouped and "in a group" or "alone"
+    eq(#w:events("quest"), 1, who)
+    eq(w:events("quest")[1].d, 10000, who)
+    eq(w:session().activity.quest.reward[0], { 10000, 0 }, who)
+    eq(w:session().activity.income, nil, who)
+    eq(w:session().activity.mob, nil, who)
+    eq(w:char().tally.bags[2318][1].o, "quest", who)
+  end
+end)
+
+test("events: gold long after a Complete Quest click that went nowhere stays Other", function()
+  local w = new_world({ money = 0 })
+  w:login()
+  w.hooks.GetQuestReward(1)
+  w:wait(10)
+  w:pay(33)
+  eq(w:events("other")[1].d, 33)
+end)
+
+test("events: probe logs a turn-in with the money the game says it pays", function()
+  local w = new_world({ money = 0 })
+  w:login()
+  w.ns.state.probe = true
+  w:fire("QUEST_TURNED_IN", 77, 100, 250)
+  local p = w:db().probe
+  truthy(p[#p]:find("quest 77 turned in, money 250", 1, true), p[#p])
+end)

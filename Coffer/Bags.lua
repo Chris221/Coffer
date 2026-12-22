@@ -7,6 +7,7 @@ local Bags = {}
 ns.Bags = Bags
 
 Bags.LOOT_WINDOW = 3   -- s: loot window entry -> bag increase
+Bags.LATE_WINDOW = 180 -- s: the same for an item nothing else explains (a group roll, a window left open)
 Bags.CAST_WINDOW = 1   -- s: own tradeskill cast or container use -> bag increase
 Bags.SPEND_WINDOW = 2  -- s: AH spend -> bag increase
 Bags.TAKE_WINDOW = 3   -- s: inbox take / finished trade -> bag increase
@@ -660,6 +661,46 @@ local function lootFor(st, itemID, t)
   return nil
 end
 
+-- Loot remembered for LATE_WINDOW (state.lateLoot): what each loot window held and has not reached
+-- the bags yet, oldest first: { id, src, win, n, o, m, z, at }. A group roll gives its item long after
+-- LOOT_WINDOW. src is the corpse or chest: opened again, it says anew how many are left there.
+-- win is the window itself (any table), so two slots of one item in it add up.
+function Bags.Remember(itemID, src, win, n, p)
+  local st = ns.Events.state
+  local late = st.lateLoot
+  for i = #late, 1, -1 do
+    if p.at - late[i].at > Bags.LATE_WINDOW then table.remove(late, i) end
+  end
+  for _, e in ipairs(late) do
+    if e.id == itemID and e.src == src then
+      e.n = e.win == win and e.n + n or n
+      e.win, e.at = win, p.at
+      return
+    end
+  end
+  late[#late + 1] = { id = itemID, src = src, win = win, n = n, o = p.o, m = p.m, z = p.z, at = p.at }
+end
+
+-- Takes up to n of itemID out of the remembered loot, oldest first (newest first for loot that came
+-- at once: it is the window just opened). Returns { { p = entry, n } } and how many were not there.
+local function takeLate(itemID, n, newest)
+  local st = ns.Events.state
+  local late, t, out = st.lateLoot, ns.Events.now(), {}
+  local i = newest and #late or 1
+  while n > 0 and late[i] do
+    local e = late[i]
+    local gone = false
+    if e.id == itemID and t - e.at <= Bags.LATE_WINDOW then
+      local k = math.min(n, e.n)
+      out[#out + 1] = { p = e, n = k }
+      e.n, n = e.n - k, n - k
+      if e.n <= 0 then table.remove(late, i); gone = true end
+    end
+    if newest then i = i - 1 elseif not gone then i = i + 1 end
+  end
+  return out, n
+end
+
 -- Put a returned auction back: listed entries first, then a guess for the rest.
 local function unlist(char, itemID, n)
   local l = char.tally and char.tally.listed and char.tally.listed[itemID]
@@ -700,26 +741,31 @@ function Bags.Pickup(char, itemID, n)
     return count - covered
   end
 
-  -- 1. A loot window that held this item.
-  local p = lootFor(st, itemID, t)
-  if p then
-    st.pendingLoot[itemID] = nil
+  -- count of them came from a loot window (p: its entry in pendingLoot or lateLoot).
+  local function looted(p, count)
     -- A drop costs a craft nothing (Craft.Value); mark the ones whose origin alone would not say so.
     local drop = (p.est or not ns.Craft.FREE[p.o]) or nil
     local extra = { est = p.est or nil, loot = drop }
     -- A sure pickup is a tick of the farming clock (Farm); one of a farming activity keeps its zone,
     -- so a sale later credits the zone it was picked in.
-    if p.est then return add(p.o, n, extra) end
-    if ns.Farm.BOARD[p.o] then extra.z = E.Zone() end
+    if p.est then return add(p.o, count, extra) end
+    if ns.Farm.BOARD[p.o] then extra.z = p.z end
     -- The mob it dropped from (a number), or false when the window mixed several (Events).
     if p.m ~= nil then extra.m = p.m end
-    add(p.o, n, extra)
+    add(p.o, count, extra)
     local epoch = tonumber(E.ask(E.api.time))
     if db and epoch then
       local added, why = ns.Farm.Clock(db, base.c, p.o, extra.z, epoch)
       if st.probe then E.ProbeClock(p.o, added, why, extra.z) end
     end
-    return
+  end
+
+  -- 1. A loot window that held this item.
+  local p = lootFor(st, itemID, t)
+  if p then
+    st.pendingLoot[itemID] = nil
+    takeLate(itemID, n, true)
+    return looted(p, n)
   end
   -- 2. Own tradeskill cast or a container opened from the bags, just now. A craft's product carries
   -- the cost of the materials it used (Bags.CraftUse), or waits for them (mp).
@@ -808,7 +854,19 @@ function Bags.Pickup(char, itemID, n)
     if m.alt then rest = Bags.FromTransit(db, char, st.charKey, itemID, n) else rest = fromLot(n) end
     return add("mail", rest)
   end
-  -- 4. Nothing known: guess from the item type.
+  -- 4. Nothing open explains it: an earlier loot window that held it (a roll won, say).
+  if kind == "none" or kind == "loot" then
+    local parts, left = takeLate(itemID, n)
+    for _, part in ipairs(parts) do
+      if st.probe then
+        E.probe(string.format("late loot: item %d x%d, %.0f s after its window -> %s", itemID, part.n,
+          t - part.p.at, part.p.o))
+      end
+      looted(part.p, part.n)
+    end
+    n = left
+  end
+  -- 5. Nothing known: guess from the item type.
   guess(n)
 end
 
