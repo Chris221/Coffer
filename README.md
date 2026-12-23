@@ -107,7 +107,7 @@ The probe commands are only for working out why something was filed under the wr
 
 ## Privacy
 
-Everything stays on your computer, in the `CofferDB` saved variable, unless you turn on one of two things. Both are off until you do.
+Everything stays on your computer, in the `CofferDB` saved variable, unless you choose to share it. Both kinds of sharing below are off until you turn them on.
 
 **Leaderboard sharing**, in Coffer. Coffer then sends your guild and your online friends who use Coffer (the boxes in settings choose which) what the Board shows of your characters: class, level and, for herbing, mining, skinning, fishing and mob drops, the last 30 days' time and gold in each zone, with a random player id that ties your lines together. It never sends your gold, items, auctions or your alts' names. With leaderboard sharing off, the only messages sent are /coffer board check's test, to your guild and to yourself, and the one stop that goes out as you turn sharing off, telling others to drop your lines.
 
@@ -118,7 +118,7 @@ Everything stays on your computer, in the `CofferDB` saved variable, unless you 
 - **Your characters** go as "Rogue 1" and the like, unless you choose in the app to send your name. Someone who knows you could still recognize you from your levels and play times.
 - **Who sees it:** Coffer's author, on [bugs.chrissiena.com](https://bugs.chrissiena.com), who may use an AI tool to look through it. You can stop or delete what you sent in the app at any time; a copy that isn't replaced is deleted after 180 days.
 
-The list of what may be sent is [`share.json`](https://github.com/Chris221/Coffer/blob/main/Coffer/share.json): the app sends nothing else from your saved data. With each copy go a random player ID, which game client it is from and Coffer's version.
+The list of what may be sent is [`share.json`](https://github.com/Chris221/Coffer/blob/main/Coffer/share.json): this sharing sends nothing else from your saved data. With each copy go a random player ID, which game client it is from and Coffer's version.
 
 **A report you paste** includes Coffer's recent gold changes and pickups (amounts, categories, item IDs, times), with no character or player names, and nothing is sent unless you paste it.
 
