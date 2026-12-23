@@ -83,7 +83,7 @@ function client_api(name)
     C_Container = fns({ "UseContainerItem" }),
     BuyMerchantItem = noop, PickupMerchantItem = noop, BuybackItem = noop, RepairAllItems = noop, TakeInboxMoney = noop,
     TakeInboxItem = noop, AutoLootMailItem = noop, SetSendMailMoney = noop, SendMail = noop,
-    TakeTaxiNode = noop, BuyTrainerService = noop, GetQuestReward = noop,
+    TakeTaxiNode = noop, BuyTrainerService = noop, GetQuestReward = noop, AcceptQuest = noop,
   }
   local function modernAH()
     a.C_AuctionHouse = fns({ "PostItem", "PostCommodity", "ConfirmPostItem", "ConfirmPostCommodity",

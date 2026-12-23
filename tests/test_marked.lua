@@ -23,7 +23,7 @@ local ALLOW = {
 local ORIGINS = { "herbing", "mining", "skinning", "fishing", "mob", "container", "quest", "bought",
                   "crafted", "trade", "mail", "loot", "unknown", "income", "gear" }
 local SPENT = { "vendorbuy", "repair", "ahdeposit", "ahbuy", "postage", "cod", "training", "flight", "trade",
-                "mail", "other", "transmog", "barber", "reforge", "token", "craftorder" }
+                "mail", "other", "transmog", "barber", "reforge", "token", "craftorder", "questcost", "bankslot" }
 local CHANNELS = { "vendor", "ah", "coin", "reward", "mail", "trade", "other", "ahdeposit", "ahbuy", "token",
                    "commission", "craftorder", "loot", "quest" }
 

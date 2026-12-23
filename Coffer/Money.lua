@@ -131,6 +131,8 @@ local function negativeCat(ctx, alts)
   end
   if k == "trade" then return isAlt(alts, ctx.tradePartner) and "transfer" or "trade" end
   if k == "taxi" then return "flight" end
+  if k == "quest" then return "questcost" end
+  if k == "bankslot" then return "bankslot" end
   if k == "token" then return "token" end
   if k == "craftorder" then return "craftorder" end
   if k == "trainer" then return "training" end
@@ -163,6 +165,8 @@ local function negative(t, delta, ctx, alts)
     r.ch = ctx.trainerBuy
   elseif cat == "flight" then
     r.ch = ctx.taxiTo
+  elseif cat == "questcost" then
+    r.ch = ctx.questTitle
   elseif cat == "postage" or cat == "mail" then
     r.ch = ctx.recipient
   elseif cat == "cod" then

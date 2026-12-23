@@ -192,7 +192,7 @@ test("log: targets for each kind of entry", function()
   eq(targets({ cat = "loot", ch = "coin", o = "mob", d = 100 }), extend(A, "income"))
   local want = {}
   for _, c in ipairs(Log.SPENT) do want[#want + 1] = "spent:" .. c end
-  eq(#want, 16)
+  eq(#want, 18)
   want[#want + 1] = "transfer"
   eq(targets({ cat = "repair", ch = "-", d = -100 }), want)
   eq(targets({ cat = "transfer", ch = "player", d = -100 }), want)
@@ -200,7 +200,7 @@ test("log: targets for each kind of entry", function()
   -- A spending category outside the list is still offered, so a fix can be undone.
   local odd = targets({ cat = "strange", d = -100 })
   eq(odd[#odd], "spent:strange")
-  eq(#odd, 18)
+  eq(#odd, 20)
   -- A sale moved elsewhere still offers its original, and the list doesn't change.
   local fixed = { sid = 1, cat = "vendor", ch = "vendor", o = "mob", item = 2589, n = 1, d = 10,
                   fx = { o = "herbing", est = true, cat = "vendor", ch = "vendor" } }

@@ -23,7 +23,7 @@ Labels.spent = {
   vendorbuy = "Vendor purchases", repair = "Repairs", ahdeposit = "AH deposits", ahbuy = "AH purchases",
   postage = "Postage", cod = "COD paid", training = "Training", flight = "Flights", trade = "Trades",
   mail = "Mail", other = "Other", transmog = "Transmog", barber = "Barber", reforge = "Reforging",
-  token = "WoW Token", craftorder = "Crafting orders",
+  token = "WoW Token", craftorder = "Crafting orders", questcost = "Quest costs", bankslot = "Bank slots",
 }
 Labels.transfers = { warband = "Warband bank", guild = "Guild bank" }
 -- Channels under an earned row. The other-income row's channels are spending categories seen
@@ -53,6 +53,7 @@ Labels.icons = {
   ["spent:trade"] = I .. "INV_Misc_Bag_07", ["spent:mail"] = I .. "INV_Letter_15",
   ["spent:transmog"] = I .. "INV_Chest_Cloth_17", ["spent:barber"] = I .. "INV_Misc_Comb_02",
   ["spent:reforge"] = I .. "INV_Misc_Gem_01", ["spent:token"] = I .. "WoW_Token01", ["spent:craftorder"] = I .. "INV_Misc_Note_01",
+  ["spent:questcost"] = I .. "INV_Scroll_03", ["spent:bankslot"] = I .. "INV_Box_02",
   ["spent:other"] = FALLBACK_ICON,
 }
 -- Bar colour per activity ({r, g, b}); spending bars share one muted red.
@@ -91,7 +92,7 @@ function Labels.Spent(cat)
     ahbuy = L("AH purchases"), postage = L("Postage"), cod = L("COD paid"), training = L("Training"),
     flight = L("Flights"), trade = L("Trades"), mail = L("Mail"), other = L("Other"),
     transmog = L("Transmog"), barber = L("Barber"), reforge = L("Reforging"), token = L("WoW Token"),
-    craftorder = L("Crafting orders"),
+    craftorder = L("Crafting orders"), questcost = L("Quest costs"), bankslot = L("Bank slots"),
   }
   return names[cat] or tostring(cat)
 end

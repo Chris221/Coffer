@@ -1,6 +1,13 @@
 # Coffer
 
 ## Changes
+### Unreleased
+- What a quest costs has its own category in Spent, Quest costs, with the quest's name: the 3 silver Gnomeregan's Sparklematic 5200 takes per wash, for example. It used to count as Other
+- Bank slots and tabs you buy have their own category in Spent. They used to count as Other
+- An item a quest hands you as you accept it counts under Quests. It used to show as Already owned
+- A repair or purchase just after a quest turn-in no longer counts as Other
+- What is already recorded stays where it is; click an entry in the Log to move it
+
 ### Changes in 1.2.0
 - Pickpocketing and Lockboxes are activities of their own. What you pickpocket used to count as Mob drops, and what comes out of a lockbox, a junkbox or a chest opened with Pick Lock as Chests & containers. What is already recorded stays where it is; click an entry in the Log to move it
 - On the Board, and in what you share, pickpocketing still counts as Mob drops: it is part of the same run

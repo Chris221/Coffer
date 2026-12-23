@@ -12,7 +12,7 @@ Log.ACTIVITIES = { "herbing", "mining", "skinning", "fishing", "mob", "pickpocke
                    "trade", "mail", "unknown" }
 Log.SPENT = {
   "vendorbuy", "repair", "ahdeposit", "ahbuy", "postage", "cod", "training", "flight", "trade", "mail",
-  "transmog", "barber", "reforge", "token", "craftorder", "other",
+  "transmog", "barber", "reforge", "token", "craftorder", "questcost", "bankslot", "other",
 }
 
 -- What an income entry's own category reads as (looked up when shown).

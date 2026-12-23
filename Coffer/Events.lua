@@ -47,6 +47,8 @@ local state = {
                       -- (nil when none could be read); claimed once a window was its pickpocket
   context = {},       -- open windows: merchant, mail, auction, trade, taxi, trainer, loot, bank, tradeskill
   questAt = nil,      -- a quest was just turned in: the click (GetQuestReward), then QUEST_TURNED_IN
+  questTitle = nil, questCost = nil, -- that quest's name and the copper it asks for, read at the click (nil: not known)
+  acceptAt = nil,     -- a quest was just accepted: the click (AcceptQuest), then QUEST_ACCEPTED
   bankMoney = nil,    -- warband/guild bank gold moved: { at, ch = "warband" | "guild", sign = -1 deposit | 1 withdrawal }
   tokenBuy = nil,     -- a WoW Token buy dialog shown: { at, price } (price nil when unknown)
   orderAt = nil,      -- a crafting order was placed (C_CraftingOrders.PlaceNewOrder)
@@ -184,7 +186,8 @@ end
 --      (delta), only of the sign the call expects: a deposit claims a loss, a withdrawal a gain;
 --      the other sign goes on down this list;
 --   2. quest: the Complete Quest click (GetQuestReward: the money can land before the event) or
---      QUEST_TURNED_IN within QUEST_WINDOW;
+--      QUEST_TURNED_IN within QUEST_WINDOW. A loss that is not the quest's own price goes to an
+--      open window first (a repair right after a turn-in);
 --   3. an open window, in CONTEXT_ORDER;
 --   4. a window just closed: taxi (TakeTaxiNode within TAXI_WINDOW, the map shuts before the
 --      flight is paid), trade (a finished trade within Bags.TAKE_WINDOW), loot (LOOT_CLOSED within
@@ -195,8 +198,15 @@ end
 --      within TOKEN_ARMED, when the context is none or auction, even with an AH deposit owed; with
 --      no price known, any loss within TOKEN_WINDOW, when the context is none or auction and no
 --      deposit is owed. Closing the auction house disarms it;
---   craftorder: PlaceNewOrder within ORDER_WINDOW, when the context is none.
+--   craftorder: PlaceNewOrder within ORDER_WINDOW, when the context is none;
+--   bankslot: the bank is open and the context is none: a bank slot or tab is all it sells.
 -- A gain nothing explains while in a group is a party member's coin share (isCoinShare, UNPAID).
+local function openWindow()
+  for _, k in ipairs(CONTEXT_ORDER) do
+    if state.context[k] then return k end
+  end
+end
+
 local function contextKind(delta)
   endStaleMail()
   local t = now()
@@ -204,10 +214,12 @@ local function contextKind(delta)
   if bank and t - bank.at <= BANK_MONEY_WINDOW and (delta == nil or delta * bank.sign > 0) then
     return "bankmoney"
   end
-  if state.questAt and t - state.questAt <= QUEST_WINDOW then return "quest" end
-  for _, k in ipairs(CONTEXT_ORDER) do
-    if state.context[k] then return k end
+  local open = openWindow()
+  if state.questAt and t - state.questAt <= QUEST_WINDOW then
+    local elsewhere = delta and delta < 0 and open and open ~= "loot" and state.questCost ~= -delta
+    if not elsewhere then return "quest" end
   end
+  if open then return open end
   if state.taxiAt and t - state.taxiAt <= TAXI_WINDOW then return "taxi" end
   if state.tradeDoneAt and t - state.tradeDoneAt <= ns.Bags.TAKE_WINDOW then return "trade" end
   if state.lootClosedAt and t - state.lootClosedAt <= LOOT_AFTER then return "loot" end
@@ -277,6 +289,7 @@ end
 local function spendWindow(kind, t, delta)
   if tokenClaims(kind, t, delta) then return "token" end
   if kind == "none" and state.orderAt and t - state.orderAt <= ORDER_WINDOW then return "craftorder" end
+  if kind == "none" and state.context.bank then return "bankslot" end
 end
 
 function E.guess(id)
@@ -956,6 +969,7 @@ local function buildCtx(delta)
     if kind == "merchant" and not state.repair then ctx.vendorBuy, ctx.vendorParts = vendorPaid(-delta) end
     if kind == "trainer" then ctx.trainerBuy, ctx.trainerParts = trainerPaid(-delta) end
     if kind == "taxi" then ctx.taxiTo = state.taxiTo end
+    if kind == "quest" then ctx.questTitle = state.questTitle end
     if kind == "mail" then ctx.codFrom = state.codFrom end
   end
   if mails and #mails > 1 then
@@ -1391,9 +1405,14 @@ end
 
 -- Only the turn-in: QUEST_COMPLETE fires when the reward dialog opens.
 function handlers.QUEST_TURNED_IN(questID, _, money)
+  -- No click just before it: what was read at an earlier one is another quest's.
+  if not (state.questAt and now() - state.questAt <= QUEST_WINDOW) then state.questTitle, state.questCost = nil, nil end
   state.questAt = now()
   probe(string.format("quest %s turned in, money %s", tostring(plain(questID)), tostring(plain(money))))
 end
+
+-- A quest can hand over an item as it is accepted (Bags.Pickup).
+function handlers.QUEST_ACCEPTED() state.acceptAt = now() end
 
 -- Group rolls. An item won from a corpse someone else opened never shows in a loot window here; the
 -- loot history says who won (Bags.Won). The other two events only leave probe lines, kept, not
@@ -1729,7 +1748,7 @@ E.HOOK_TARGETS = {
   { name = "BuyMerchantItem" }, { name = "PickupMerchantItem" }, { name = "BuybackItem" }, { name = "RepairAllItems" },
   { name = "TakeInboxMoney" }, { name = "TakeInboxItem" }, { name = "AutoLootMailItem" },
   { name = "SetSendMailMoney" }, { name = "SendMail" }, { name = "TakeTaxiNode" }, { name = "BuyTrainerService" },
-  { name = "GetQuestReward" },
+  { name = "GetQuestReward" }, { name = "AcceptQuest" },
   { owner = "C_MerchantFrame", name = "SellAllJunkItems" },
   { owner = "C_AuctionHouse", name = "PostItem" }, { owner = "C_AuctionHouse", name = "PostCommodity" },
   { owner = "C_AuctionHouse", name = "ConfirmPostItem" }, { owner = "C_AuctionHouse", name = "ConfirmPostCommodity" },
