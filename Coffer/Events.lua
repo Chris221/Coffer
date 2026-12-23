@@ -187,7 +187,7 @@ end
 --      the other sign goes on down this list;
 --   2. quest: the Complete Quest click (GetQuestReward: the money can land before the event) or
 --      QUEST_TURNED_IN within QUEST_WINDOW. A loss that is not the quest's own price goes to an
---      open window first (a repair right after a turn-in);
+--      open window, a flight or the bank first (a repair right after a turn-in);
 --   3. an open window, in CONTEXT_ORDER;
 --   4. a window just closed: taxi (TakeTaxiNode within TAXI_WINDOW, the map shuts before the
 --      flight is paid), trade (a finished trade within Bags.TAKE_WINDOW), loot (LOOT_CLOSED within
@@ -216,8 +216,9 @@ local function contextKind(delta)
   end
   local open = openWindow()
   if state.questAt and t - state.questAt <= QUEST_WINDOW then
-    local elsewhere = delta and delta < 0 and open and open ~= "loot" and state.questCost ~= -delta
-    if not elsewhere then return "quest" end
+    local flight = state.taxiAt and t - state.taxiAt <= TAXI_WINDOW
+    local elsewhere = (open and open ~= "loot") or flight or state.context.bank
+    if not (elsewhere and delta and delta < 0 and state.questCost ~= -delta) then return "quest" end
   end
   if open then return open end
   if state.taxiAt and t - state.taxiAt <= TAXI_WINDOW then return "taxi" end
@@ -1412,7 +1413,10 @@ function handlers.QUEST_TURNED_IN(questID, _, money)
 end
 
 -- A quest can hand over an item as it is accepted (Bags.Pickup).
-function handlers.QUEST_ACCEPTED() state.acceptAt = now() end
+function handlers.QUEST_ACCEPTED()
+  state.acceptAt = now()
+  probe("quest accepted")
+end
 
 -- Group rolls. An item won from a corpse someone else opened never shows in a loot window here; the
 -- loot history says who won (Bags.Won). The other two events only leave probe lines, kept, not

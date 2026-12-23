@@ -162,7 +162,7 @@ function hooks.GetQuestReward()
   local title = ask(E.api.GetTitleText)
   state.questTitle = type(title) == "string" and title ~= "" and title or nil
   state.questCost = tonumber(ask(E.api.GetQuestMoneyToGet))
-  E.probe("quest reward asked for")
+  E.probe(string.format("quest reward asked for: %s, takes %s", state.questTitle or "?", tostring(state.questCost or "?")))
 end
 
 -- The Accept click: an item the quest hands over can land before QUEST_ACCEPTED.
