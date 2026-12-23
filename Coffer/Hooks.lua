@@ -155,11 +155,18 @@ function hooks.TakeTaxiNode(index)
 end
 
 -- The Complete Quest click: the reward's money can land before QUEST_TURNED_IN, so the quest window
--- (QUEST_WINDOW) opens here and starts again at the event.
+-- (QUEST_WINDOW) opens here and starts again at the event. The quest's name and price are read while its
+-- dialog is up: some take money (Gnomeregan's Sparklematic 5200 asks 3 silver a wash).
 function hooks.GetQuestReward()
   state.questAt = now()
-  E.probe("quest reward asked for")
+  local title = ask(E.api.GetTitleText)
+  state.questTitle = type(title) == "string" and title ~= "" and title or nil
+  state.questCost = tonumber(ask(E.api.GetQuestMoneyToGet))
+  E.probe(string.format("quest reward asked for: %s, takes %s", state.questTitle or "?", tostring(state.questCost or "?")))
 end
+
+-- The Accept click: an item the quest hands over can land before QUEST_ACCEPTED.
+function hooks.AcceptQuest() state.acceptAt = now() end
 
 -- A skill bought at a trainer: its name (and rank) and cost, for the money it takes (Events.lua:
 -- trainerPaid). Train clicked again before the list catches up reads the same skill, which the

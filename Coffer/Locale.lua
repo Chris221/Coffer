@@ -109,6 +109,8 @@ add("Barber", "Barbier", "Salon de coiffure", "Peluquería", "Barbearia", "Barbi
 add("Reforging", "Umschmieden", "Retouche", "Reforja", "Reforja", "Riforgiatura", "Перековка", "재연마", "重铸", "重鑄")
 add("WoW Token", "WoW-Marke", "Jeton WoW", "Ficha de WoW", "Ficha de WoW", "Gettone WoW", "Жетон WoW", "WoW 토큰", "时光徽章", "魔獸代幣")
 add("Crafting orders", "Handwerksaufträge", "Commandes d'artisanat", "Pedidos de fabricación", "Pedidos de criação", "Ordini di creazione", "Заказы ремесленникам", "제작 주문", "制造订单", "製作訂單")
+add("Quest costs", "Questkosten", "Coûts de quête", "Costes de misiones", "Custos de missões", "Costi delle missioni", "Расходы на задания", "퀘스트 비용", "任务花费", "任務花費")
+add("Bank slots", "Bankplätze", "Emplacements de banque", "Espacios del banco", "Espaços do banco", "Spazi della banca", "Ячейки банка", "은행 칸", "银行栏位", "銀行欄位")
 add("vendor", "Händler", "marchand", "vendedor", "comerciante", "mercante", "торговец", "상인", "商人", "商人")
 add("AH", "AH", "HV", "subasta", "leilão", "asta", "аукцион", "경매장", "拍卖行", "拍賣場")
 add("coin", "Münzen", "pièces", "monedas", "moedas", "monete", "монеты", "금화", "金币", "金幣")

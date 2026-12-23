@@ -969,6 +969,11 @@ function Bags.Pickup(char, itemID, n, won)
       if not part.p.won then landed(itemID, part.n) end
     end
     n = left
+    -- A quest hands over an item as it is accepted: its letter, the first of what it asks for.
+    if n > 0 and st.acceptAt and t - st.acceptAt <= Bags.TAKE_WINDOW then
+      landed(itemID, n)
+      return add("quest", n)
+    end
     landed(itemID, n, E.guess(itemID))
   end
   -- 5. Nothing known: guess from the item type.
