@@ -29,6 +29,7 @@ local FILES = {
   "test_real_play",
   "test_quest_bank",
   "test_all_farming",
+  "test_full_save",
   "test_comm",
   "test_report",
   "test_ui",
