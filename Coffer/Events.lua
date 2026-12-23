@@ -933,13 +933,13 @@ end
 -- activity, the seconds added and why, the zone credited (z; the current one when none) and the
 -- map the game gave with its type, then how the zone was found when not from that map (E.Zone).
 -- 0 or ? stand in for what the client doesn't give.
-function E.ProbeClock(o, added, why, z)
+function E.ProbeClock(o, added, why, z, twice)
   if not state.probe then return end
   local zone, raw, mapType, how = E.Zone()
   z = tonumber(z) or zone
-  probe(string.format("clock: %s +%ss (%s) zone %s %s map %s type %s%s", tostring(o or "?"), whole(added) or "0",
+  probe(string.format("clock: %s +%ss (%s) zone %s %s map %s type %s%s%s", tostring(o or "?"), whole(added) or "0",
     tostring(why or "?"), whole(z) or "0", zoneName(z), whole(raw) or "0", whole(mapType) or "?",
-    how and (" " .. how) or ""), true)
+    how and (" " .. how) or "", twice and (" twice " .. whole(twice) .. "s") or ""), true)
 end
 
 -- Looted coin of a farming activity carries the zone it was looted in; coin from a chest gets none,
@@ -1065,8 +1065,8 @@ local function onMoney()
     -- gold was credited in Sessions.Record.
     for _, r in ipairs(records) do
       if r.cat == "loot" and r.ch == "coin" and r.z then
-        local added, why = ns.Farm.Clock(d, state.charKey, r.o, r.z, r.t)
-        if state.probe then E.ProbeClock(r.o, added, why, r.z) end
+        local added, why, twice = ns.Farm.Clock(d, state.charKey, r.o, r.z, r.t)
+        if state.probe then E.ProbeClock(r.o, added, why, r.z, twice) end
       end
     end
     ns.Sales.Add(d, state.session, sales)

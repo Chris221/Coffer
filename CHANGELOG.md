@@ -2,6 +2,7 @@
 
 ## Changes
 ### Changes in 1.3.0
+- The Board can rank your characters by All farming: herbing, mining, skinning, fishing and mob drops together, with time spent on two at once counted once. It lists only your own characters for now. Farming from before this version counts too, but its overlaps weren't saved, so a rate can read a little low until those days drop out after 30 days
 - What a quest costs has its own category in Spent, Quest costs, with the quest's name: the 3 silver Gnomeregan's Sparklematic 5200 takes per wash, for example. It used to count as Other
 - Bank slots and tabs you buy have their own category in Spent. They used to count as Other
 - An item a quest hands you as you accept it counts under Quests. It used to show as Already owned

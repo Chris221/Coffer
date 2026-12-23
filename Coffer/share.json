@@ -16,7 +16,7 @@
     "class": ["WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "DEATHKNIGHT", "SHAMAN", "MAGE", "WARLOCK", "MONK",
       "DRUID", "DEMONHUNTER", "EVOKER"],
     "origin": ["herbing", "mining", "skinning", "fishing", "mob", "pickpocket", "lockbox", "container", "quest", "bought",
-      "crafted", "trade", "mail", "loot", "unknown", "income", "gear"],
+      "crafted", "trade", "mail", "loot", "unknown", "income", "gear", "overlap"],
     "activity": ["herbing", "mining", "skinning", "fishing", "mob", "pickpocket", "lockbox", "container", "quest", "bought",
       "crafted", "trade", "mail", "loot", "unknown", "income", "gear",
       "herbing*", "mining*", "skinning*", "fishing*", "mob*", "pickpocket*", "lockbox*", "container*", "quest*", "bought*",

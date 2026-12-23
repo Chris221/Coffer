@@ -80,6 +80,7 @@ function Labels.Origin(origin, estimated)
     container = L("Chests & containers"), quest = L("Quests"), bought = L("Flipping"),
     crafted = L("Crafted"), trade = L("Trades"), mail = L("Mail"), loot = L("Looted coin"),
     unknown = L("Already owned"), income = L("Other income"), gear = L("Gear resold"),
+    all = L("All farming"), -- the Board's five activities as one (Farm.ALL)
   }
   local text = names[origin] or tostring(origin)
   if estimated then text = L("{origin} (estimated)", { origin = text }) end
