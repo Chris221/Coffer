@@ -36,10 +36,10 @@ A translation is one row in `Coffer/Locale.lua`: `add(english, de, fr, es, pt, i
 1. On a `release/<version>` branch, bump `## Version:` in `Coffer/Coffer.toc` and in `package.json`, and add a `### Changes in <version>` section to `CHANGELOG.md`. Open a pull request and merge it to `main`.
 2. Tag the merge commit with an annotated tag and push it:
 
-       git tag -a v1.2.0 -m "Coffer 1.2.0"
-       git push origin v1.2.0
+       git tag -a v1.3.0 -m "Coffer 1.3.0"
+       git push origin v1.3.0
 
-The tag starts `.github/workflows/release.yml`. It runs the tests, then the [BigWigs packager](https://github.com/BigWigsMods/packager) zips `Coffer/` (rules in `.pkgmeta`), creates the GitHub release with `Coffer-v1.2.0.zip` and `release.json`, and uploads the zip to CurseForge, Wago and WoWInterface with this version's section of `CHANGELOG.md` as its changelog. `tools/release-notes.sh` pulls that section out first, and stops the release if the tag doesn't match `## Version:` or `CHANGELOG.md` has no `### Changes in <version>` section. A tag containing `beta` or `alpha` goes out as that release type. Each upload needs its repository secret, or that site is skipped: `CF_API_TOKEN` (from curseforge.com/account/api-tokens), `WAGO_API_TOKEN` (from your Wago account) and `WOWI_API_TOKEN` (from your WoWInterface account). The project IDs are the TOC's `X-Curse-Project-ID`, `X-Wago-ID` and `X-WoWI-ID`.
+The tag starts `.github/workflows/release.yml`. It runs the tests, then the [BigWigs packager](https://github.com/BigWigsMods/packager) zips `Coffer/` (rules in `.pkgmeta`), creates the GitHub release with `Coffer-v1.3.0.zip` and `release.json`, and uploads the zip to CurseForge, Wago and WoWInterface with this version's section of `CHANGELOG.md` as its changelog. `tools/release-notes.sh` pulls that section out first, and stops the release if the tag doesn't match `## Version:` or `CHANGELOG.md` has no `### Changes in <version>` section. A tag containing `beta` or `alpha` goes out as that release type. Each upload needs its repository secret, or that site is skipped: `CF_API_TOKEN` (from curseforge.com/account/api-tokens), `WAGO_API_TOKEN` (from your Wago account) and `WOWI_API_TOKEN` (from your WoWInterface account). The project IDs are the TOC's `X-Curse-Project-ID`, `X-Wago-ID` and `X-WoWI-ID`.
 
 The packager uploads files only: it never changes the project description on CurseForge, Wago or WoWInterface. When the README changes in a way players should see, paste it into each site's description by hand.
 
