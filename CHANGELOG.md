@@ -1,7 +1,7 @@
 # Coffer
 
 ## Changes
-### Unreleased
+### Changes in 1.3.0
 - What a quest costs has its own category in Spent, Quest costs, with the quest's name: the 3 silver Gnomeregan's Sparklematic 5200 takes per wash, for example. It used to count as Other
 - Bank slots and tabs you buy have their own category in Spent. They used to count as Other
 - An item a quest hands you as you accept it counts under Quests. It used to show as Already owned
