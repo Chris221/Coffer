@@ -19,6 +19,7 @@ ignore:
   - tests
   - tools
   - build.js
+  - full-save.json
   - package.json
   - package-lock.json
   - RELEASE_NOTES.md
