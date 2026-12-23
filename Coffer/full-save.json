@@ -62,5 +62,16 @@
   ],
   "characters": "CofferDB.chars",
   "surnames": "CofferDB.chars.*.surname",
-  "words": ["-", "vendor", "ah", "coin", "reward", "mail", "trade", "other", "transfer", "ahdeposit", "ahbuy", "token", "commission", "craftorder", "loot", "quest", "warband", "guild"]
+  "lines": [
+    "send mail to <name>: money ",
+    "trade accepted with <name>: give ",
+    "board got guild H from <name>",
+    "board got guild U from <name>",
+    "board got guild S from <name>",
+    "board got whisper H from <name>",
+    "board got whisper U from <name>",
+    "board got whisper S from <name>",
+    "board hide <name>"
+  ],
+  "words": ["-", "vendor", "ah", "coin", "reward", "mail", "trade", "other", "transfer", "ahdeposit", "ahbuy", "token", "commission", "craftorder", "loot", "quest", "warband", "guild", "nil"]
 }

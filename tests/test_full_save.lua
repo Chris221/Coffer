@@ -1,6 +1,7 @@
 -- Coffer/full-save.json: where a whole saved file holds other people's names, for the Snag Companion app to replace
 -- before a player sends one. These tests read the places the way the app does.
 require("fake_wow")
+require("fake_social")
 local json = require("share_filter").json
 
 local function load()
@@ -36,12 +37,33 @@ local function at(root, path, found)
   walk(root, 1)
 end
 
--- Every name at the list's places, sorted: without its words and the player's own characters. On Forever mail
+-- The names in the texts written like one of `lines`: what stands where <name> is, up to the line's next
+-- words, or to the end when it is last.
+local function inLines(root, lines, found)
+  local function read(text)
+    for _, line in ipairs(lines) do
+      local before, after = line:match("^(.-)<name>(.*)$")
+      local _, stop = text:find(before, 1, true)
+      local last = stop and (after == "" and #text or (text:find(after, stop + 1, true) or 0) - 1)
+      if last and last > stop then found[text:sub(stop + 1, last)] = true end
+    end
+  end
+  local function walk(t)
+    for k, v in pairs(t) do
+      if type(k) == "string" then read(k) end
+      if type(v) == "table" then walk(v) elseif type(v) == "string" then read(v) end
+    end
+  end
+  walk(root)
+end
+
+-- Every name at the list's places and in its lines, sorted: without its words and the player's own characters. On Forever mail
 -- names those "First Surname" and the save keys them "First-Realm"; one with no surname saved yet (not logged
 -- in since they are kept) goes by the first name alone, as in Alts.Find.
 local function people(db)
   local list, found, own, noSurname, out = load(), {}, {}, {}, {}
   for _, path in ipairs(list.people) do at({ CofferDB = db }, path, found) end
+  inLines(db, list.lines, found)
   for key, c in pairs(db.chars) do
     local first = key:match("^[^-]+")
     own[key:lower()], own[first:lower()] = true, true
@@ -163,6 +185,65 @@ test("full save: every spending category is a place for people, or is known to n
       local path = "CofferDB." .. root .. ".cash.out." .. cat .. ".<key>"
       eq(paths[path] or false, not names[cat], path)
     end
+  end
+end)
+
+-- With the debug log on, some people are only in it.
+local function logged(fn, opts)
+  local bus = social_bus()
+  local w = new_world(opts or { money = 100000 })
+  bus:join(w, { guild = "G", friends = { "Zzfay-Realm" } })
+  w.api.DEFAULT_CHAT_FRAME = { AddMessage = function() end }
+  w:login()
+  w:wait(15)
+  w.ns.Events.state.probe = true
+  fn(w)
+  return w:db()
+end
+
+local function hears(w, kind, channel, sender)
+  local Share = w.ns.Share
+  local code = Share.CLIENT_CODES[w.ns.Report.Client((select(4, w.api.GetBuildInfo())))] or "u"
+  w:fire("CHAT_MSG_ADDON", w.ns.Comm.PREFIX, Share.Message(kind, code, "AbCdEfGh12"), channel, sender)
+end
+
+test("full save: someone who is only in the debug log is found", function()
+  local function only(name, fn) eq(people(logged(fn)), { name }) end
+  only("Zzann Smith", function(w)
+    w.hooks.SendMail("Zzann Smith", "hi", "") -- the mail never went
+    w:fire("MAIL_FAILED")
+  end)
+  only("Zzbob", function(w)
+    w.tradePartner = "Zzbob"
+    w:fire("TRADE_SHOW")
+    w:fire("TRADE_ACCEPT_UPDATE", 1, 1)
+  end)
+  for _, kind in ipairs({ "hello", "stop" }) do
+    only("Zzeve-Realm", function(w) hears(w, kind, "GUILD", "Zzeve-Realm") end)
+    only("Zzfay-Realm", function(w) hears(w, kind, "WHISPER", "Zzfay-Realm") end)
+  end
+end)
+
+test("full save: a log line with no name in it gives none", function()
+  eq(people(logged(function(w)
+    w:fire("TRADE_ACCEPT_UPDATE", 1, 1) -- the game doesn't say with whom
+    w.ns.Events.probe("board got bn U from 21") -- a Battle.net account's number
+    w.ns.Events.probe("cancelled auction back: item 2318 x2, 1 from listed")
+    w.ns.Events.probe("board drop guild own")
+  end)), {})
+end)
+
+test("full save: every line it reads for a name is one Coffer writes", function()
+  local source = {}
+  for _, f in ipairs({ "Comm", "Hooks" }) do
+    local h = assert(io.open("Coffer/" .. f .. ".lua", "rb"))
+    source[#source + 1] = h:read("*a")
+    h:close()
+  end
+  source = table.concat(source)
+  for _, line in ipairs(load().lines) do
+    local code = line:gsub("^board got %a+ %u from ", "board got %%s %%s from "):gsub("<name>$", ""):gsub("<name>", "%%s")
+    truthy(#line <= 200 and source:find(code, 1, true), line .. " as " .. code)
   end
 end)
 
