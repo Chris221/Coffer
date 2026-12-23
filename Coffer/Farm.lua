@@ -8,7 +8,8 @@ local _, ns = ...
 -- Every activity has a clock of its own, so killing and skinning in one stretch counts for both. All
 -- farming (Farm.ALL) is the five as one: Summary adds their gold and time up and takes off the time
 -- counted twice, saved beside them as db.farm[char][day].overlap[zone] = { seconds, 0 }. A date from
--- before that was kept has none, so its time is the plain sum and its rate can read a little low.
+-- before that was kept has none, so its time is the plain sum and its rate can read low: about half for
+-- a run that skinned what it killed.
 
 local Farm = {}
 ns.Farm = Farm
