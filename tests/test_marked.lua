@@ -660,6 +660,8 @@ test("marked: the Board tab, its hovers, menus and every sharing line", function
     local UI, f, tip, ns, d = o.UI, o.f, o.tip, o.ns, o.d
     local seen = { set = {} }
     local Comm = ns.Comm
+    d.ui = d.ui or {}
+    d.ui.boardActivity = "herbing" -- other players are not in All farming
     local configs = {
       { can = false },
       { can = true, sharing = false },

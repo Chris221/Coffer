@@ -9,7 +9,7 @@ local _, ns = ...
 local UI, Labels, Board, Farm = ns.UI, ns.Labels, ns.Board, ns.Farm
 local L, Ln = ns.L, ns.Ln
 
-local DEFAULT = "herbing"
+local DEFAULT = Farm.ALL
 local PICKS = { Farm.ALL } -- the activity picker's choices
 for _, o in ipairs(Farm.ORDER) do PICKS[#PICKS + 1] = o end
 
@@ -17,7 +17,7 @@ local function emptyText()
   return L("No one on the board yet. Farm herbs, ore, leather, fish or mobs for 30 minutes to get on it.")
 end
 
--- The activity shown: the one picked (saved in db.ui), else Herbing.
+-- The activity shown: the one picked (saved in db.ui), else All farming.
 local function activity(db)
   local o = db.ui and db.ui.boardActivity
   if o and (Farm.BOARD[o] or o == Farm.ALL) then return o end
@@ -208,7 +208,7 @@ local function lines(ctx)
   end
   -- An update has each activity's time but not how much of it overlaps, so others can't be ranked here.
   if o == Farm.ALL and #peers > 0 then
-    local text = L("Other players aren't in All farming yet.")
+    local text = L("Other players aren't in All farming yet. Pick another activity to see them.")
     out[#out + 1] = { text = text, tip = tipOf(text) }
   end
   out[#out + 1] = sharingLine()
