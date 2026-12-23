@@ -708,6 +708,30 @@ test("farm: with the probe on, each pickup's clock step is saved with its second
   for _, m in ipairs(printed) do eq(m:find("clock:", 1, true), nil, "printed: " .. m) end
 end)
 
+test("farm: a mob looted between two herbs saves the time counted twice, and its probe line says so", function()
+  local w = new_world({ money = 10 })
+  w:login()
+  local t0 = w.api.time()
+  w.ns.state.probe = true
+  w:wait(40)
+  herb(w, 1)
+  local t1 = w.api.time()
+  w:wait(30)
+  kill(w, 37)
+  local t2 = w.api.time()
+  w:wait(30)
+  herb(w, 1)
+  local t3 = w.api.time()
+  local at = " zone 1448 Felwood map 1448 type 3"
+  eq(clockLines(w), {
+    "clock: herbing +" .. (t1 - t0) .. "s (lead)" .. at,
+    "clock: mob +" .. (t2 - t1) .. "s (lead)" .. at,
+    "clock: herbing +" .. (t3 - t1) .. "s (same)" .. at .. " twice " .. (t2 - t1) .. "s",
+  })
+  eq(w:db().farm["Mainy-Realm"][today(w)].overlap[1448], { t2 - t1, 0 })
+  eq(w.ns.Farm.Summary(w:db(), "Mainy-Realm", t3).all, { sec = t3 - t0, cu = 37, zones = { [1448] = { sec = t3 - t0, cu = 37 } } })
+end)
+
 test("farm: with the probe off, a pickup writes no probe line", function()
   local w = new_world({ money = 10 })
   w:login()

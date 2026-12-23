@@ -28,6 +28,7 @@ local FILES = {
   "test_buyback",
   "test_real_play",
   "test_quest_bank",
+  "test_all_farming",
   "test_comm",
   "test_report",
   "test_ui",

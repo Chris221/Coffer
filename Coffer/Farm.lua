@@ -4,6 +4,12 @@ local _, ns = ...
 -- and activity it was picked up in. Pure: no frames, no game API. The saved table is db.farm:
 -- db.farm[char][day][activity][zone] = { seconds, copper }. The clock itself lives in memory for
 -- the login only.
+--
+-- Every activity has a clock of its own, so killing and skinning in one stretch counts for both. All
+-- farming (Farm.ALL) is the five as one: Summary adds their gold and time up and takes off the time
+-- counted twice, saved beside them as db.farm[char][day].overlap[zone] = { seconds, 0 }. A date from
+-- before that was kept has none, so its time is the plain sum and its rate can read low: about half for
+-- a run that skinned what it killed.
 
 local Farm = {}
 ns.Farm = Farm
@@ -11,6 +17,8 @@ ns.Farm = Farm
 Farm.ORDER = { "herbing", "mining", "skinning", "fishing", "mob" }
 Farm.BOARD = {}
 for _, o in ipairs(Farm.ORDER) do Farm.BOARD[o] = true end
+Farm.ALL = "all"         -- not an origin: only Summary makes it
+Farm.OVERLAP = "overlap"
 -- Pickpocketing is part of a mob run: its time and gold count as Mob drops here, and so in what is shared (an
 -- older Coffer refuses an update with an activity it doesn't know).
 local PART_OF = { pickpocket = "mob" }
@@ -70,10 +78,19 @@ local function cell(db, char, day, o, z)
   return zc
 end
 
+-- The seconds a pickup at t adds to a clock last ticked at `own`, and why; `before` is the previous
+-- pickup of any kind, or the start.
+local function span(own, before, t)
+  if own and t - own <= Farm.GAP then return math.max(t - own, 0), "same" end
+  if before then return math.max(math.min(t - before, Farm.GAP), 0), "lead" end
+  return 0, "first"
+end
+
 -- A loot-window pickup of activity o at epoch t, in zone z. Returns the seconds added and why:
 -- "same" (this activity's own last pickup was within GAP), "lead" (a lead-in from the previous
 -- pickup or the start, capped at GAP) or "first" (nothing before it, so 0). An activity off the
--- board adds 0 whatever the why.
+-- board adds 0 whatever the why. The third result, when there is one, is how many of those seconds All
+-- farming had counted already; below 0 when it had missed some (a chest came between two activities).
 function Farm.Clock(db, char, o, z, t)
   o = Farm.For(o) or o
   local st = state[char]
@@ -81,21 +98,21 @@ function Farm.Clock(db, char, o, z, t)
     st = { last = {} }
     state[char] = st
   end
-  local added, why = 0, "first"
-  local own = st.last[o]
-  if own and t - own <= Farm.GAP then
-    added, why = t - own, "same"
-  else
-    local before = st.prev or st.start
-    if before then added, why = math.min(t - before, Farm.GAP), "lead" end
-  end
-  if added < 0 then added = 0 end
+  local before = st.prev or st.start
+  local added, why = span(st.last[o], before, t)
+  local once = span(st.last[Farm.ALL], before, t)
   st.last[o] = t
   st.prev = t
   if not Farm.BOARD[o] then return 0, why end
-  local c = cell(db, char, ns.DayKey(t), o, z or 0)
+  st.last[Farm.ALL] = t
+  local day = ns.DayKey(t)
+  local c = cell(db, char, day, o, z or 0)
   c[1] = c[1] + added
-  return added, why
+  local twice = added - once
+  if twice == 0 then return added, why end
+  local both = cell(db, char, day, Farm.OVERLAP, z or 0)
+  both[1] = both[1] + twice
+  return added, why, twice
 end
 
 -- The oldest date of the window that ends on today's date.
@@ -135,20 +152,29 @@ function Farm.Prune(db, now)
   end
 end
 
--- acts[o] = { sec, cu, zones = { [z] = { sec, cu } } } over the window's dates.
+-- acts[o] = { sec, cu, zones = { [z] = { sec, cu } } } over the window's dates, for each activity with
+-- anything saved, and for Farm.ALL when there is one.
 function Farm.Summary(db, char, now)
   local from, to = cutoff(now), ns.DayKey(now)
   local acts = {}
+  local function add(o, z, sec, cu)
+    local a = acts[o] or { sec = 0, cu = 0, zones = {} }
+    acts[o] = a
+    local zs = a.zones[z] or { sec = 0, cu = 0 }
+    a.zones[z] = zs
+    zs.sec, zs.cu = zs.sec + sec, zs.cu + cu
+    a.sec, a.cu = a.sec + sec, a.cu + cu
+  end
   for day, byAct in pairs((db.farm or {})[char] or {}) do
     if day >= from and day <= to then
       for o, byZone in pairs(byAct) do
-        local a = acts[o] or { sec = 0, cu = 0, zones = {} }
-        acts[o] = a
         for z, c in pairs(byZone) do
-          local zs = a.zones[z] or { sec = 0, cu = 0 }
-          a.zones[z] = zs
-          zs.sec, zs.cu = zs.sec + c[1], zs.cu + c[2]
-          a.sec, a.cu = a.sec + c[1], a.cu + c[2]
+          if o == Farm.OVERLAP then
+            add(Farm.ALL, z, -c[1], 0)
+          else
+            add(o, z, c[1], c[2])
+            if Farm.BOARD[o] then add(Farm.ALL, z, c[1], c[2]) end
+          end
         end
       end
     end

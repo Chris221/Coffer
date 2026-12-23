@@ -846,8 +846,8 @@ function Bags.Pickup(char, itemID, n, won)
     add(p.o, count, extra)
     local epoch = tonumber(E.ask(E.api.time))
     if db and epoch then
-      local added, why = ns.Farm.Clock(db, base.c, p.o, extra.z, epoch)
-      if st.probe then E.ProbeClock(p.o, added, why, extra.z) end
+      local added, why, twice = ns.Farm.Clock(db, base.c, p.o, extra.z, epoch)
+      if st.probe then E.ProbeClock(p.o, added, why, extra.z, twice) end
     end
   end
 

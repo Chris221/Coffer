@@ -1673,6 +1673,12 @@ test("frame: the Board tab ranks your characters", function()
   end)
 end)
 
+local function pickAll(UI)
+  local row = logRows(UI)[1]
+  row.scripts.OnMouseUp(row)
+  pickButton(UI, "All farming").scripts.OnClick()
+end
+
 test("frame: the activity picker switches the board", function()
   boardWorld(function(w, UI, d)
     local row = logRows(UI)[1]
@@ -1684,9 +1690,9 @@ test("frame: the activity picker switches the board", function()
     end
     local names = {}
     for i, b in ipairs(shown) do names[i] = plainOf(b:GetText()) end
-    eq(names, { "Herbing", "Mining", "Skinning", "Fishing", "Mob drops" })
+    eq(names, { "All farming", "Herbing", "Mining", "Skinning", "Fishing", "Mob drops" })
     for i, b in ipairs(shown) do
-      eq(b:GetText():find("|cffffd100", 1, true) ~= nil, i == 1, names[i] .. " marked current")
+      eq(b:GetText():find("|cffffd100", 1, true) ~= nil, i == 2, names[i] .. " marked current")
     end
     pickButton(UI, "Mining").scripts.OnClick()
     eq(d.ui.boardActivity, "mining")
@@ -1705,6 +1711,24 @@ test("frame: the activity picker switches the board", function()
     UI.Refresh()
     eq(visibleText(logRows(UI)[1].line), "Activity: Herbing")
     eq(#logRows(UI), 4)
+  end)
+end)
+
+test("frame: All farming ranks your characters over every farming activity", function()
+  boardWorld(function(_, UI, d)
+    local day = next(d.farm["Mainy-Realm"])
+    d.farm["Mainy-Realm"][day].mob = { [1448] = { 600, 100000 } }
+    pickAll(UI)
+    eq(d.ui.boardActivity, "all")
+    local rows = logRows(UI)
+    eq(visibleText(rows[1].line), "Activity: All farming")
+    local tip = tipText(rows[1].line)
+    truthy(tip:find("counts once", 1, true), tip)
+    eq(plainText(rows[2].line), "1. Mainy  lvl 60  Felwood  (you)")
+    local herbs = d.farm["Mainy-Realm"][day].herbing[1448]
+    local perHour = math.floor((herbs[2] + 100000) * 3600 / (herbs[1] + 600))
+    truthy(rows[2].money:GetText():find(UI.Coin(perHour) .. "/h", 1, true), rows[2].money:GetText())
+    eq(boardLine(UI, "Other players"), nil, "nobody else to explain")
   end)
 end)
 
@@ -2086,6 +2110,15 @@ test("frame: other players' lines on the board", function()
     local tip = tipText(bob)
     truthy(tip:find("Last heard " .. w.ns.Date("%b %d %H:%M", w.api.time() - 3 * 86400), 1, true), tip)
     truthy(tip:find("\nWailing Caverns  ", 1, true), "named from Bob's own names: " .. tip)
+  end, { setup = function(w) bobArrives(w) end })
+end)
+
+test("frame: All farming says that other players are not in it", function()
+  plainWorld(function(_, UI)
+    eq(boardLine(UI, "Other players aren't"), nil, "not on a single activity")
+    pickAll(UI)
+    eq(lineLike(UI, "Bob"), nil)
+    truthy(boardLine(UI, "Other players aren't in All farming yet."), "a line says why")
   end, { setup = function(w) bobArrives(w) end })
 end)
 

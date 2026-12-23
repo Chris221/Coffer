@@ -75,7 +75,7 @@ end)
 test("share list: the words are every activity, category and channel Coffer has", function()
   local list = F.load()
   local ns = load_addon({}, "Coffer/Core.lua")
-  for _, f in ipairs({ "Origin", "Tally", "Craft", "Log", "Query", "UI" }) do load_addon(ns, "Coffer/" .. f .. ".lua") end
+  for _, f in ipairs({ "Origin", "Tally", "Craft", "Farm", "Log", "Query", "UI" }) do load_addon(ns, "Coffer/" .. f .. ".lua") end
   local function set(words)
     local s = {}
     for _, w in ipairs(list.words[words]) do s[w] = true end
@@ -86,6 +86,7 @@ test("share list: the words are every activity, category and channel Coffer has"
     truthy(origin[o], "origin " .. o)
     truthy(activity[o] and activity[o .. "*"], "activity " .. o .. ", and guessed")
   end
+  truthy(origin[ns.Farm.OVERLAP], "the overlap kept beside the farmed origins")
   for c in pairs(ns.Labels.spent) do truthy(category[c], "category " .. c) end
   for c in pairs(ns.Labels.channels) do truthy(channel[c], "channel " .. c) end
   for c in pairs(ns.Labels.transfers) do truthy(channel[c], "channel " .. c) end

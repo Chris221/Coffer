@@ -689,7 +689,7 @@ test("marked: the Board tab, its hovers, menus and every sharing line", function
     for _, r in ipairs(rowsOf(f)) do
       if r.line.menu and r.line.text:find("Bob", 1, true) then r.scripts.OnMouseUp(r, "RightButton"); harvest(seen) end
     end
-    for _, key in ipairs({ "mining", "skinning", "fishing", "mob" }) do
+    for _, key in ipairs({ "all", "mining", "skinning", "fishing", "mob" }) do
       d.ui = d.ui or {}
       d.ui.boardActivity = key
       show(o, "board", "all", "all")
@@ -1134,7 +1134,7 @@ local function drawAll(code)
         for _, r in ipairs(rowsOf(f)) do
           if r.line.menu and r.line.text:find("Bob", 1, true) then r.scripts.OnMouseUp(r, "RightButton"); harvest(seen) end
         end
-        for _, key in ipairs({ "mining", "skinning", "fishing", "mob" }) do
+        for _, key in ipairs({ "all", "mining", "skinning", "fishing", "mob" }) do
           o.d.ui = o.d.ui or {}
           o.d.ui.boardActivity = key
           each()

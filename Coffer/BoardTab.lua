@@ -1,7 +1,7 @@
 local _, ns = ...
 
--- The Board tab: your characters ranked by gold per hour for one farming activity over the last 30
--- days, each with the zone it does that activity best in. The figures come from Board.Rows; this
+-- The Board tab: your characters ranked by gold per hour for one farming activity, or all of them as
+-- one, over the last 30 days, each with the zone it does that best in. The figures come from Board.Rows; this
 -- file lays them out and reads zone names and class colours from the game. It always spans the 30
 -- days, so the cards show All time, and it ranks every character whatever the character picker says.
 -- The window's own code stays in UI.lua.
@@ -10,6 +10,8 @@ local UI, Labels, Board, Farm = ns.UI, ns.Labels, ns.Board, ns.Farm
 local L, Ln = ns.L, ns.Ln
 
 local DEFAULT = "herbing"
+local PICKS = { Farm.ALL } -- the activity picker's choices
+for _, o in ipairs(Farm.ORDER) do PICKS[#PICKS + 1] = o end
 
 local function emptyText()
   return L("No one on the board yet. Farm herbs, ore, leather, fish or mobs for 30 minutes to get on it.")
@@ -18,7 +20,7 @@ end
 -- The activity shown: the one picked (saved in db.ui), else Herbing.
 local function activity(db)
   local o = db.ui and db.ui.boardActivity
-  if o and Farm.BOARD[o] then return o end
+  if o and (Farm.BOARD[o] or o == Farm.ALL) then return o end
   return DEFAULT
 end
 
@@ -156,7 +158,7 @@ local ARROW = "|TInterface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up:0|t"
 -- The line at the top: the activity shown with a dropdown's arrow, and a click that picks another.
 local function pickerLine(db, o)
   local items = {}
-  for i, key in ipairs(Farm.ORDER) do
+  for i, key in ipairs(PICKS) do
     items[i] = { text = Labels.Origin(key), current = key == o, pick = function()
       db.ui = db.ui or {}
       db.ui.boardActivity = key
@@ -168,6 +170,10 @@ local function pickerLine(db, o)
     click = function(_, row) UI.OpenMenu(row, L("Activity"), items) end,
     tip = function(tooltip)
       tooltip:SetText(Labels.Origin(o))
+      if o == Farm.ALL then
+        tooltip:AddLine(L("Herbing, mining, skinning, fishing and mob drops together. Time spent on two at once counts once."),
+                        0.8, 0.8, 0.8, true)
+      end
       tooltip:AddLine(L("Gold per hour over the last 30 days. Click to pick another activity."), 0.8, 0.8, 0.8, true)
     end,
   }
@@ -180,7 +186,8 @@ local function lines(ctx)
   local out = { pickerLine(db, o) }
   local entries = Board.Own(db, now, ns.state and ns.state.charKey)
   local extra = ns.Comm and ns.Comm.Extra and ns.Comm.Extra() or {}
-  for _, e in ipairs(Board.Peers(db, extra)) do entries[#entries + 1] = e end
+  local peers = Board.Peers(db, extra)
+  for _, e in ipairs(peers) do entries[#entries + 1] = e end
   local ranked, under = Board.Rows(entries, o)
   for i, row in ipairs(ranked) do out[#out + 1] = rankedLine(db, now, i, row) end
   for _, row in ipairs(under) do
@@ -197,6 +204,11 @@ local function lines(ctx)
       end
     end
     local text = anyone and L("No one on the board for {activity} yet.", { activity = Labels.Origin(o) }) or emptyText()
+    out[#out + 1] = { text = text, tip = tipOf(text) }
+  end
+  -- An update has each activity's time but not how much of it overlaps, so others can't be ranked here.
+  if o == Farm.ALL and #peers > 0 then
+    local text = L("Other players aren't in All farming yet.")
     out[#out + 1] = { text = text, tip = tipOf(text) }
   end
   out[#out + 1] = sharingLine()
