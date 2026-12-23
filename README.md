@@ -118,7 +118,7 @@ Everything stays on your computer, in the `CofferDB` saved variable, unless you 
 - **Your characters** go as "Rogue 1" and the like, unless you choose in the app to send your name. Someone who knows you could still recognize you from your levels and play times.
 - **Who sees it:** Coffer's author, on [bugs.chrissiena.com](https://bugs.chrissiena.com), who may use an AI tool to look through it. You can stop or delete what you sent in the app at any time; a copy that isn't replaced is deleted after 180 days.
 
-The list of what may be sent is [`share.json`](Coffer/share.json): the app sends nothing else from your saved data. With each copy go a random player ID, which game client it is from and Coffer's version.
+The list of what may be sent is [`share.json`](https://github.com/Chris221/Coffer/blob/main/Coffer/share.json): the app sends nothing else from your saved data. With each copy go a random player ID, which game client it is from and Coffer's version.
 
 **A report you paste** includes Coffer's recent gold changes and pickups (amounts, categories, item IDs, times), with no character or player names, and nothing is sent unless you paste it.
 
