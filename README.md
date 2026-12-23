@@ -128,7 +128,7 @@ With an auction addon installed, Coffer asks it for prices and shows what loot y
 
 ## Bugs and ideas
 
-[Open an issue](https://github.com/Chris221/Coffer/issues) on GitHub. If anything looks wrong, type `/coffer bug` (or click "Report a problem" in the window) and paste the report at [bugs.chrissiena.com](https://bugs.chrissiena.com); this needs Snag installed. If Coffer hits a Lua error, [Snag](https://github.com/Chris221/Snag) (installed with Coffer by addon managers) prints a line in chat; type `/snag` to copy the report and paste it at [bugs.chrissiena.com](https://bugs.chrissiena.com).
+[Open an issue](https://github.com/Chris221/Coffer/issues) on GitHub. If anything looks wrong, type `/coffer bug` (or click "Report a problem" in the window) and paste the report at [bugs.chrissiena.com](https://bugs.chrissiena.com); this needs Snag installed. If Coffer hits a Lua error, [Snag](https://github.com/Chris221/Snag) (installed with Coffer by addon managers) prints a line in chat; type `/snag` to copy the report and paste it at [bugs.chrissiena.com](https://bugs.chrissiena.com). Rather not copy and paste? [Snag Companion](https://bugs.chrissiena.com/app/download), a free Windows app, sends those reports for you and keeps Coffer up to date.
 
 ## Install
 
