@@ -23,7 +23,7 @@ The game runs Lua 5.1. `.github/workflows/tests.yml` runs the suite on Lua 5.4 a
 
 `Coffer/share.json` lists the parts of `CofferDB` the Snag Companion app may send when a player turns that on. What it doesn't name stays on the PC. `test_share_list` looks at every save the other tests make, so a new saved field fails it until the field is in `share.json` or in that test's `LEFT_OUT`, with why. Anything the player typed, another player's name and text from chat or mail always belong in `LEFT_OUT`. A new table, a new place for the game's own text or a changed `about` line makes the app ask every sharing player again; a new number, flag or word doesn't.
 
-`Coffer/full-save.json` is for a player who sends the whole saved file for one bug: it says what goes, and in `people` every place that can hold another player's name, for the app to replace. A new place for a name belongs there; `test_full_save` checks that every spending category is either listed or known to name something else.
+`full-save.json` is for a player who sends the whole saved file: it says what goes, and in `people` and `lines` every place that can hold another player's name, for the app to replace. It is not in the addon's folder: the site keeps one for each version of Coffer, and the app asks for the one that fits the version it finds. A new place for a name belongs there; `test_full_save` checks that every spending category is either listed or known to name something else.
 
 ## Text
 

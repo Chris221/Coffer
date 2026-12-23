@@ -1,11 +1,12 @@
--- Coffer/full-save.json: where a whole saved file holds other people's names, for the Snag Companion app to replace
--- before a player sends one. These tests read the places the way the app does.
+-- full-save.json: where a whole saved file holds other people's names, for the Snag Companion app to replace before a
+-- player sends one. The app gets it from the site, for the version it finds installed, so it is not in the addon's
+-- folder. These tests read the places the way the app does.
 require("fake_wow")
 require("fake_social")
 local json = require("share_filter").json
 
 local function load()
-  local f = assert(io.open("Coffer/full-save.json", "rb"))
+  local f = assert(io.open("full-save.json", "rb"))
   local text = f:read("*a")
   f:close()
   return json(text)
@@ -134,6 +135,16 @@ test("full save: the list reads as the app needs it", function()
     truthy(path:find("^CofferDB%.") and not seen[path], path)
     seen[path] = true
   end
+end)
+
+test("full save: the list is not in the addon players download", function()
+  local inside = io.open("Coffer/full-save.json", "rb")
+  if inside then inside:close() end
+  eq(inside, nil, "in the addon's folder")
+  local f = assert(io.open(".pkgmeta", "rb"))
+  local ignore = f:read("*a"):match("\nignore:\r?\n(.-)\r?\n\r?\n")
+  f:close()
+  truthy(ignore and ignore:find("- full-save.json", 1, true), "the packager leaves it out")
 end)
 
 test("full save: the people you mail, trade with, hear from and hide are found, and nothing else is", function()
