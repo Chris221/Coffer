@@ -124,17 +124,60 @@ end
 
 local EVERYONE = { "Zzann Smith", "Zzbob", "Zzcat", "Zzcat-Farrealm", "Zzdan" }
 
-test("full save: the list reads as the app needs it", function()
-  local list = load()
-  eq(list.format, 1)
-  truthy(#list.about >= 1 and #list.about <= 10, "1 to 10 lines")
-  for _, line in ipairs(list.about) do truthy(#line > 0 and #line <= 120, "at most 120 characters: " .. line) end
-  eq(list.characters, "CofferDB.chars")
+-- What the site refuses in a list. A refused list means no button, and nobody would see why.
+local FIELDS = { format = true, about = true, people = true, characters = true, surnames = true, words = true, lines = true }
+
+local function complaints(list)
+  local out = {}
+  local function check(ok, what) if not ok then out[#out + 1] = what end end
+  local function sizes(name, least, most, longest)
+    local texts = list[name] or {}
+    check(#texts >= least and #texts <= most, name .. ": how many")
+    for _, v in ipairs(texts) do check(#v > 0 and #v <= longest, name .. ": " .. v) end
+  end
+  for field in pairs(list) do check(FIELDS[field], "unknown field " .. field) end
+  check(list.format == 1, "format")
+  sizes("about", 1, 10, 120)
+  sizes("words", 0, 500, 100)
+  sizes("lines", 0, 50, 200)
+  for _, line in ipairs(list.lines or {}) do
+    check(select(2, line:gsub("<name>", "")) == 1, "one <name>: " .. line)
+  end
+  check(#list.people <= 200, "people: how many")
   local seen = {}
   for _, path in ipairs(list.people) do
-    truthy(path:find("^CofferDB%.") and not seen[path], path)
+    local steps = select(2, path:gsub("[^.]+", ""))
+    local key = path:find("<key>", 1, true)
+    check(path:find("^CofferDB%.") and steps >= 2 and steps <= 16, "path: " .. path)
+    check(not key or path:sub(key - 1) == ".<key>", "<key> last: " .. path)
+    check(not seen[path], "twice: " .. path)
     seen[path] = true
   end
+  check(list.characters == "CofferDB.chars", "characters")
+  check(not list.surnames or list.surnames:sub(1, #list.characters + 3) == list.characters .. ".*.", "surnames")
+  return out
+end
+
+test("full save: the list keeps to the site's rules", function()
+  eq(complaints(load()), {})
+  local f = assert(io.open("full-save.json", "rb"))
+  local size = f:seek("end")
+  f:close()
+  truthy(size <= 64 * 1024, "at most 64 KB")
+end)
+
+test("full save: a list the site would refuse is noticed", function()
+  local function broken(change)
+    local list = load()
+    change(list)
+    return #complaints(list)
+  end
+  eq(broken(function(l) l.surname, l.surnames = l.surnames, nil end), 1, "a misspelt field")
+  eq(broken(function(l) l.people[1] = "CofferDB.<key>.name" end), 1, "<key> in the middle")
+  eq(broken(function(l) l.people[1] = l.people[2] end), 1, "a place twice")
+  eq(broken(function(l) l.lines[1] = "send mail" end), 1, "a line without <name>")
+  eq(broken(function(l) l.about[1] = ("x"):rep(121) end), 1, "a long about line")
+  eq(broken(function(l) l.surnames = "CofferDB.alts.*.surname" end), 1, "surnames of something else")
 end)
 
 test("full save: the list is not in the addon players download", function()
