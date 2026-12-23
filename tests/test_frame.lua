@@ -1582,8 +1582,8 @@ end
 
 -- A world where this character (Mainy) herbed 18 nodes 2 minutes apart and sold the herbs to a
 -- vendor, then Bob (a second world on the same saved data) logged in and herbed opts.bob nodes (3:
--- under 30 minutes) and kept them. The Board tab is open. opts.empty: nobody farmed. opts.extra:
--- more globals for withFrameApi.
+-- under 30 minutes) and kept them. The Board tab is open on Herbing; opts.unpicked: on whatever it
+-- opens on by itself. opts.empty: nobody farmed. opts.extra: more globals for withFrameApi.
 local function boardWorld(fn, opts)
   opts = opts or {}
   local w
@@ -1603,6 +1603,10 @@ local function boardWorld(fn, opts)
     end
     local UI = loadBoard(w)
     if opts.before then opts.before(w, UI) end  -- before the window is built
+    if not opts.unpicked then
+      w:db().ui = w:db().ui or {}
+      w:db().ui.boardActivity = "herbing"
+    end
     UI.Toggle()
     UI.state.tab = "board"
     UI.Refresh()
@@ -1703,15 +1707,28 @@ test("frame: the activity picker switches the board", function()
     eq(rows[2].line.kind, nil)
     eq(rows[2].line.text, "No one on the board for Mining yet.")
     eq(tipText(rows[2].line), "No one on the board for Mining yet.")
-    -- Reopened, Mining is the one marked; an unknown saved activity falls back to Herbing.
+    -- Reopened, Mining is the one marked; an unknown saved activity falls back to All farming.
     rows[1].scripts.OnMouseUp(rows[1])
     truthy(pickButton(UI, "Mining"):GetText():find("|cffffd100", 1, true), "Mining marked current")
     UI.FixMenu.catcher.scripts.OnClick()
     d.ui.boardActivity = "questing"
     UI.Refresh()
-    eq(visibleText(logRows(UI)[1].line), "Activity: Herbing")
+    eq(visibleText(logRows(UI)[1].line), "Activity: All farming")
     eq(#logRows(UI), 4)
   end)
+end)
+
+test("frame: the Board opens on All farming until an activity is picked", function()
+  boardWorld(function(_, UI, d)
+    eq(d.ui and d.ui.boardActivity, nil)
+    eq(visibleText(logRows(UI)[1].line), "Activity: All farming")
+    eq(plainText(logRows(UI)[2].line), "1. Mainy  lvl 60  Felwood  (you)")
+    local row = logRows(UI)[1]
+    row.scripts.OnMouseUp(row)
+    pickButton(UI, "Herbing").scripts.OnClick()
+    UI.Refresh()
+    eq(visibleText(logRows(UI)[1].line), "Activity: Herbing", "the pick is kept")
+  end, { unpicked = true })
 end)
 
 test("frame: All farming ranks your characters over every farming activity", function()
@@ -2118,7 +2135,7 @@ test("frame: All farming says that other players are not in it", function()
     eq(boardLine(UI, "Other players aren't"), nil, "not on a single activity")
     pickAll(UI)
     eq(lineLike(UI, "Bob"), nil)
-    truthy(boardLine(UI, "Other players aren't in All farming yet."), "a line says why")
+    truthy(boardLine(UI, "Other players aren't in All farming yet. Pick another activity to see them."), "a line says why")
   end, { setup = function(w) bobArrives(w) end })
 end)
 
