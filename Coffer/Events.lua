@@ -45,9 +45,11 @@ local state = {
   lastCast = nil,     -- { id, name, at }: the player's last spell cast, recognised or not (probe)
   lastPick = nil,     -- { id, at, on, claimed }: the last Pick Pocket or Pick Lock; on: GUIDs it can have been cast on
                       -- (nil when none could be read); claimed once a window was its pickpocket
+  pickSent = nil,     -- the same set for a Pick Pocket on its way, read as the player sent it
   context = {},       -- open windows: merchant, mail, auction, trade, taxi, trainer, loot, bank, tradeskill
   questAt = nil,      -- a quest was just turned in: the click (GetQuestReward), then QUEST_TURNED_IN
   questTitle = nil, questCost = nil, -- that quest's name and the copper it asks for, read at the click (nil: not known)
+  turnIns = {},       -- quests just turned in, for the gold they pay: { at, gold (nil: not known), turned, paid } (E.TurnIn)
   acceptAt = nil,     -- a quest was just accepted: the click (AcceptQuest), then QUEST_ACCEPTED
   bankMoney = nil,    -- warband/guild bank gold moved: { at, ch = "warband" | "guild", sign = -1 deposit | 1 withdrawal }
   tokenBuy = nil,     -- a WoW Token buy dialog shown: { at, price } (price nil when unknown)
@@ -187,8 +189,11 @@ end
 --      the other sign goes on down this list;
 --   2. quest: the Complete Quest click (GetQuestReward: the money can land before the event) or
 --      QUEST_TURNED_IN within QUEST_WINDOW. A loss that is not the quest's own price goes to an
---      open window, a flight or the bank first (a repair right after a turn-in);
---   3. an open window, in CONTEXT_ORDER;
+--      open window, a flight or the bank first (a repair right after a turn-in). A gain is the
+--      quest's when it is what the quest pays, or when nothing else explains it (gainFrom), and
+--      only once for each quest turned in (questOwes);
+--   3. what a gain is known to come from (gainFrom): a sale, a mail taken, a trade, then loot, so
+--      a lockbox opened at the mailbox keeps its coin; else an open window, in CONTEXT_ORDER;
 --   4. a window just closed: taxi (TakeTaxiNode within TAXI_WINDOW, the map shuts before the
 --      flight is paid), trade (a finished trade within Bags.TAKE_WINDOW), loot (LOOT_CLOSED within
 --      LOOT_AFTER, for autoloot coins);
@@ -207,6 +212,78 @@ local function openWindow()
   end
 end
 
+-- A quest is being turned in: the click (turned false) or its event (true), and the copper it pays
+-- when the client says. The event belongs to the oldest click still waiting for one.
+function E.TurnIn(turned, gold)
+  local t, live, entry = now(), {}, nil
+  for _, q in ipairs(state.turnIns) do
+    if t - q.at <= QUEST_WINDOW then
+      live[#live + 1] = q
+      if turned and not entry and not q.turned then entry = q end
+    end
+  end
+  if not entry then
+    entry = {}
+    live[#live + 1] = entry
+  end
+  entry.at, entry.turned, entry.gold = t, turned, gold or entry.gold
+  state.turnIns = live
+end
+
+-- The quests just turned in that this gain pays, or nil: the one that pays exactly this, or all that
+-- still owe when they add up to it. Else the oldest the client named no amount for. Else, when nothing
+-- explains the gain (known), it is taken for a quest's but pays none, so the real reward still counts: {}.
+local function questOwes(delta, known)
+  local owing, sum, unnamed = {}, 0, nil
+  for _, q in ipairs(state.turnIns) do
+    if not q.paid and now() - q.at <= QUEST_WINDOW then
+      if q.gold == delta then return { q } end
+      owing[#owing + 1] = q
+      sum = sum + (q.gold or 0)
+      if not q.gold then unnamed = unnamed or q end
+    end
+  end
+  if #owing == 0 then return nil end
+  if sum == delta and not unnamed then return owing end
+  if unnamed then return { unnamed } end
+  return not known and {} or nil
+end
+
+-- The queued mail takes this money pays for, as their first and last place in the queue: the one mail
+-- that held exactly this much, else the neighbours that add up to it (Open All can be answered with
+-- one change for several mails). A take whose money could not be read is the last resort. Nil when no
+-- mail explains the money.
+local function findMails(delta)
+  local q = state.mailQueue
+  for i, m in ipairs(q) do
+    if m.money == delta then return i, i end
+  end
+  for i = 1, #q do
+    local sum = 0
+    for j = i, #q do
+      sum = sum + q[j].money
+      if sum == delta then return i, j end
+      if sum > delta then break end
+    end
+  end
+  for i, m in ipairs(q) do
+    if m.money == 0 then return i, i end
+  end
+end
+
+-- Where a gain is known to come from, whatever else is open: a sale waiting for its money, a mail
+-- taken, a finished trade, or a loot window that is open or just closed. Nil when none of them.
+local function gainFrom(delta)
+  local t, open = now(), state.context
+  if open.merchant and #state.sold > 0 then return "merchant" end
+  if open.mail and findMails(delta) then return "mail" end
+  if open.trade and state.tradeSnap then return "trade" end
+  if state.tradeDoneAt and t - state.tradeDoneAt <= ns.Bags.TAKE_WINDOW then return "trade" end
+  local closed = state.lootClosedAt and t - state.lootClosedAt <= LOOT_AFTER
+  if state.lootOrigin and (open.loot or closed) then return "loot" end
+end
+
+-- Returns the kind, and for a quest's gold the turn-ins it pays (questOwes; can be none).
 local function contextKind(delta)
   endStaleMail()
   local t = now()
@@ -215,7 +292,12 @@ local function contextKind(delta)
     return "bankmoney"
   end
   local open = openWindow()
-  if state.questAt and t - state.questAt <= QUEST_WINDOW then
+  if delta and delta > 0 then
+    local known = gainFrom(delta)
+    local owes = questOwes(delta, known)
+    if owes then return "quest", owes end
+    if known then return known end
+  elseif state.questAt and t - state.questAt <= QUEST_WINDOW then
     local flight = state.taxiAt and t - state.taxiAt <= TAXI_WINDOW
     local elsewhere = (open and open ~= "loot") or flight or state.context.bank
     if not (elsewhere and delta and delta < 0 and state.questCost ~= -delta) then return "quest" end
@@ -790,32 +872,14 @@ local function takeSold(delta)
   return {}
 end
 
--- The queued mail takes this money pays for: the one mail that held exactly this much, else the
--- neighbours that add up to it (Open All can be answered with one change for several mails). A take
--- whose money could not be read is the last resort. Nil when no mail explains the money; the
--- queue is then left alone, so a take whose money never came cannot claim another mail's.
+-- Takes the mails this money pays for (findMails) out of the queue. Nil when no mail explains the
+-- money; the queue is then left alone, so a take whose money never came cannot claim another mail's.
 local function takeMails(delta)
-  local q = state.mailQueue
-  local function cut(first, last)
-    local out = {}
-    for _ = first, last do out[#out + 1] = table.remove(q, first) end
-    return out
-  end
-  for i, m in ipairs(q) do
-    if m.money == delta then return cut(i, i) end
-  end
-  for i = 1, #q do
-    local sum = 0
-    for j = i, #q do
-      sum = sum + q[j].money
-      if sum == delta then return cut(i, j) end
-      if sum > delta then break end
-    end
-  end
-  for i, m in ipairs(q) do
-    if m.money == 0 then return cut(i, i) end
-  end
-  return nil
+  local first, last = findMails(delta)
+  if not first then return nil end
+  local out = {}
+  for _ = first, last do out[#out + 1] = table.remove(state.mailQueue, first) end
+  return out
 end
 
 -- A party member looting a corpse pays everyone their share with no loot window here. So, in a
@@ -950,7 +1014,8 @@ local function farmZone(ctx)
 end
 
 local function buildCtx(delta)
-  local kind = contextKind(delta)
+  local kind, owes = contextKind(delta)
+  for _, q in ipairs(owes or {}) do q.paid = true end
   if delta < 0 then kind = spendWindow(kind, now(), delta) or kind end
   local mails = kind == "mail" and delta > 0 and takeMails(delta) or nil
   if delta > 0 and not mails and isCoinShare(kind) then
@@ -1368,6 +1433,12 @@ end
 
 local namesLearned = false -- the localized gathering names are read once, on the first cast
 
+-- What a Pick Pocket is on is read as it is sent: a mouseover macro's mouse can be elsewhere by the
+-- time the server answers.
+function handlers.UNIT_SPELLCAST_SENT(unit, _, _, spellID)
+  if unit == "player" and plain(spellID) == PICK_POCKET then state.pickSent = castOn() end
+end
+
 function handlers.UNIT_SPELLCAST_SUCCEEDED(unit, _, spellID)
   if unit ~= "player" then return end
   spellID = plain(spellID)
@@ -1379,7 +1450,11 @@ function handlers.UNIT_SPELLCAST_SUCCEEDED(unit, _, spellID)
   local name = spellName(spellID)
   state.lastCast = { id = spellID, name = name, at = now() }
   local kind = ns.Origin.SpellKind(spellID, name)
-  if spellID == PICK_POCKET or kind == "lock" then state.lastPick = { id = spellID, at = now(), on = castOn() } end
+  if spellID == PICK_POCKET or kind == "lock" then
+    local sent = spellID == PICK_POCKET and state.pickSent or nil
+    state.lastPick = { id = spellID, at = now(), on = sent or castOn() }
+    if sent then state.pickSent = nil end
+  end
   -- Saved, not printed: a fight casts spell after spell, and a mob run would bury the chat.
   probe(string.format("cast %d %s -> %s", spellID, name or "?", kind or "-"), true)
   if kind and kind ~= "break" then
@@ -1409,6 +1484,7 @@ function handlers.QUEST_TURNED_IN(questID, _, money)
   -- No click just before it: what was read at an earlier one is another quest's.
   if not (state.questAt and now() - state.questAt <= QUEST_WINDOW) then state.questTitle, state.questCost = nil, nil end
   state.questAt = now()
+  E.TurnIn(true, tonumber(plain(money)))
   probe(string.format("quest %s turned in, money %s", tostring(plain(questID)), tostring(plain(money))))
 end
 

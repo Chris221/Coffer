@@ -178,3 +178,137 @@ test("clients: the Accept click is hooked where the client has it", function()
   for _, t in ipairs(w.ns.Events.HOOK_TARGETS) do if t.name == "AcceptQuest" then found = true end end
   truthy(found)
 end)
+
+-- What else brings gold or items right after a turn-in.
+local LINEN, WATER = 2589, 159
+
+-- One quest turned in that pays gold: the click, then its money and the event, in either order.
+local function reward(w, gold, eventFirst)
+  w.api.GetRewardMoney = function() return gold end
+  complete(w, "A quest", 0)
+  if eventFirst then w:fire("QUEST_TURNED_IN", 5, 0, gold) end
+  if gold > 0 then w:pay(gold) end
+  if not eventFirst then w:fire("QUEST_TURNED_IN", 5, 0, gold) end
+end
+
+local function lootCoin(w, copper)
+  w.loot = { { n = 0, guid = MOB } }
+  w:fire("LOOT_READY", false)
+  w:fire("LOOT_OPENED", false)
+  w:pay(copper)
+  w:fire("LOOT_CLOSED")
+end
+
+local function gains(w)
+  local out = {}
+  for _, e in ipairs(w:db().events) do if e.d > 0 then out[#out + 1] = e.cat .. " " .. e.d end end
+  return out
+end
+
+test("quest gold: a mob's coin right after the reward came is looted coin", function()
+  for _, eventFirst in ipairs({ true, false }) do
+    local w = world()
+    reward(w, 250, eventFirst)
+    w:wait(1)
+    lootCoin(w, 7)
+    eq(gains(w), { "quest 250", "loot 7" })
+    eq(w:events("loot")[1].o, "mob")
+  end
+end)
+
+test("quest gold: a mob's coin that comes before the reward is looted coin too", function()
+  local w = world()
+  w:fire("QUEST_TURNED_IN", 5, 0, 250) -- turned in out in the field: no click
+  lootCoin(w, 7)
+  w:pay(250)
+  eq(gains(w), { "loot 7", "quest 250" })
+end)
+
+test("quest gold: a mob's coin after a quest that pays nothing is looted coin", function()
+  local w = world()
+  reward(w, 0)
+  w:wait(1)
+  lootCoin(w, 7)
+  eq(gains(w), { "loot 7" })
+end)
+
+test("quest gold: a sale right after a turn-in is a sale, and its items are gone", function()
+  local w = world()
+  w:fire("BANKFRAME_OPENED")
+  w:fire("BANKFRAME_CLOSED")
+  w:add(LINEN, 5)
+  reward(w, 250)
+  w:wait(1)
+  w:fire("MERCHANT_SHOW")
+  w:sell(LINEN)
+  w:fire("MERCHANT_CLOSED")
+  eq(gains(w), { "quest 250", "vendor 65" })
+  eq(w:char().tally.bags[LINEN], nil)
+end)
+
+test("quest gold: with a merchant open and sales waiting, the reward is still the quest's", function()
+  local w = world()
+  w:add(LINEN, 5)
+  w:fire("MERCHANT_SHOW")
+  w.hooks.UseContainerItem(0, w:slotOf(LINEN))
+  reward(w, 250)
+  w:pay(65)
+  eq(gains(w), { "quest 250", "vendor 65" })
+end)
+
+test("quest gold: two quests turned in before either pays, apart or in one change", function()
+  local w = world()
+  w:fire("QUEST_TURNED_IN", 5, 0, 250)
+  w:fire("QUEST_TURNED_IN", 6, 0, 100)
+  w:pay(100)
+  w:pay(250)
+  eq(gains(w), { "quest 100", "quest 250" })
+
+  local w2 = world()
+  w2:fire("QUEST_TURNED_IN", 5, 0, 250)
+  w2:fire("QUEST_TURNED_IN", 6, 0, 100)
+  w2:pay(350)
+  lootCoin(w2, 7)
+  eq(gains(w2), { "quest 350", "loot 7" })
+end)
+
+test("quest gold: an amount the client did not name is the quest's when nothing else explains it", function()
+  local w = world()
+  w:fire("QUEST_TURNED_IN", 5, 0, 250)
+  w:pay(900)
+  eq(gains(w), { "quest 900" })
+  local w2 = world()
+  complete(w2, "A quest", 0) -- no amount at all, and a merchant with nothing sold
+  w2:fire("MERCHANT_SHOW")
+  w2:pay(250)
+  eq(gains(w2), { "quest 250" })
+end)
+
+test("quest items: something bought right after a turn-in is bought, at its price", function()
+  local w = world()
+  w.merchant[1] = { id = WATER, price = 25, stack = 5 }
+  reward(w, 250)
+  w:wait(1)
+  w:fire("MERCHANT_SHOW")
+  w:buy(1)
+  local e = w:char().tally.bags[WATER][1]
+  eq({ e.o, e.cost }, { "bought", 5 })
+end)
+
+test("quest items: with a merchant open, a reward nobody bought is still the quest's", function()
+  local w = world()
+  w:fire("MERCHANT_SHOW")
+  reward(w, 250)
+  w:add(WATER, 1)
+  eq(origin(w, WATER), { "quest" })
+end)
+
+test("quest gold: another gain that comes first does not use up the quest's own", function()
+  local w = world()
+  w.api.IsInGroup = function() return true end
+  w:fire("QUEST_TURNED_IN", 5, 0, 250)
+  w:pay(7) -- a party member's kill: no window here says so
+  w:pay(250)
+  local e = w:events("quest")
+  eq(e[#e].d, 250)
+end)

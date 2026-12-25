@@ -162,6 +162,7 @@ function hooks.GetQuestReward()
   local title = ask(E.api.GetTitleText)
   state.questTitle = type(title) == "string" and title ~= "" and title or nil
   state.questCost = tonumber(ask(E.api.GetQuestMoneyToGet))
+  E.TurnIn(false, tonumber(ask(E.api.GetRewardMoney)))
   E.probe(string.format("quest reward asked for: %s, takes %s", state.questTitle or "?", tostring(state.questCost or "?")))
 end
 

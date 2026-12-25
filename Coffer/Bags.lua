@@ -897,6 +897,8 @@ function Bags.Pickup(char, itemID, n, won)
   end
   -- 3. The open context.
   local kind = E.contextKind()
+  -- Bought at the open merchant right after a turn-in: not the quest's.
+  if kind == "quest" and st.context.merchant and st.buys[itemID] then kind = "merchant" end
   if kind == "merchant" then
     local b = st.buys[itemID]
     if b then return add("bought", n, { cost = b.cost }) end
