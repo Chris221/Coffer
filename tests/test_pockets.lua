@@ -484,3 +484,67 @@ test("pockets: what the Board shares holds neither activity, even from a save th
   eq(text:find("88888", 1, true), nil)
   truthy(w.ns.Share.Decode(text), "an older Coffer can read it")
 end)
+
+test("lockboxes: a box's coin is Lockboxes with the mailbox or the auction house open, alone or in a group", function()
+  for _, window in ipairs({ "MAIL_SHOW", "AUCTION_HOUSE_SHOW" }) do
+    for _, group in ipairs({ false, true }) do
+      local w = rogue()
+      w.api.IsInGroup = function() return group end
+      w:fire(window)
+      open(w, LOCKBOX)
+      loot(w, { { n = 0, guid = BOX } })
+      w:pay(250)
+      local e = w:db().events
+      eq({ #e, e[1].cat, e[1].o, e[1].z }, { 1, "loot", "lockbox" }, window .. " group " .. tostring(group))
+      eq(next(w:db().farm or {}), nil, "nothing on the Board")
+    end
+  end
+end)
+
+test("lockboxes: its coin can land just after the box's window closed", function()
+  local w = rogue()
+  w:fire("MAIL_SHOW")
+  open(w, LOCKBOX)
+  loot(w, { { n = 0, guid = BOX } })
+  w:fire("LOOT_CLOSED")
+  w:pay(250)
+  eq(w:events("loot")[1].o, "lockbox")
+end)
+
+test("lockboxes: gold taken from a mail while a box is open is still the mail's", function()
+  local w = rogue()
+  w.inbox[1] = { sender = "Somebody", subject = "Gold", money = 400, items = {} }
+  w:fire("MAIL_SHOW")
+  open(w, LOCKBOX)
+  loot(w, { { n = 0, guid = BOX } })
+  w.hooks.TakeInboxMoney(1)
+  w:pay(400)
+  w:pay(250)
+  eq(w:events("mail")[1].d, 400)
+  eq({ w:events("loot")[1].d, w:events("loot")[1].o }, { 250, "lockbox" })
+end)
+
+test("pockets: a mouseover cast is tied to the mob under the mouse when it was sent", function()
+  local w = rogue()
+  w.units.mouseover = { guid = MOB, name = "Defias Pillager", dead = false }
+  w:fire("UNIT_SPELLCAST_SENT", "player", "Defias Pillager", "cast", PICK_POCKET)
+  w.units.mouseover = { guid = OTHER, name = "Defias Thug", dead = false }
+  cast(w, PICK_POCKET)
+  loot(w, { { n = 0, guid = MOB }, { id = LINEN, n = 1, guid = MOB } })
+  w:pay(7)
+  w:add(LINEN, 1)
+  eq(w:events("loot")[1].o, "pickpocket")
+  eq(origin(w, LINEN), "pickpocket")
+  eq(next(w:db().mobs), nil, "no kill")
+end)
+
+test("pockets: the mob the mouse moved on to is not the one the cast was on", function()
+  local w = rogue()
+  w.class = "WARRIOR"
+  w:char().class = "WARRIOR" -- not a rogue: only the cast can say pickpocket
+  w.units.mouseover = { guid = MOB, name = "Defias Pillager", dead = false }
+  w:fire("UNIT_SPELLCAST_SENT", "player", "Defias Pillager", "cast", PICK_POCKET)
+  w.units.mouseover = { guid = OTHER, name = "Defias Thug", dead = false }
+  cast(w, PICK_POCKET)
+  eq(coinOf(w, OTHER), "mob")
+end)
