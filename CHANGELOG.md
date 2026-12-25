@@ -1,6 +1,13 @@
 # Coffer
 
 ## Changes
+### Changes in 1.3.1
+- Gold you loot, or get for a sale, in the first seconds after a quest turn-in counts under what it came from. It used to count as quest gold, even once the quest's own reward had arrived
+- Something you buy from a vendor right after a quest turn-in is saved as bought, with what it cost. It used to count as a quest item that cost nothing, so selling it later showed too much profit
+- Gold from a lockbox you open with the mailbox or the Auction House open counts under Lockboxes. It used to count as mail or other income, or in a group as Mob drops, also on the Board
+- Pick Pocket from a mouseover macro counts under Pickpocketing even if your mouse has moved to another mob by the time it lands. It could count as a mob drop and add a kill
+- What is already recorded stays where it is; click an entry in the Log to move it
+
 ### Changes in 1.3.0
 - The Board can rank your characters by All farming: herbing, mining, skinning, fishing and mob drops together, with time spent on two at once counted once. The Board opens on it until you pick an activity. It lists only your own characters for now; pick another activity to see other players. Farming from before this version counts too, but its overlaps weren't saved, so a rate can read low, down to about half if you skinned what you killed, until those days drop out after 30 days
 - What a quest costs has its own category in Spent, Quest costs, with the quest's name: the 3 silver Gnomeregan's Sparklematic 5200 takes per wash, for example. It used to count as Other
