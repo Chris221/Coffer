@@ -147,7 +147,7 @@ test("marked: the window, every tab and range", function()
     local seen = { set = {} }
     for _, who in ipairs({ "me", "all" }) do
       UI.state.who = who
-      for _, tab in ipairs({ "earned", "spent", "history" }) do
+      for _, tab in ipairs({ "summary", "history" }) do
         for _, range in ipairs({ "session", "today", "week", "all" }) do
           UI.state.tab, UI.state.range, UI.state.sessionID, UI.state.at = tab, range, nil, nil
           expandAll(UI)
@@ -165,9 +165,6 @@ test("marked: the window, every tab and range", function()
     UI.OpenSession(past, "history")
     harvest(seen)
     hoverRows(f)
-    UI.state.tab = "spent"
-    UI.Refresh()
-    harvest(seen)
     UI.OpenDates("week", 1700000000, "Best week", "records")
     harvest(seen)
     UI.state.who = "all"
@@ -182,10 +179,10 @@ test("marked: the window, every tab and range", function()
   end, nil, true)
 end)
 
-test("marked: hovers on the Earned tab", function()
+test("marked: hovers on the Summary tab", function()
   openMarked(function(o)
     local UI, f, tip = o.UI, o.f, o.tip
-    UI.state.tab, UI.state.range, UI.state.who = "earned", "today", "me"
+    UI.state.tab, UI.state.range, UI.state.who = "summary", "today", "me"
     expandAll(UI)
     UI.Refresh()
     local function find(test)
@@ -240,6 +237,17 @@ test("marked: hovers on the Earned tab", function()
     -- an activity row and a spending row
     tip.lines = {}
     hoverRows(f)
+    marked.check(tip.lines, ALLOW)
+    -- the two sections, shown and hidden, and the Cash net card
+    for _ = 1, 2 do
+      for _, key in ipairs({ "earned", "spent" }) do
+        local r = find(function(l) return l.kind == "section" and l.key == key end)
+        truthy(hover(r):find("«Click to ", 1, true), hover(r))
+        marked.check(tip.lines, ALLOW)
+        r.scripts.OnMouseUp(r)
+      end
+    end
+    truthy(hover(f.cards.net):find("«Cash in»", 1, true), hover(f.cards.net))
     marked.check(tip.lines, ALLOW)
     -- the minimap button
     local made = {}
@@ -714,7 +722,7 @@ test("marked: the empty states draw marked", function()
   tabWorld(nil, function(o)
     local UI = o.UI
     local want = {
-      { "earned", "«Nothing earned yet.»" }, { "spent", "«Nothing spent.»" }, { "history", "«No sessions yet.»" },
+      { "summary", "«Nothing earned yet.»" }, { "summary", "«Nothing spent.»" }, { "history", "«No sessions yet.»" },
     }
     for _, w in ipairs(want) do
       UI.state.who = "all"
@@ -1030,7 +1038,7 @@ local function drawAll(code)
   local function keep(list) for _, t in ipairs(list) do texts[#texts + 1] = t end end
   local function inUse(ns) eq(ns.Locale.Code(), code, "the column in use") end
 
-  -- the window: Earned, Spent and History on every range for both pickers, an open session and dates
+  -- the window: Summary and History on every range for both pickers, an open session and dates
   -- opened from Records, the hovers, the line under the cards and the minimap button
   openMarked(function(o)
     inUse(o.ns)
@@ -1038,7 +1046,7 @@ local function drawAll(code)
     local seen = { set = {} }
     for _, who in ipairs({ "me", "all" }) do
       UI.state.who = who
-      for _, tab in ipairs({ "earned", "spent", "history" }) do
+      for _, tab in ipairs({ "summary", "history" }) do
         for _, range in ipairs(RANGES) do
           UI.state.tab, UI.state.range, UI.state.sessionID, UI.state.at = tab, range, nil, nil
           expandAll(UI)
@@ -1057,6 +1065,7 @@ local function drawAll(code)
     hoverRows(f)
     UI.OpenDates("week", 1700000000, "Best week", "records")
     harvest(seen)
+    f.cards.net.scripts.OnEnter(f.cards.net)
     keep(seen)
     keep(tip.lines)
     keep({ UI.Footer(fakeView("all")) })

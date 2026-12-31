@@ -120,6 +120,40 @@ test("ui: spent lines", function()
   eq(lines[2].text, "AH deposits")
 end)
 
+test("ui: the summary lists Earned, then Spent, each with its total and its own shares", function()
+  local v = view({ row("mob", 300), row("quest", 100) }, { { cat = "repair", copper = 50 } })
+  local lines = UI.SummaryLines(v)
+  local got = {}
+  for i, l in ipairs(lines) do got[i] = { l.kind, l.key, l.copper, l.pct } end
+  eq(got, { { "section", "earned", 400 }, { "origin", "mob", 300, 75 }, { "origin", "quest", 100, 25 },
+            { "section", "spent", 50 }, { "spent", "spent:repair", 50, 100 } })
+  eq({ lines[2].frac, lines[5].frac }, { 1, 1 }, "each section's longest bar is full")
+end)
+
+test("ui: a closed section keeps its title and total; an empty one says so", function()
+  local v = view({ row("mob", 300) }, {})
+  local lines = UI.SummaryLines(v, {}, { earned = true })
+  eq(#lines, 3)
+  eq({ lines[1].text, lines[1].copper, lines[1].closed }, { "Earned", 300, true })
+  eq({ lines[2].text, lines[2].copper, lines[2].closed }, { "Spent", 0, false })
+  eq(lines[3].text, "Nothing spent.")
+end)
+
+test("ui: the Cash net tooltip adds up", function()
+  local v = view({}, { { cat = "repair", copper = 12254 } }, { cashIn = 30484, net = 18230 })
+  local sums = UI.NetTip(v)
+  eq(sums, { { "Cash in", UI.Coin(30484) }, { "Spent", "-" .. UI.Coin(12254) }, { "Cash net", "+" .. UI.Coin(18230) } })
+  eq(UI.NetTip(view())[2][2], UI.Coin(0), "no minus on nothing spent")
+end)
+
+test("ui: no activity's bar looks like the red of Spent", function()
+  local s = L.SPENT_COLOR
+  for key, c in pairs(L.colors) do
+    local apart = math.sqrt((c[1] - s[1]) ^ 2 + (c[2] - s[2]) ^ 2 + (c[3] - s[3]) ^ 2)
+    assert(apart > 0.15, key .. " is too close to Spent: " .. apart)
+  end
+end)
+
 test("ui: totals", function()
   local v = view({ row("mob", 500), row("quest", 250) }, { { cat = "repair", copper = 100 } })
   eq({ UI.Totals(v) }, { 750, 100 })
@@ -313,7 +347,7 @@ test("ui: cards from a view", function()
 end)
 
 test("ui: sub line with and without transfers", function()
-  eq(UI.SubLine(view({}, {}, { active = 6720, cashIn = 200 })), "Active 1h 52m · Cash in 2s")
+  eq(UI.SubLine(view({}, {}, { active = 6720, cashIn = 200 })), "Active 1h 52m · |cffffffffCash in 2s|r")
   local s = UI.SubLine(view({}, {}, { active = 60, cashIn = 0, transfersIn = 100, transfersOut = 0 }))
   assert(s:find("Transfers in 1s / out 0c", 1, true), s)
 end)
@@ -446,7 +480,7 @@ test("ui: unsold value joins the note, the empty-row money text and the sub line
   eq(UI.UnsoldText(lines[2]), "3 unsold ~1s 50c")
   eq(UI.UnsoldText({ unsold = 3 }), "3 unsold")
   eq(UI.SubLine(view({}, {}, { active = 60, cashIn = 0, unsoldValue = 12150 })),
-     "Active 1m · Cash in 0c · Unsold ~1g 21s 50c")
+     "Active 1m · |cffffffffCash in 0c|r · Unsold ~1g 21s 50c")
   local bl = UI.ButtonLines(v)
   eq(bl[#bl][1], "Unsold (est.)"); eq(bl[#bl][2], "~" .. UI.Coin(12150))
 end)
