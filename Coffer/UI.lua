@@ -596,7 +596,7 @@ function UI.NetTip(view)
     { L("Cash in"), UI.Coin(view.cashIn or 0) },
     { L("Spent"), (spent > 0 and "-" or "") .. UI.Coin(spent) },
     { L("Cash net"), (net > 0 and "+" or net < 0 and "-" or "") .. UI.Coin(math.abs(net)) },
-  }, L("Cash in is all the gold you received. Earned can be lower: when you sell something you bought or crafted, it counts only the profit, because what it cost you is already under Spent.")
+  }, L("Cash in is the gold you received, not counting transfers. Earned can be lower: when you sell something you bought or crafted, it counts only the profit. What it cost you counted as Spent when you paid for it.")
 end
 
 ---------------------------------------------------------------------------------------------------
