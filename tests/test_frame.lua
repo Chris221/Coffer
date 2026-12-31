@@ -24,19 +24,19 @@ test("frame: builds and shows every tab without errors", function()
     truthy(all:find("EARNED", 1, true), "earned card")
     truthy(all:find("Already owned", 1, true) or all:find("Looted", 1, true) or all:find("Vendor", 1, true)
       or all:find("Nothing earned", 1, true), "an earned row")
-    UI.state.tab = "spent"
-    UI.Refresh()
-    truthy(texts():find("Vendor purchases", 1, true), "spent row")
-    local spentRow = UI.frame.list.rows[1]
+    truthy(all:find("Vendor purchases", 1, true), "spent row on the same tab")
+    local at
+    for i, r in ipairs(UI.frame.list.rows) do if rawget(r, "line") and r.line.kind == "spent" then at = i end end
+    local spentRow = UI.frame.list.rows[at]
     eq(spentRow.line.hasItems, true)
     spentRow.scripts.OnMouseUp(spentRow)
-    local detail = UI.frame.list.rows[2]
+    local detail = UI.frame.list.rows[at + 1]
     eq(detail.line.kind, "spentitem")
     eq(detail.line.itemID, 159)
     truthy(detail.label:GetText():find("×5", 1, true), "item count on the detail line")
     detail.scripts.OnEnter(detail)
     spentRow.scripts.OnMouseUp(spentRow)
-    eq(rawget(UI.frame.list.rows[2], "line"), nil, "collapsed again")
+    eq(rawget(UI.frame.list.rows[at + 1], "line"), nil, "collapsed again")
     UI.state.tab = "history"
     UI.Refresh()
     local old = w:session()
@@ -48,14 +48,18 @@ test("frame: builds and shows every tab without errors", function()
     local row = f.list.rows[3]
     row.scripts.OnMouseUp(row)
     eq(UI.state.sessionID, old.id)
-    eq(UI.state.tab, "earned")
+    eq(UI.state.tab, "summary")
     eq(f.cards.earned.value:GetText(), UI.Coin(65))
     eq(f.who:IsShown(), false)
     f.runName:SetText("  Herb loop  ")
     f.saveName.scripts.OnClick()
     eq(old.name, "Herb loop")
-    f.tabBar[2].scripts.OnClick()
-    eq(f.list.rows[1].line.cat, "vendorbuy")
+    local cats = {}
+    for _, r in ipairs(f.list.rows) do
+      local l = rawget(r, "line")
+      if l and l.kind == "spent" then cats[#cats + 1] = l.cat end
+    end
+    eq(cats, { "vendorbuy" }, "the session's spending is on the same tab")
     f.back.scripts.OnClick()
     eq(UI.state.tab, "history")
     eq(UI.state.sessionID, nil)
@@ -305,10 +309,11 @@ test("frame: the tab bar uses the client's tab template", function()
     if interface then extra.GetBuildInfo = function() return "x", "1", "d", interface end end
     openWindow(extra, nil, function(o)
       eq(templates.CofferFrameTab1, want, tostring(interface))
-      eq(#o.f.tabBar, 3)
-      eq(o.f.tabBar[2].value, "spent")
+      eq(#o.f.tabBar, 2)
+      eq(o.f.tabBar[1].value, "summary")
+      eq(o.f.tabBar[2].value, "history")
       o.f.tabBar[2].scripts.OnClick()
-      eq(o.UI.state.tab, "spent")
+      eq(o.UI.state.tab, "history")
     end)
   end
 end)
@@ -324,7 +329,7 @@ test("frame: PanelTemplates select the current tab where the client has them", f
   openWindow(extra, nil, function(o)
     eq(sets[#sets][1], o.UI.frame)
     eq(sets[#sets][2], 1)
-    eq(o.UI.frame.numTabs, 3)
+    eq(o.UI.frame.numTabs, 2)
     o.f.tabBar[2].scripts.OnClick()
     eq(sets[#sets][1], o.UI.frame)
     eq(sets[#sets][2], 2)
@@ -348,8 +353,8 @@ test("frame: a registered tab shows its lines and runs their click and tooltip",
     end })
     UI.Toggle()
     local f = UI.frame
-    eq(#f.tabBar, 4)
-    f.tabBar[4].scripts.OnClick()
+    eq(#f.tabBar, 3)
+    f.tabBar[3].scripts.OnClick()
     eq(UI.state.tab, "t")
     local row = f.list.rows[1]
     eq(row.label:GetText(), "hello")
@@ -368,15 +373,67 @@ test("frame: a registered tab shows its lines and runs their click and tooltip",
   end)
 end)
 
-test("frame: an unknown saved tab opens Earned", function()
-  withFrameApi(function()
-    local w = new_world({ money = 1000 })
-    w:login()
-    w:db().ui = { tab = "wealth" }
-    load_addon(w.ns, "Coffer/Query.lua")
-    load_addon(w.ns, "Coffer/UI.lua")
-    w.ns.UI.Toggle()
-    eq(w.ns.UI.state.tab, "earned")
+test("frame: an unknown saved tab, or the old Earned and Spent, opens Summary", function()
+  for _, tab in ipairs({ "wealth", "earned", "spent" }) do
+    withFrameApi(function()
+      local w = new_world({ money = 1000 })
+      w:login()
+      w:db().ui = { tab = tab }
+      load_addon(w.ns, "Coffer/Query.lua")
+      load_addon(w.ns, "Coffer/UI.lua")
+      w.ns.UI.Toggle()
+      eq(w.ns.UI.state.tab, "summary", tab)
+      truthy(texts():find("Nothing earned yet.", 1, true), tab)
+    end)
+  end
+end)
+
+-- The first row of the list whose line passes test.
+local function rowWhere(f, test)
+  for _, r in ipairs(f.list.rows) do
+    local l = rawget(r, "line")
+    if l and test(l) then return r end
+  end
+end
+
+test("frame: a click on Earned or Spent hides its list, and that is remembered", function()
+  openWindow(nil, nil, function(o)
+    local UI, f, d = o.UI, o.f, o.w.ns.Events.db()
+    local function section(key) return rowWhere(f, function(l) return l.kind == "section" and l.key == key end) end
+    local function nothing(text) return rowWhere(f, function(l) return l.text == text end) end
+    truthy(section("earned") and section("spent"), "both sections")
+    truthy(nothing("Nothing earned yet."), "Earned is open")
+    section("earned").scripts.OnEnter(section("earned"))
+    section("earned").scripts.OnMouseUp(section("earned"))
+    eq(nothing("Nothing earned yet."), nil, "Earned is hidden")
+    truthy(nothing("Nothing spent."), "Spent stays")
+    truthy(section("earned").money:GetText(), "a hidden list still shows its total")
+    eq(d.ui.closed, { earned = true })
+    UI.OpenDates("today", o.w.api.time(), "Today", "history")
+    eq(nothing("Nothing earned yet."), nil, "kept when other dates open")
+    section("earned").scripts.OnMouseUp(section("earned"))
+    truthy(nothing("Nothing earned yet."), "shown again")
+    eq(d.ui.closed, {})
+  end)
+end)
+
+test("frame: the Cash net card says how it is worked out and still drags the window", function()
+  local moved, lines = 0, {}
+  local tip = { SetText = function(_, t) lines[#lines + 1] = t end, AddLine = function(_, t) lines[#lines + 1] = t end,
+                AddDoubleLine = function(_, a, b) lines[#lines + 1] = a .. "=" .. b end }
+  setmetatable(tip, { __index = function() return function() end end })
+  openWindow({ GameTooltip = tip }, nil, function(o)
+    local net = o.f.cards.net
+    net.scripts.OnEnter(net)
+    local all = table.concat(lines, "\n")
+    truthy(all:find("Cash in=", 1, true) and all:find("Spent=", 1, true) and all:find("Cash net=", 1, true), all)
+    o.f.StartMoving = function() moved = moved + 1 end
+    net.scripts.OnDragStart(net)
+    eq(moved, 1)
+    o.f.StopMovingOrSizing = function() moved = moved + 1 end
+    net.scripts.OnDragStop(net)
+    eq(moved, 2)
+    eq(o.w.ns.Events.db().ui.point, "CENTER", "the new place is saved")
   end)
 end)
 
@@ -406,7 +463,7 @@ test("frame: plain tab buttons never get the PanelTemplates calls", function()
       b.LockHighlight = function() lit[b.value] = true end
     end
     o.UI.Refresh()
-    eq(lit, { spent = true })
+    eq(lit, { history = true })
   end)
 end)
 
@@ -516,7 +573,7 @@ test("frame: clicking a sale opens the chooser and a pick files it elsewhere", f
     truthy(logRows(UI)[1].label:GetText():find("*", 1, true), "the marker")
     local shown = logRows(UI)[1].label:GetText()
     truthy(shown:find("*", 1, true) < shown:find("Vendor sale", 1, true), "the marker comes before the entry text")
-    UI.state.tab = "earned"
+    UI.state.tab = "summary"
     UI.Refresh()
     local found
     for _, r in ipairs(logRows(UI)) do
@@ -532,7 +589,7 @@ test("frame: clicking a sale opens the chooser and a pick files it elsewhere", f
     eq(sale.fx, nil)
     eq(sale.o, "herbing")
     eq(logRows(UI)[1].label:GetText():find("*", 1, true), nil, "the marker is gone")
-    UI.state.tab = "earned"
+    UI.state.tab = "summary"
     UI.Refresh()
     local still
     for _, r in ipairs(logRows(UI)) do
@@ -804,8 +861,8 @@ test("frame: the tab bar has AH Sales after Log", function()
     w:login()
     local UI = loadSales(w)
     UI.Toggle()
-    eq(UI.frame.tabBar[4]:GetText(), "Log")
-    eq(UI.frame.tabBar[5]:GetText(), "AH Sales")
+    eq(UI.frame.tabBar[3]:GetText(), "Log")
+    eq(UI.frame.tabBar[4]:GetText(), "AH Sales")
   end)
 end)
 
@@ -926,7 +983,7 @@ end
 test("frame: the Wealth tab draws one bar per point and its sub line", function()
   wealthWorld(function(w, UI, d)
     local f = UI.frame
-    eq(UI.frame.tabBar[6]:GetText(), "Wealth")
+    eq(UI.frame.tabBar[5]:GetText(), "Wealth")
     eq(f.list.scroll:IsShown(), false)
     local panel = f.panels.wealth
     eq(panel:IsShown(), true)
@@ -1082,7 +1139,7 @@ end)
 test("frame: other tabs bring the list back", function()
   wealthWorld(function(w, UI)
     local f = UI.frame
-    f.tabBar[4].scripts.OnClick()
+    f.tabBar[3].scripts.OnClick()
     eq(f.panels.wealth:IsShown(), false)
     eq(f.list.scroll:IsShown(), true)
     eq(UI.state.tab, "log")
@@ -1192,7 +1249,7 @@ end
 
 test("frame: the Records tab lists the records and streaks", function()
   recordsWorld(function(w, UI, d)
-    eq(UI.frame.tabBar[7]:GetText(), "Records")
+    eq(UI.frame.tabBar[6]:GetText(), "Records")
     local rows = logRows(UI)
     eq(rows[1].line.text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""), "All time · All characters")
     for _, label in ipairs({ "Records", "Best session", "Best day", "Best week", "Best gold/hour", "Most gold",
@@ -1289,7 +1346,7 @@ test("frame: clicking the best session opens it, and Back returns to Records", f
     truthy(line.click, "a click on a kept session")
     line.click(line)
     eq(UI.state.sessionID, s.id)
-    eq(UI.state.tab, "earned")
+    eq(UI.state.tab, "summary")
     UI.frame.back.scripts.OnClick()
     eq(UI.state.tab, "records")
     eq(UI.state.sessionID, nil)
@@ -1308,8 +1365,8 @@ test("frame: clicking the Records tab while a session is open closes the session
   recordsWorld(function(w, UI, d, s)
     UI.OpenSession(s.id, "history")
     eq(UI.state.sessionID, s.id)
-    eq(UI.state.tab, "earned")
-    UI.frame.tabBar[7].scripts.OnClick()
+    eq(UI.state.tab, "summary")
+    UI.frame.tabBar[6].scripts.OnClick()
     eq(UI.state.tab, "records")
     eq(UI.state.sessionID, nil)
     eq(UI.frame.back:IsShown(), false)
@@ -1424,7 +1481,7 @@ test("frame: Best day and Best week open their dates, on every tab but History a
     truthy(day.click, "a click on Best day")
     truthy(tipText(day):find("Click to open that date.", 1, true), tipText(day))
     day.click(day)
-    eq(UI.state.tab, "earned")
+    eq(UI.state.tab, "summary")
     eq(UI.state.at.range, "today")
     local v = ns.Query.View(d, { range = "today", now = UI.state.at.now })
     eq(UI.Coin(cardEarned(v)), day.right, "the date's Earned card is the record")
@@ -1432,9 +1489,9 @@ test("frame: Best day and Best week open their dates, on every tab but History a
     eq(f.back:IsShown(), true)
     eq(f.who:IsShown(), false)
     for _, b in ipairs(f.tabs) do eq(b:IsShown(), false) end
-    f.tabBar[2].scripts.OnClick()
-    eq(UI.state.tab, "spent")
-    truthy(UI.state.at, "Spent keeps the dates")
+    f.tabBar[4].scripts.OnClick()
+    eq(UI.state.tab, "sales")
+    truthy(UI.state.at, "AH Sales keeps the dates")
     eq(d.ui.tab, saved, "a tab picked while dates are open isn't saved")
     f.back.scripts.OnClick()
     eq(UI.state.tab, "records")
@@ -1447,10 +1504,10 @@ test("frame: Best day and Best week open their dates, on every tab but History a
     local v2 = ns.Query.View(d, { range = "week", now = UI.state.at.now })
     eq(UI.Coin(cardEarned(v2)), wk.right, "the week's Earned card is the record")
     UI.state.tab = "history"
-    f.tabBar[3].scripts.OnClick()
+    f.tabBar[2].scripts.OnClick()
     eq(UI.state.at, nil, "History closes the dates")
     -- Forgetting the picked character closes dates opened for it.
-    f.tabBar[7].scripts.OnClick()
+    f.tabBar[6].scripts.OnClick()
     local again = recordLine(UI, "Best day")
     again.click(again)
     truthy(UI.state.at)
@@ -1480,11 +1537,11 @@ test("frame: Most gold opens Wealth and Biggest AH sale opens AH Sales, on All t
     sale.click(sale)
     eq(UI.state.tab, "sales")
     eq(UI.state.at.range, "all")
-    -- Another tab closes the look: Earned shows the picked range, and is saved as the tab.
+    -- Another tab closes the look: Summary shows the picked range, and is saved as the tab.
     f.tabBar[1].scripts.OnClick()
-    eq(UI.state.tab, "earned")
+    eq(UI.state.tab, "summary")
     eq(UI.state.at, nil)
-    eq(d.ui.tab, "earned")
+    eq(d.ui.tab, "summary")
     eq(f.cards.earned.value:GetText(), UI.Coin(cardEarned(w.ns.Query.View(d, { range = picked }))))
   end)
 end)
@@ -1500,7 +1557,7 @@ test("frame: History, the window title and the Log follow the clock chosen in se
     UI.frame.SetTitle = function(_, text) title = text end
     row.scripts.OnMouseUp(row)
     truthy(title:find("%d+:%d%d [AP]M"), title)
-    UI.frame.tabBar[4].scripts.OnClick()
+    UI.frame.tabBar[3].scripts.OnClick()
     local first = logRows(UI)[1].label:GetText()
     truthy(first:find("%d+:%d%d [AP]M"), first)
     w.ns.clock.twelve = false
@@ -1634,7 +1691,7 @@ local ARROW = "|TInterface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up:0|t"
 test("frame: the Board tab ranks your characters", function()
   boardWorld(function(w, UI, d)
     local Board = w.ns.Board
-    eq(UI.frame.tabBar[8]:GetText(), "Board")
+    eq(UI.frame.tabBar[7]:GetText(), "Board")
     local rows = logRows(UI)
     eq(#rows, 4, "the picker, Mainy, Bob and the sharing line")
     local picker = rows[1]
@@ -1768,10 +1825,10 @@ local function drag(f, width)
   return width
 end
 
-test("frame: eight plain tabs share the window at its smallest", function()
+test("frame: seven plain tabs share the window at its smallest", function()
   boardWorld(function(w, UI)
     local f = UI.frame
-    eq(#f.tabBar, 8)
+    eq(#f.tabBar, 7)
     eq(UI.SIZE.minW, 520)
     eq(f.tabTemplated, false)
     local function rightEdge()
@@ -1780,7 +1837,7 @@ test("frame: eight plain tabs share the window at its smallest", function()
       return x
     end
     eq(drag(f, 300), UI.SIZE.minW)
-    for _, b in ipairs(f.tabBar) do eq(b:GetWidth(), 58) end
+    for _, b in ipairs(f.tabBar) do eq(b:GetWidth(), 67) end
     truthy(rightEdge() <= UI.SIZE.minW - 12, "last tab ends at " .. rightEdge())
     drag(f, 900)
     for _, b in ipairs(f.tabBar) do eq(b:GetWidth(), 90) end
@@ -1912,15 +1969,16 @@ local function reopen(f)
   for _, b in ipairs(f.tabBar) do b.model:show(b, f) end
 end
 
--- Each client, its template and the narrowest window the eight tabs need with these models: the
+-- Each client, its template and the narrowest window the seven tabs need with these models: the
 -- first tab's inset 8, the tabs and the gaps between them, 8 for the art past the last tab, a 24
--- margin. Mainline: every label is under its end caps, so 8 tabs of 72, 3 apart: 8 + 597 + 8 + 24.
--- Classic: label parts 36 36 42 36 48 36 42 36 and 40 of caps each, overlapping 16: 8 + 520 + 8 + 24.
+-- margin. Mainline: every label is under its end caps, so 7 tabs of 72, 3 apart: 8 + 522 + 8 + 24.
+-- Classic: label parts 42 42 36 48 36 42 36 and 40 of caps each, overlapping 16: 8 + 466 + 8 + 24, under
+-- the window's own least width, 520.
 local TEMPLATED = {
-  { "Retail", 120107, "PanelTabButtonTemplate", 637 }, { "Forever", 16001, "PanelTabButtonTemplate", 637 },
-  { "Era", 11509, "CharacterFrameTabButtonTemplate", 560 },
-  { "TBC", 20506, "CharacterFrameTabButtonTemplate", 560 },
-  { "Mists", 50504, "CharacterFrameTabButtonTemplate", 560 },
+  { "Retail", 120107, "PanelTabButtonTemplate", 562 }, { "Forever", 16001, "PanelTabButtonTemplate", 562 },
+  { "Era", 11509, "CharacterFrameTabButtonTemplate", 520 },
+  { "TBC", 20506, "CharacterFrameTabButtonTemplate", 520 },
+  { "Mists", 50504, "CharacterFrameTabButtonTemplate", 520 },
 }
 
 -- Every tab at its own width (its label whole) and the last one's art inside the window.
@@ -1938,7 +1996,7 @@ for _, case in ipairs(TEMPLATED) do
   test("frame: at its narrowest the window holds every tab whole (" .. case[1] .. ")", function()
     boardWorld(function(w, UI)
       local f = UI.frame
-      eq(#f.tabBar, 8)
+      eq(#f.tabBar, 7)
       eq(f.tabTemplated, true)
       eq(f.tabBar[1].model, TAB_MODELS[case[3]], "the " .. case[3])
       local width = drag(f, 300)
@@ -1956,18 +2014,23 @@ test("frame: a saved narrower window opens as wide as its tabs need, and a reset
   client.before = function(w) w:db().ui = { w = 530, h = 400 } end
   boardWorld(function(w, UI)
     local f = UI.frame
-    eq(f.calls.SetResizeBounds[1], 637)
-    eq(f:GetWidth(), 637, "the saved 530 opens at the tabs' width")
-    eq(f.cards.earned:GetWidth(), UI.CardWidth(637), "the cards laid out at that width")
-    tabsWhole(f, 637, "when opened")
+    eq(f.calls.SetResizeBounds[1], 562)
+    eq(f:GetWidth(), 562, "the saved 530 opens at the tabs' width")
+    eq(f.cards.earned:GetWidth(), UI.CardWidth(562), "the cards laid out at that width")
+    tabsWhole(f, 562, "when opened")
     f:SetSize(900, 400)
     UI.Reset()
-    eq(f:GetWidth(), 637, "a reset goes back to the default 560, held at the tabs' width")
+    eq(f:GetWidth(), 562, "a reset goes back to the default 560, held at the tabs' width")
   end, client)
 end)
 
 test("frame: the tabs are measured again when the window shows", function()
   -- The labels measure nothing when the window is built (their font not drawn yet).
+  -- An eighth tab makes them need more than the window's own least width, 520.
+  local client = templatedClient(11509)
+  client.before = function(w, UI)
+    UI.AddTab({ key = "extra", label = "Achievements", lines = function() return {} end })
+  end
   tabChar = 0
   local ok, err = pcall(boardWorld, function(w, UI)
     local f = UI.frame
@@ -1976,11 +2039,11 @@ test("frame: the tabs are measured again when the window shows", function()
     tabChar = 6
     f:Hide()
     f:Show()
-    eq(f.calls.SetResizeBounds[1], 560)
-    eq(f:GetWidth(), 560, "widened to hold them")
-    eq(f.cards.earned:GetWidth(), UI.CardWidth(560), "the cards laid out again")
-    tabsWhole(f, 560, "after the show")
-  end, templatedClient(11509))
+    eq(f.calls.SetResizeBounds[1], 602, "label parts 42 42 36 48 36 42 36 72: 8 + 562 + 8 + 24")
+    eq(f:GetWidth(), 602, "widened to hold them")
+    eq(f.cards.earned:GetWidth(), UI.CardWidth(602), "the cards laid out again")
+    tabsWhole(f, 602, "after the show")
+  end, client)
   tabChar = 6
   if not ok then error(err, 0) end
 end)
@@ -1992,8 +2055,8 @@ test("frame: a classic label wider than the template's 88 cap stays whole", func
   end
   boardWorld(function(w, UI)
     local f = UI.frame
-    eq(#f.tabBar, 9)
-    local long = f.tabBar[9]
+    eq(#f.tabBar, 8)
+    local long = f.tabBar[8]
     eq(long.model.natural(long), 144 + 40)
     local width = drag(f, 300)
     tabsWhole(f, width, "at the narrowest")
@@ -2038,7 +2101,7 @@ test("frame: clicking the Board tab while a session is open closes the session",
   boardWorld(function(w, UI)
     UI.OpenSession(w:session().id, "history")
     eq(UI.state.sessionID, w:session().id)
-    UI.frame.tabBar[8].scripts.OnClick()
+    UI.frame.tabBar[7].scripts.OnClick()
     eq(UI.state.tab, "board")
     eq(UI.state.sessionID, nil)
     eq(UI.frame.back:IsShown(), false)
@@ -2049,7 +2112,7 @@ test("frame: clicking the Board tab while dates are open closes them", function(
   boardWorld(function(w, UI)
     UI.OpenDates("today", w.api.time(), "Today", "records")
     truthy(UI.state.at, "dates opened")
-    UI.frame.tabBar[8].scripts.OnClick()
+    UI.frame.tabBar[7].scripts.OnClick()
     eq(UI.state.tab, "board")
     eq(UI.state.at, nil)
     eq(UI.frame.back:IsShown(), false)

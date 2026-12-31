@@ -378,7 +378,7 @@ end
 -- What a bucket (a session, an extraDays bucket or a daily total) earned. First its activity cells less
 -- other income and gear resold, the figure Per hour divides; then every activity cell, the Earned
 -- card's figure. Cash net is every cash cell but transfers, as View's net does. The Records tab and
--- the Earned and Spent tabs share these.
+-- the Summary tab share these.
 function Query.Earned(bucket)
   local total, all = 0, 0
   for key, chans in pairs(bucket.activity or {}) do

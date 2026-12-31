@@ -56,10 +56,11 @@ Labels.icons = {
   ["spent:questcost"] = I .. "INV_Scroll_03", ["spent:bankslot"] = I .. "INV_Box_02",
   ["spent:other"] = FALLBACK_ICON,
 }
--- Bar colour per activity ({r, g, b}); spending bars share one muted red.
+-- Bar colour per activity ({r, g, b}); spending bars share one muted red, which no activity comes near:
+-- the two lists sit on one tab.
 Labels.colors = {
   herbing = { 0.28, 0.62, 0.28 }, mining = { 0.55, 0.45, 0.35 }, skinning = { 0.62, 0.42, 0.24 },
-  fishing = { 0.24, 0.48, 0.72 }, mob = { 0.70, 0.24, 0.20 },
+  fishing = { 0.24, 0.48, 0.72 }, mob = { 0.82, 0.42, 0.10 },
   pickpocket = { 0.62, 0.30, 0.52 }, lockbox = { 0.50, 0.54, 0.62 }, container = { 0.60, 0.50, 0.25 },
   quest = { 0.85, 0.68, 0.12 }, bought = { 0.52, 0.34, 0.68 }, crafted = { 0.30, 0.55, 0.62 },
   trade = { 0.40, 0.55, 0.40 }, mail = { 0.45, 0.45, 0.60 }, loot = { 0.80, 0.62, 0.20 },
@@ -195,7 +196,7 @@ function UI.UnsoldText(row)
   return L("{n} unsold", { n = n })
 end
 
--- Earned column. One line per activity: { kind = "origin", key = origin, text, indent = 0, copper,
+-- The Earned section. One line per activity: { kind = "origin", key = origin, text, indent = 0, copper,
 -- note = "(AH 8g 10s, vendor 2g 15s) · 4 unsold" or nil, expanded, hasItems }. When the key is in
 -- `expanded`, its items follow: { kind = "item", itemID, n, text = "item:ID", indent = 1, copper }.
 -- Item names and links are left to the frame (the client may not have them cached).
@@ -246,7 +247,7 @@ function UI.Lines(view, expanded)
   return lines
 end
 
--- Spent column: { kind = "spent", cat, key = "spent:<cat>", text, indent = 0, copper, hasItems,
+-- The Spent section: { kind = "spent", cat, key = "spent:<cat>", text, indent = 0, copper, hasItems,
 -- expanded } per category. hasItems: some of its spending says what it paid for. When the key is in
 -- `expanded`, its details follow: { kind = "spentitem", itemID or label (neither: older spending
 -- with no detail), n, copper, indent = 1 }.
@@ -534,16 +535,35 @@ function UI.Bars(lines)
   return lines
 end
 
+-- The Summary tab's list: Earned and its activities, then Spent and its categories. Each section starts
+-- with { kind = "section", key = "earned" or "spent", text, copper = its card's figure, closed }; one
+-- whose key is in `closed` shows only that line. Bars and shares are each section's own.
+function UI.SummaryLines(view, expanded, closed)
+  local out = {}
+  local function section(key, text, copper, lines, empty)
+    local shut = closed ~= nil and closed[key] == true
+    out[#out + 1] = { kind = "section", key = key, text = text, copper = copper, closed = shut }
+    if shut then return end
+    if #lines == 0 then lines = { { text = empty } } end
+    for _, l in ipairs(UI.Bars(lines)) do out[#out + 1] = l end
+  end
+  local earned, spent = UI.Totals(view)
+  section("earned", L("Earned"), earned, UI.Lines(view, expanded), L("Nothing earned yet."))
+  section("spent", L("Spent"), spent, UI.SpentLines(view, expanded), L("Nothing spent."))
+  return out
+end
+
 -- The four cards along the top: earned, spent (both positive), net, per hour (nil when too short).
 function UI.Cards(view)
   local earned, spent = UI.Totals(view)
   return { earned = earned, spent = spent, net = view.net or 0, perHour = view.perHour }
 end
 
--- The dim line under the cards: active time, cash in, and transfers when there were any.
+-- The dim line under the cards: active time, cash in (white: Cash net starts from it, not from
+-- Earned), and transfers when there were any.
 function UI.SubLine(view)
   local parts = { L("Active {time}", { time = UI.Duration(view.active) }),
-                  L("Cash in {cash}", { cash = Money(view.cashIn or 0) }) }
+                  "|cffffffff" .. L("Cash in {cash}", { cash = Money(view.cashIn or 0) }) .. "|r" }
   local tin, tout = view.transfersIn or 0, view.transfersOut or 0
   if tin ~= 0 or tout ~= 0 then
     parts[#parts + 1] = L("Transfers in {tin} / out {tout}", { tin = Money(tin), tout = Money(tout) })
@@ -566,6 +586,17 @@ function UI.Coin(copper)
     if code == "\2" then return "|cffc7c7cf" .. silver .. "|r" end
     return "|cffffd700" .. gold .. "|r"
   end))
+end
+
+-- The Cash net card's tooltip: the sum as { left, right } pairs, then why Earned less Spent can differ.
+function UI.NetTip(view)
+  local _, spent = UI.Totals(view)
+  local net = view.net or 0
+  return {
+    { L("Cash in"), UI.Coin(view.cashIn or 0) },
+    { L("Spent"), (spent > 0 and "-" or "") .. UI.Coin(spent) },
+    { L("Cash net"), (net > 0 and "+" or net < 0 and "-" or "") .. UI.Coin(math.abs(net)) },
+  }, L("Cash in is all the gold you received. Earned can be lower: when you sell something you bought or crafted, it counts only the profit, because what it cost you is already under Spent.")
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -603,11 +634,10 @@ local function tabText(v)
   return v
 end
 
--- The window's tabs, left to right. The built-in three have no lines function (Refresh draws them);
+-- The window's tabs, left to right. The built-in two have no lines function (Refresh draws them);
 -- UI.AddTab appends one whose lines(ctx) returns list lines, so another file can add a tab.
 local TABS = {
-  { key = "earned", label = function() return L("Earned") end },
-  { key = "spent", label = function() return L("Spent") end },
+  { key = "summary", label = function() return L("Summary") end },
   { key = "history", label = function() return L("History") end },
 }
 
@@ -636,7 +666,7 @@ local PCT_W = 38
 local COL_GAP = 14  -- between History's columns
 
 -- who: "me", "all" or a char key; tab: the key of one of TABS
-local cur = { range = "session", who = "me", tab = "earned", expanded = {} }
+local cur = { range = "session", who = "me", tab = "summary", expanded = {} }
 UI.state = cur
 
 local function db() return ns.Events and ns.Events.db() end
@@ -647,6 +677,14 @@ local function uiSaved()
   if not d then return nil end
   d.ui = d.ui or {}
   return d.ui
+end
+
+-- Hides or shows a section of the Summary tab; saved, so it stays that way.
+local function toggleSection(key)
+  local u = uiSaved()
+  if not u then return end
+  u.closed = u.closed or {}
+  u.closed[key] = not u.closed[key] or nil
 end
 
 local function charFilter()
@@ -751,6 +789,9 @@ local function makeList(parent, name, x, y, right, bottom)
         line.menu(line, row)
       elseif line and line.kind == "history" then
         UI.OpenSession(line.id, "history")
+      elseif line and line.kind == "section" then
+        toggleSection(line.key)
+        UI.Refresh()
       elseif line and (line.kind == "origin" or line.kind == "spent") and line.hasItems then
         cur.expanded[line.key] = not cur.expanded[line.key] or nil
         UI.Refresh()
@@ -777,6 +818,14 @@ local function makeList(parent, name, x, y, right, bottom)
         tip:SetOwner(row, "ANCHOR_RIGHT")
         tip:SetText(line.tip or line.text)
         tip:AddLine(L("Click to inspect the full session."), 0.5, 0.8, 1)
+        tip:Show()
+        return
+      end
+      if line.kind == "section" then
+        local tip = _G.GameTooltip
+        tip:SetOwner(row, "ANCHOR_RIGHT")
+        tip:SetText(line.text)
+        tip:AddLine(line.closed and L("Click to show this list.") or L("Click to hide this list."), 0.5, 0.8, 1)
         tip:Show()
         return
       end
@@ -832,7 +881,7 @@ local function makeList(parent, name, x, y, right, bottom)
     return tonumber(w) or 0
   end
 
-  -- lines: from UI.Lines / SpentLines (after UI.Bars), history lines { kind = "history", text, cols }
+  -- lines: from UI.SummaryLines, history lines { kind = "history", text, cols }
   -- under a { kind = "header", text, cols }: each column as wide as its widest text,
   -- generic rows { kind = "row", text, icon, right, click, tip, sub (indented, small font) } from a
   -- registered tab, or { text } only for an empty list.
@@ -878,10 +927,14 @@ local function makeList(parent, name, x, y, right, bottom)
         icon = itemIcon
       elseif kind == "row" then
         icon = line.icon
+      elseif kind == "section" then
+        text = text .. (line.closed and "  |cff999999+|r" or "  |cff999999-|r")
       end
       r:SetValue(bar and (line.frac or 0) or 0)
       if bar then
         r.bg:SetColorTexture(0.10, 0.09, 0.07, 0.75)
+      elseif kind == "section" then
+        r.bg:SetColorTexture(1, 0.82, 0, 0.12)
       elseif kind == "history" or kind == "row" then
         stripe = stripe + 1
         r.bg:SetColorTexture(1, 1, 1, stripe % 2 == 1 and 0.05 or 0)
@@ -925,7 +978,9 @@ local function makeList(parent, name, x, y, right, bottom)
         ncols = math.max(ncols, #line.cols)
         r.label:SetPoint("RIGHT", cols[1], "LEFT", -COL_GAP, 0)
       end
-      if kind == nil or kind == "detail" or kind == "header" then r.label:SetTextColor(0.6, 0.6, 0.6) else r.label:SetTextColor(1, 1, 1) end
+      if kind == nil or kind == "detail" or kind == "header" then r.label:SetTextColor(0.6, 0.6, 0.6)
+      elseif kind == "section" then r.label:SetTextColor(1, 0.82, 0)
+      else r.label:SetTextColor(1, 1, 1) end
       r.label:SetText(text)
       r:Show()
     end
@@ -1045,19 +1100,19 @@ local function makeCard(parent, key, label, x, y, w, h)
   return c
 end
 
--- Opens a past session on the Earned tab; Back returns to the tab it was opened from.
+-- Opens a past session on the Summary tab; Back returns to the tab it was opened from.
 function UI.OpenSession(id, from)
-  cur.sessionID, cur.at, cur.tab, cur.expanded, cur.logLimit, cur.from = id, nil, "earned", {}, nil, from
+  cur.sessionID, cur.at, cur.tab, cur.expanded, cur.logLimit, cur.from = id, nil, "summary", {}, nil, from
   UI.frame.list.scroll:SetVerticalScroll(0)
   UI.Refresh()
 end
 
--- Opens dates on the Earned tab, the way a session opens: range "today" (one date) or "week" (the
+-- Opens dates on the Summary tab, the way a session opens: range "today" (one date) or "week" (the
 -- seven dates) ending at `now` (the last date's end), titled `label`. Every tab but History and
 -- Records shows those dates; Back returns to the tab it was opened from.
 function UI.OpenDates(range, now, label, from)
   cur.sessionID, cur.at = nil, { range = range, now = now, label = label }
-  cur.tab, cur.expanded, cur.logLimit, cur.from = "earned", {}, nil, from
+  cur.tab, cur.expanded, cur.logLimit, cur.from = "summary", {}, nil, from
   UI.frame.list.scroll:SetVerticalScroll(0)
   UI.Refresh()
 end
@@ -1376,10 +1431,11 @@ local function build()
   f:EnableMouse(true)
   f:RegisterForDrag("LeftButton")
   f:SetScript("OnDragStart", f.StartMoving)
-  f:SetScript("OnDragStop", function(self)
-    self:StopMovingOrSizing()
-    saveFrame(self)
-  end)
+  local function drop()
+    f:StopMovingOrSizing()
+    saveFrame(f)
+  end
+  f:SetScript("OnDragStop", drop)
   setTitle(f, "Coffer")
   placeFrame(f)
   table.insert(_G.UISpecialFrames, "CofferFrame")
@@ -1466,6 +1522,23 @@ local function build()
   for _, c in ipairs({ { "earned", L("EARNED") }, { "spent", L("SPENT") }, { "net", L("CASH NET") }, { "perHour", L("PER HOUR") } }) do
     f.cards[c[1]] = makeCard(body, c[1], c[2], 0, -58, 1, 46)
   end
+  -- Hover Cash net for its sum. A frame that takes the mouse keeps the drag too, so pass it on.
+  local net = f.cards.net
+  net:EnableMouse(true)
+  net:RegisterForDrag("LeftButton")
+  net:SetScript("OnDragStart", function() f:StartMoving() end)
+  net:SetScript("OnDragStop", drop)
+  net:SetScript("OnEnter", function(self)
+    if not f.view then return end
+    local tip = _G.GameTooltip
+    local sums, why = UI.NetTip(f.view)
+    tip:SetOwner(self, "ANCHOR_BOTTOM")
+    tip:SetText(L("Cash net"))
+    for _, l in ipairs(sums) do tip:AddDoubleLine(l[1], l[2], 0.8, 0.8, 0.8, 1, 1, 1) end
+    tip:AddLine(why, 0.7, 0.7, 0.7, true)
+    tip:Show()
+  end)
+  net:SetScript("OnLeave", function() _G.GameTooltip:Hide() end)
   f.sub = body:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   f.sub:SetPoint("TOPLEFT", 14, -110)
   f.sub:SetPoint("RIGHT", -14, 0)
@@ -1561,7 +1634,7 @@ function UI.Refresh()
   if not d then return end
   if settingsAvailable() then f.gear:Show() else f.gear:Hide() end
   local char = charFilter()
-  if not tabIndex(cur.tab) then cur.tab = "earned" end  -- a saved tab no tab has
+  if not tabIndex(cur.tab) then cur.tab = "summary" end  -- a saved tab no tab has (Earned and Spent)
   local run = d.sessions[cur.sessionID]
   local def = TABS[tabIndex(cur.tab)]
   -- Dates opened from Records, else a tab spanning all time (Records), else the range picked.
@@ -1613,6 +1686,7 @@ function UI.Refresh()
   f.who:SetText(whoLabel(cur.who))
   f.who:SetWidth(f.whoW or 160)
 
+  f.view = v
   local c = UI.Cards(v)
   setCard(f.cards.earned, UI.Coin(c.earned))
   setCard(f.cards.spent, UI.Coin(c.spent), 1, 0.6, 0.55)
@@ -1658,9 +1732,6 @@ function UI.Refresh()
   if def.lines then
     lines = def.lines(ctx)
     if #lines == 0 then lines = { { text = tabText(def.empty) or "" } } end
-  elseif cur.tab == "spent" then
-    lines = UI.Bars(UI.SpentLines(v, cur.expanded))
-    if #lines == 0 then lines = { { text = L("Nothing spent.") } } end
   elseif cur.tab == "history" then
     lines = {}
     for _, s in ipairs(ns.Query.Sessions(d, char, PAST, range, now)) do
@@ -1670,8 +1741,7 @@ function UI.Refresh()
     end
     if #lines == 0 then lines = { { text = L("No sessions yet.") } } else table.insert(lines, 1, UI.HistoryHeader()) end
   else
-    lines = UI.Bars(UI.Lines(v, cur.expanded))
-    if #lines == 0 then lines = { { text = L("Nothing earned yet.") } } end
+    lines = UI.SummaryLines(v, cur.expanded, d.ui and d.ui.closed)
   end
   f.list:Show(lines)
 end
@@ -1695,7 +1765,7 @@ end
 -- /coffer reset ui: the saved table is already cleared; put the window back.
 function UI.Reset()
   cur.sessionID, cur.at = nil, nil
-  cur.range, cur.who, cur.tab, cur.expanded = "session", "me", "earned", {}
+  cur.range, cur.who, cur.tab, cur.expanded = "session", "me", "summary", {}
   if UI.frame then
     local maxW, maxH = screenSize()
     UI.frame:SetSize(UI.FitSize(nil, nil, maxW, maxH, minWidth(UI.frame)))
