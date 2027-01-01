@@ -1,6 +1,12 @@
 # Coffer
 
 ## Changes
+### Changes in 1.4.0
+- Earned and Spent share one tab, Summary: what you earned, then what you spent, each with its own total, bars and shares. Click either title to hide its list; Coffer remembers it
+- Hover Cash net to see how it is worked out, and why Earned minus Spent can come out lower. Cash in stands out in the line under the cards
+- Hover an activity to see where its gold came from, one line each with the amounts lined up, and what is still unsold. It used to be one long sentence
+- Mob drops has an orange bar. It was red, which now only means spending
+
 ### Changes in 1.3.1
 - Gold you loot, or get for a sale, in the first seconds after a quest turn-in counts under what it came from. It used to count as quest gold, even once the quest's own reward had arrived
 - Something you buy from a vendor right after a quest turn-in is saved as bought, with what it cost. It used to count as a quest item that cost nothing, so selling it later showed too much profit
