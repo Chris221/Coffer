@@ -149,11 +149,12 @@ end
 E.Say = say
 
 -- Print a probe line and keep it in CofferDB.probe (newest last, capped) for reading after logout.
--- quiet: keep it without printing (a line for every pickup would flood the chat).
+-- quiet: keep it without printing (a line for every pickup would flood the chat). After
+-- /coffer probe quiet (CofferDB.probeQuiet) no line is printed.
 local function probe(text, quiet)
   if not state.probe then return end
-  if not quiet then say(PREFIX .. " " .. text) end
   local d = db()
+  if not quiet and not (d and d.probeQuiet) then say(PREFIX .. " " .. text) end
   if d then
     d.probe = d.probe or {}
     d.probe[#d.probe + 1] = (ask(E.api.date, "%m/%d %H:%M:%S ") or "") .. text
@@ -164,9 +165,15 @@ end
 E.probe = probe
 
 -- The probe has come on (switched on, or back on at a login or reload): say so once, and save which
--- character and client the lines after it come from.
-local function probeOn()
-  say(L("Coffer probe: on"))
+-- character and client the lines after it come from. back: at a login or reload, where a quiet probe
+-- says nothing.
+local function probeOn(back)
+  local d = db()
+  if not (d and d.probeQuiet) then
+    say(L("Coffer probe: on"))
+  elseif not back then
+    say(L("Coffer probe: on, saved but not shown in chat"))
+  end
   local interface = tonumber((select(4, ask(E.api.GetBuildInfo))))
   probe(string.format("on: %s (%s)", state.charKey or "?", ns.Report.Client(interface)), true)
 end
@@ -1283,7 +1290,7 @@ function handlers.PLAYER_ENTERING_WORLD(isInitialLogin, isReloadingUi)
   state.charKey = key
   if state.probeAnnounce then
     state.probeAnnounce = nil
-    probeOn()
+    probeOn(true)
   end
   d.chars[key] = d.chars[key] or {}
   local char = d.chars[key]
@@ -1650,8 +1657,14 @@ function commands.probe(rest)
     for i = math.max(1, #lines - 29), #lines do say(lines[i]) end
     return
   end
-  state.probe = not state.probe
   local d = db()
+  if rest == "quiet" then
+    -- Switches the probe on without its lines in chat; said again, they are shown again.
+    if d then d.probeQuiet = not (state.probe and d.probeQuiet) or nil end
+    state.probe = true
+  else
+    state.probe = not state.probe
+  end
   if d then d.probeOn = state.probe end
   if state.probe then probeOn() else say(L("Coffer probe: off")) end
   ns.Bags.ProbeContainers("probe on") -- the login one came before the probe could be on
@@ -1678,7 +1691,7 @@ local function helpLines()
     "  " .. L("{cmd} - show or hide the minimap button", { cmd = "/coffer minimap" }),
     "  " .. L("{cmd} - open Coffer's settings (also {others})", { cmd = "/coffer settings", others = "options, config" }),
     "  " .. L("{cmd} - report something Coffer got wrong (needs Snag)", { cmd = "/coffer bug" }),
-    "  " .. L("{cmd} - debug output for loot and money events (stays on until turned off)", { cmd = "/coffer probe [dump]" }),
+    "  " .. L("{cmd} - debug output for loot and money events (stays on until turned off)", { cmd = "/coffer probe [quiet, dump]" }),
     BOARD_HELP[1], BOARD_HELP[2], BOARD_HELP[3],
     "  " .. L("{cmd} - this list", { cmd = "/coffer help" }),
   }

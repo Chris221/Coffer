@@ -11,7 +11,7 @@ local LEFT_OUT = {
   -- What the player named a session.
   "CofferDB.sessions.<number>.name",
   -- Free text: chat and log lines, labels in the player's language, item names from mail.
-  "CofferDB.probe", "CofferDB.probeOn",
+  "CofferDB.probe", "CofferDB.probeOn", "CofferDB.probeQuiet",
   "CofferDB.sessions.<number>.startLabel",
   "CofferDB.sales.<number>.nm", "CofferDB.events.<number>.nm",
   "CofferDB.chars.<character>.tally.listed.<number>.name",

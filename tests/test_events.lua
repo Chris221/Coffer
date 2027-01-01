@@ -3546,6 +3546,35 @@ test("probe: switched off, it saves off and stays off at the next login", functi
   eq(#alt:db().probe, count, "nothing saved")
 end)
 
+test("probe: quiet keeps saving without a word in chat, across a login, until it is said again", function()
+  local QUIET = "Coffer probe: on, saved but not shown in chat"
+  local w = probeWorld()
+  w:login()
+  w.ns.Events.Slash("probe quiet")
+  eq({ w.ns.state.probe, w:db().probeOn, w:db().probeQuiet }, { true, true, true }, "it switches the probe on too")
+  eq(w.printed, { QUIET }, "said once, and nothing else")
+  w.ns.Events.probe("hush")
+  eq(#w.printed, 1)
+  truthy(probeHas(w, "hush"), "still saved")
+  -- The next login says nothing at all.
+  local alt = probeWorld(w:db(), "Bob")
+  alt:login()
+  eq(alt.ns.state.probe, true)
+  eq(alt.printed, {})
+  truthy(probeHas(alt, "on: Bob-Realm (forever)"), "the on line is saved")
+  truthy(probeHas(alt, "world: Bob-Realm login true"), "and so are the others")
+  -- Off and on again keeps it quiet.
+  alt.ns.Events.Slash("probe")
+  alt.ns.Events.Slash("probe")
+  eq(alt.printed, { "Coffer probe: off", QUIET })
+  -- Said again while quiet, the lines come back and the probe stays on.
+  alt.ns.Events.Slash("probe quiet")
+  eq({ alt.ns.state.probe, alt:db().probeOn, alt:db().probeQuiet }, { true, true, nil })
+  eq(alt.printed[3], "Coffer probe: on")
+  alt.ns.Events.probe("aloud")
+  truthy(alt.printed[#alt.printed]:find("aloud", 1, true), "printed again")
+end)
+
 test("probe: each saved line starts with the date and the time", function()
   local w = new_world()
   w.api.date = function(fmt) if fmt == "%m/%d %H:%M:%S " then return "12/19 15:20:01 " end end

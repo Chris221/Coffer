@@ -10,7 +10,7 @@ Junction `Coffer/` into each client's AddOns folder (`_retail_`, `_classic_`, `_
 
 The junction points at this checkout, so whichever branch is checked out is what the game loads.
 
-`/coffer probe` prints what Coffer sees for each loot and money event, and keeps the latest lines in `CofferDB.probe` (`/coffer probe dump` prints them). Use it to work out why gold landed under the wrong activity.
+`/coffer probe` prints what Coffer sees for each loot and money event, and keeps the latest lines in `CofferDB.probe` (`/coffer probe dump` prints them). `/coffer probe quiet` keeps saving the lines without printing them; said again, they are printed again. Use it to work out why gold landed under the wrong activity.
 
 ## Tests
 
