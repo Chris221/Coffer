@@ -45,7 +45,17 @@ test("ui: spent and channel labels", function()
   eq(L.Channel("weird"), "weird")
 end)
 
-test("ui: collapsed origin row with channels inline", function()
+-- An activity's tooltip rows as plain text: "left|right", "left" alone, or "" for a gap.
+local function tipRows(line)
+  local out = {}
+  for i, r in ipairs(UI.OriginTip(line)) do
+    local text = (r[1] or "") .. (r[2] and "|" .. r[2] or "")
+    out[i] = (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+  end
+  return out
+end
+
+test("ui: collapsed origin row, its tooltip one row per channel", function()
   local v = view({ row("herbing", 102500, {
     channels = { { ch = "ah", copper = 81000 }, { ch = "vendor", copper = 21500 } },
     items = { { itemID = 765, n = 12, copper = 102500 } } }) })
@@ -55,7 +65,7 @@ test("ui: collapsed origin row with channels inline", function()
   eq(lines[1].text, "Herbing")
   eq(lines[1].indent, 0)
   eq(lines[1].copper, 102500)
-  eq(lines[1].note, "(AH 8g 10s, vendor 2g 15s)")
+  eq(tipRows(lines[1]), { "AH|8g 10s", "Vendor|2g 15s" })
   eq(lines[1].key, "herbing")
   eq(lines[1].expanded, false)
 end)
@@ -88,7 +98,7 @@ test("ui: estimated and tallied rows of one activity merge into one line", funct
   eq(lines[1].key, "herbing")
   eq(lines[1].text, "Herbing (some est.)")
   eq(lines[1].copper, 700)
-  eq(lines[1].note, "(AH 6s 20c, vendor 80c) · 5 unsold")
+  eq(tipRows(lines[1]), { "AH|6s 20c", "Vendor|80c", "", "5 unsold" })
   eq(lines[1].expanded, true)
   eq({ lines[2].itemID, lines[2].n, lines[2].copper }, { 765, 3, 620 })
   eq({ lines[3].itemID, lines[3].n, lines[3].copper }, { 785, 1, 80 })
@@ -102,14 +112,14 @@ test("ui: items you already had read Already owned, never (est.)", function()
   eq(lines[1].text, "Already owned")
 end)
 
-test("ui: unsold count sits in the note, incl. a row with only unsold stock", function()
+test("ui: unsold count sits in the tooltip, incl. a row with only unsold stock", function()
   local v = view({ row("mob", 500, { unsold = 3 }), row("herbing", 0, { est = true, unsold = 7 }) })
   local lines = UI.Lines(v)
   eq(lines[1].text, "Mob drops")
-  eq(lines[1].note, "3 unsold")
+  eq(tipRows(lines[1]), { "3 unsold" }, "no gap above it without channels")
   eq(lines[2].text, "Herbing (est.)")
   eq(lines[2].copper, 0)
-  eq(lines[2].note, "7 unsold")
+  eq(tipRows(lines[2]), { "7 unsold" })
 end)
 
 test("ui: spent lines", function()
@@ -137,6 +147,19 @@ test("ui: a closed section keeps its title and total; an empty one says so", fun
   eq({ lines[1].text, lines[1].copper, lines[1].closed }, { "Earned", 300, true })
   eq({ lines[2].text, lines[2].copper, lines[2].closed }, { "Spent", 0, false })
   eq(lines[3].text, "Nothing spent.")
+end)
+
+test("ui: a tooltip row starts with a capital in every alphabet", function()
+  eq(UI.Capital("vendor"), "Vendor"); eq(UI.Capital("AH"), "AH"); eq(UI.Capital(""), "")
+  eq(UI.Capital("échange"), "Échange"); eq(UI.Capital("торговец"), "Торговец")
+  eq(UI.Capital("аукцион"), "Аукцион"); eq(UI.Capital("почта"), "Почта")
+  eq(UI.Capital("商人"), "商人"); eq(UI.Capital("상인"), "상인")
+end)
+
+test("ui: a loss in a tooltip row keeps its sign, and nothing unpriced is said without prices", function()
+  eq(tipRows({ channels = { { ch = "ah", copper = -332 } }, unsold = 2, unpriced = 2, unsoldValue = 0 }),
+     { "AH|-3s 32c", "", "2 unsold" })
+  eq(UI.OriginTip({}), {})
 end)
 
 test("ui: the Cash net tooltip adds up", function()
@@ -294,10 +317,9 @@ test("ui: coin and reward channels, other income, never a dash", function()
     row("income", 107, { channels = { { ch = "mail", copper = 77 }, { ch = "ahdeposit", copper = 30 } } }),
   })
   local lines = UI.Lines(v)
-  eq(lines[1].note, "(vendor 4g 50s, coin 1g 99s 99c)")
+  eq(tipRows(lines[1]), { "Vendor|4g 50s", "Coin|1g 99s 99c" })
   eq(lines[2].text, "Other income")
-  truthy(not lines[2].note:find("-", 1, true), "no dash: " .. lines[2].note)
-  for _, l in ipairs(lines) do truthy(not (l.note or ""):find("%(%- ") and not (l.note or ""):find(", %- "), "no - channel") end
+  eq(tipRows(lines[2]), { "Mail|77c", "Deposits back|30c" })
 end)
 
 test("ui: gear label", function()
@@ -469,13 +491,13 @@ test("load: saved minimap position survives InitDB", function()
   eq(ns.InitDB({ minimap = { minimapPos = 42 } }).minimap.minimapPos, 42)
 end)
 
-test("ui: unsold value joins the note, the empty-row money text and the sub line", function()
+test("ui: unsold value joins the tooltip, the empty-row money text and the sub line", function()
   local r = row("herbing", 500, { unsold = 4 }); r.unsoldValue = 12000; r.unpriced = 0
   local z = row("mob", 0, { unsold = 3 }); z.unsoldValue = 150; z.unpriced = 1
   local v = view({ r, z }, {}, { unsoldValue = 12150 })
   local lines = UI.Lines(v)
-  eq(lines[1].note, "4 unsold ~1g 20s")
-  eq(lines[2].note, "3 unsold ~1s 50c (1 unpriced)")
+  eq(tipRows(lines[1]), { "4 unsold|~1g 20s" })
+  eq(tipRows(lines[2]), { "3 unsold|~1s 50c", "1 unpriced" })
   eq(lines[2].unsoldValue, 150)
   eq(UI.UnsoldText(lines[2]), "3 unsold ~1s 50c")
   eq(UI.UnsoldText({ unsold = 3 }), "3 unsold")

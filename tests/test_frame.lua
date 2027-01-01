@@ -437,6 +437,26 @@ test("frame: the Cash net card says how it is worked out and still drags the win
   end)
 end)
 
+test("frame: hovering an activity lists where its gold came from, one row each", function()
+  local lines = {}
+  local function add(_, t) lines[#lines + 1] = (t:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
+  local tip = { SetText = add, AddLine = add, AddDoubleLine = function(_, a, b) add(nil, a .. "=" .. b) end }
+  setmetatable(tip, { __index = function() return function() end end })
+  openWindow({ GameTooltip = tip }, nil, function(o)
+    local row = o.f.list.rows[1]
+    row.line = { kind = "origin", key = "mob", text = "Mob drops", copper = 471897, pct = 55, hasItems = true,
+                 channels = { { ch = "vendor", copper = 191372 }, { ch = "coin", copper = 135246 } },
+                 unsold = 140, unsoldValue = 90138, unpriced = 17 }
+    row.scripts.OnEnter(row)
+    eq(lines, { "Mob drops", "47g 18s 97c  (55% of earned)", " ", "Vendor=19g 13s 72c", "Coin=13g 52s 46c", " ",
+                "140 unsold=~9g 01s 38c", "17 unpriced", " ", "Click to show the items." })
+    lines = {}
+    row.line = { kind = "origin", key = "mob", text = "Mob drops", copper = 5, pct = 1, hasItems = true }
+    row.scripts.OnEnter(row)
+    eq(lines, { "Mob drops", "5c  (1% of earned)", "Click to show the items." }, "no gaps with nothing between them")
+  end)
+end)
+
 test("frame: the clamp includes the tabs where the client can", function()
   local insets
   local gf = S.GLOBALS.CreateFrame

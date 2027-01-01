@@ -197,7 +197,7 @@ function UI.UnsoldText(row)
 end
 
 -- The Earned section. One line per activity: { kind = "origin", key = origin, text, indent = 0, copper,
--- note = "(AH 8g 10s, vendor 2g 15s) · 4 unsold" or nil, expanded, hasItems }. When the key is in
+-- channels = { { ch, copper } }, unsold, unsoldValue, unpriced, expanded, hasItems }. When the key is in
 -- `expanded`, its items follow: { kind = "item", itemID, n, text = "item:ID", indent = 1, copper }.
 -- Item names and links are left to the frame (the client may not have them cached).
 function UI.Lines(view, expanded)
@@ -214,25 +214,10 @@ function UI.Lines(view, expanded)
         text = L("{origin} (est.)", { origin = text })
       end
     end
-    local parts = {}
-    for _, c in ipairs(row.channels) do
-      -- "-" is a record with no channel (older saved data): never shown.
-      if c.ch ~= "-" then
-        parts[#parts + 1] = L("{channel} {money}", { channel = Labels.Channel(c.ch), money = Money(c.copper) })
-      end
-    end
-    local note = #parts > 0 and L("({text})", { text = table.concat(parts, L(", ")) }) or nil
-    if row.unsold > 0 then
-      local u = UI.UnsoldText(row)
-      if row.unpriced > 0 and (row.unsoldValue or 0) > 0 then
-        u = L("{unsold} ({n} unpriced)", { unsold = u, n = row.unpriced })
-      end
-      note = (note and note .. L(" · ") or "") .. u
-    end
     local open = expanded[key] == true
     lines[#lines + 1] = { kind = "origin", key = key, text = text, indent = 0, copper = row.copper,
-                          note = note, expanded = open, hasItems = #row.items > 0,
-                          unsold = row.unsold, unsoldValue = row.unsoldValue }
+                          channels = row.channels, expanded = open, hasItems = #row.items > 0,
+                          unsold = row.unsold, unsoldValue = row.unsoldValue, unpriced = row.unpriced }
     if open then
       for _, it in ipairs(row.items) do
         lines[#lines + 1] = { kind = "item", itemID = it.itemID, n = it.n, text = "item:" .. it.itemID,
@@ -588,6 +573,37 @@ function UI.Coin(copper)
   end))
 end
 
+-- Text with a capital first letter, for a channel's name at the start of a row. string.upper only
+-- knows ASCII, so the accented Latin and Cyrillic letters the translations use are shifted by hand;
+-- a script without capitals is left as it is.
+function UI.Capital(text)
+  local a, b = text:byte(1, 2)
+  if not a then return text end
+  if a >= 97 and a <= 122 then return string.char(a - 32) .. text:sub(2) end
+  if not b then return text end
+  if a == 0xC3 and b >= 0xA0 and b <= 0xBE and b ~= 0xB7 then return "\195" .. string.char(b - 32) .. text:sub(3) end
+  if a == 0xD0 and b >= 0xB0 and b <= 0xBF then return "\208" .. string.char(b - 32) .. text:sub(3) end
+  if a == 0xD1 and b >= 0x80 and b <= 0x8F then return "\208" .. string.char(b + 32) .. text:sub(3) end
+  return text
+end
+
+-- An activity's tooltip under its total, as { left, right } rows: where the gold came in, a gap ({}),
+-- then what is still unsold with its value, and how much of that has no price.
+function UI.OriginTip(line)
+  local rows = {}
+  for _, c in ipairs(line.channels or {}) do
+    -- "-" is a record with no channel (older saved data): never shown.
+    if c.ch ~= "-" then rows[#rows + 1] = { UI.Capital(Labels.Channel(c.ch)), UI.Coin(c.copper) } end
+  end
+  if (line.unsold or 0) > 0 then
+    if #rows > 0 then rows[#rows + 1] = {} end
+    local priced = (line.unsoldValue or 0) > 0
+    rows[#rows + 1] = { L("{n} unsold", { n = line.unsold }), priced and "~" .. UI.Coin(line.unsoldValue) or nil }
+    if priced and (line.unpriced or 0) > 0 then rows[#rows + 1] = { L("{n} unpriced", { n = line.unpriced }) } end
+  end
+  return rows
+end
+
 -- The Cash net card's tooltip: the sum as { left, right } pairs, then why Earned less Spent can differ.
 function UI.NetTip(view)
   local _, spent = UI.Totals(view)
@@ -853,8 +869,17 @@ local function makeList(parent, name, x, y, right, bottom)
           end
           tip:AddLine(UI.Coin(line.copper) .. "  |cffaaaaaa" .. share .. "|r", 1, 1, 1)
         end
-        if line.note then tip:AddLine(line.note, 0.7, 0.7, 0.7, true) end
+        local rows = line.kind == "origin" and UI.OriginTip(line) or {}
+        if #rows > 0 then tip:AddLine(" ") end
+        for _, l in ipairs(rows) do
+          if l[2] then
+            tip:AddDoubleLine(l[1], l[2], 0.8, 0.8, 0.8, 1, 1, 1)
+          else
+            tip:AddLine(l[1] or " ", 0.6, 0.6, 0.6)
+          end
+        end
         if line.hasItems then
+          if #rows > 0 then tip:AddLine(" ") end
           tip:AddLine(line.expanded and L("Click to hide the items.") or L("Click to show the items."), 0.5, 0.8, 1)
         end
       end
