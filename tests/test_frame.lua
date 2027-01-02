@@ -576,7 +576,7 @@ test("frame: clicking a sale opens the chooser and a pick files it elsewhere", f
     local row = logRows(UI)[1]
     row.scripts.OnMouseUp(row)
     truthy(UI.FixMenu:IsShown(), "chooser open")
-    eq(shownButtons(UI), 14)
+    eq(shownButtons(UI), 15)
     local own = pickButton(UI, "(Coffer's)")
     for _, b in ipairs(UI.FixMenu.buttons) do
       if b ~= own then truthy(b:GetText() ~= own:GetText():gsub(" %(Coffer's%)", ""), "differs") end
@@ -586,7 +586,7 @@ test("frame: clicking a sale opens the chooser and a pick files it elsewhere", f
       if b:IsShown() and b:GetText():find("|cffffd100", 1, true) then gold = gold + 1 end
     end
     eq(gold, 1, "only the current choice is gold")
-    truthy(UI.FixMenu.buttons[14]:GetText():find("(Coffer's)", 1, true), UI.FixMenu.buttons[14]:GetText())
+    truthy(UI.FixMenu.buttons[15]:GetText():find("(Coffer's)", 1, true), UI.FixMenu.buttons[15]:GetText())
     pickButton(UI, "Quests").scripts.OnClick()
     eq(sale.o, "quest")
     eq(UI.FixMenu:IsShown(), false)

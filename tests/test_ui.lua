@@ -22,6 +22,17 @@ local function row(origin, copper, opts)
            channels = opts.channels or {}, items = opts.items or {} }
 end
 
+test("ui: Battlegrounds has a label, an icon and a colour, and the Log can move to it", function()
+  eq(L.Origin("battleground"), "Battlegrounds")
+  truthy(L.icons.battleground, "icon")
+  truthy(L.colors.battleground, "colour")
+  local there = false
+  local ns = load_addon({}, "Coffer/Core.lua")
+  load_addon(ns, "Coffer/Log.lua")
+  for _, a in ipairs(ns.Log.ACTIVITIES) do there = there or a == "battleground" end
+  truthy(there, "in the Log's list")
+end)
+
 test("ui: origin labels incl. estimated and Flipping", function()
   eq(L.Origin("herbing"), "Herbing")
   eq(L.Origin("mob"), "Mob drops")

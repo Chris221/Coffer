@@ -94,6 +94,8 @@ function Origin.FromLoot(info)
   if fresh and SPELL_ORIGIN[info.spell] then return SPELL_ORIGIN[info.spell], false end
   if info.pocket then return "pickpocket", false end
   if info.guidKind == "Creature" then return "mob", false end
+  -- A player's corpse: only a battleground lets one be looted (Remove Insignia).
+  if info.guidKind == "Corpse" then return "battleground", false end
   if info.guidKind == "Item" then return Origin.Opened(info.opened), false end
   if fresh and info.spell == "lock" and (info.guidKind == "GameObject" or info.guidKind == nil) then return "lockbox", false end
   if info.guidKind == "GameObject" then return "container", false end

@@ -14,6 +14,11 @@ test("origin: stale spell is ignored", function()
   eq(O.FromLoot({ guidKind = "Creature", spell = "skin", spellAge = 0.8 }), "mob")
 end)
 
+test("origin: a player's corpse is a battleground, for coin and for any item", function()
+  eq({ O.FromLoot({ guidKind = "Corpse" }) }, { "battleground", false })
+  eq({ O.FromLoot({ guidKind = "Corpse", itemClass = 7, itemSubClass = 9 }) }, { "battleground", false })
+end)
+
 test("origin: GameObject with no spell is container", function()
   eq(O.FromLoot({ guidKind = "GameObject" }), "container")
 end)

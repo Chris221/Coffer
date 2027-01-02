@@ -409,6 +409,24 @@ test("events: attaching and detaching mail items is not a pickup", function()
   eq(w:char().tally.bags[765], { { o = "herbing", n = 3, s = w:session().id, c = "Mainy-Realm", z = 1448 } })
 end)
 
+-- Chris's probe, 2027-01-02: cast 22027 Remove Insignia, then a window of coin with guid=Corpse.
+test("events: what Remove Insignia takes off a player counts under Battlegrounds", function()
+  local w = new_world({ money = 0, client = "forever" })
+  w:login()
+  w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 22027)
+  loot(w, { { n = 0, guid = "Corpse-0-1-2-3-4-5" }, { id = 2589, n = 2, guid = "Corpse-0-1-2-3-4-5" } })
+  w:pay(40)
+  w:add(2589, 2)
+  w:fire("LOOT_CLOSED")
+  local coin = w:events("loot")[1]
+  eq({ coin.d, coin.o, coin.est, coin.z }, { 40, "battleground" })
+  eq(w:session().activity.battleground.coin[0], { 40, 0 })
+  local e = w:char().tally.bags[2589][1]
+  eq({ e.o, e.n, e.est, e.loot }, { "battleground", 2 })
+  eq(next(w:db().farm or {}), nil, "no time on the farming clock")
+  eq(next(w:db().mobs), nil, "and no mob's drop")
+end)
+
 test("events: quest reward item is quest", function()
   local w = new_world({ money = 0 })
   w:login()
