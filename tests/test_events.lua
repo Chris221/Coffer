@@ -595,6 +595,98 @@ test("events: crafted item within 1s of an own tradeskill cast", function()
   eq(w:char().tally.bags[4470][1].o, "crafted")
 end)
 
+-- A craft the client knows as a recipe (Forever), its materials bought at 35c: cast now, the rest is up
+-- to the test. Chris's save, 2027-01-02: one campfire kit in twelve landed too late and was "unknown".
+local KIT, MAT, RECIPE = 13057, 4470, 1229737
+local function craftWorld()
+  local w = new_world({ money = 1000, client = "forever" })
+  w.api.C_TradeSkillUI = { GetRecipeInfo = function(id) if id == RECIPE then return { recipeID = id } end end }
+  w:login()
+  settle(w)
+  w.merchant[1] = { id = MAT, price = 70, stack = 2 }
+  w:fire("MERCHANT_SHOW")
+  w:buy(1)
+  w:fire("MERCHANT_CLOSED")
+  w:wait(20)
+  return w
+end
+local function cast(w, id) w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", id) end
+
+test("events: a crafted item that lands late is still crafted, at what its materials cost", function()
+  local w = craftWorld()
+  cast(w, RECIPE)
+  w:wait(1.6)
+  w:remove(MAT, 1, false)
+  w:add(KIT, 1)
+  local e = w:char().tally.bags[KIT][1]
+  eq({ e.o, e.mc, e.est, e.mp }, { "crafted", 35 })
+  eq(w:char().tally.bags[MAT][1].n, 1)
+end)
+
+test("events: a crafted item that lands late with the auction house open is still crafted", function()
+  local w = craftWorld()
+  w:fire("AUCTION_HOUSE_SHOW")
+  cast(w, RECIPE)
+  w:wait(1.6)
+  w:remove(MAT, 1, false)
+  w:add(KIT, 1)
+  eq(w:char().tally.bags[KIT][1].o, "crafted")
+  eq(w:char().tally.bags[KIT][1].mc, 35)
+end)
+
+test("events: an item that lands long after a craft is not its product", function()
+  local w = craftWorld()
+  cast(w, RECIPE)
+  w:wait(6)
+  w:add(KIT, 1)
+  eq(w:char().tally.bags[KIT][1].o, "unknown")
+end)
+
+test("events: once a craft gave its item, a later arrival is not its product", function()
+  local w = craftWorld()
+  cast(w, RECIPE)
+  w:wait(0.4)
+  w:remove(MAT, 1, false)
+  w:add(KIT, 1)
+  w:wait(1.5)
+  w:add(4313, 1)
+  eq(w:char().tally.bags[KIT][1].o, "crafted")
+  eq(w:char().tally.bags[4313][1].o, "unknown")
+end)
+
+test("events: a spell that is no recipe makes no late product", function()
+  local w = craftWorld()
+  w:fire("TRADE_SKILL_SHOW")
+  cast(w, 774)
+  w:wait(1.6)
+  w:add(KIT, 1)
+  eq(w:char().tally.bags[KIT][1].o, "unknown")
+end)
+
+test("events: something bought just after a craft is bought, not its late product", function()
+  local w = craftWorld()
+  w:fire("AUCTION_HOUSE_SHOW")
+  cast(w, RECIPE)
+  w:wait(1.2)
+  w.hooks.ConfirmCommoditiesPurchase(KIT, 1)
+  w:pay(-500)
+  w:wait(0.3)
+  w:add(KIT, 1)
+  eq(w:char().tally.bags[KIT][1].o, "bought")
+  eq(w:char().tally.bags[KIT][1].cost, 500)
+end)
+
+test("events: an item taken off a mail just after a craft is not its late product", function()
+  local w = craftWorld()
+  w:fire("MAIL_SHOW")
+  cast(w, RECIPE)
+  w:wait(1.6)
+  w.inbox[1] = { sender = "Guildie", subject = "For you", items = { { id = KIT, n = 1 } } }
+  w.hooks.TakeInboxItem(1, 1)
+  w:add(KIT, 1)
+  eq(w:char().tally.bags[KIT][1].o, "mail")
+end)
+
 test("events: trade with a stranger", function()
   local w = new_world({ money = 0 })
   w:login()

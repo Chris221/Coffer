@@ -11,6 +11,7 @@ Bags.LATE_WINDOW = 180 -- s: the same for an item nothing else explains (a group
 Bags.BACK_WINDOW = 5   -- s: a vendor buyback clicked -> its item in the bags
 Bags.WIN_WINDOW = 10   -- s: an item in the bags -> its roll reported as won
 Bags.CAST_WINDOW = 1   -- s: own tradeskill cast or container use -> bag increase
+Bags.CRAFT_LATE = 5    -- s: own recipe cast -> its item, when nothing else explains it (a slow server)
 Bags.SPEND_WINDOW = 2  -- s: AH spend -> bag increase
 Bags.TAKE_WINDOW = 3   -- s: inbox take (of an item that can't be read) / finished trade -> bag increase
 Bags.MAIL_WINDOW = 30  -- s: inbox take -> that item in the bags (many mails taken at once land one by one)
@@ -675,12 +676,38 @@ local function lootFor(st, itemID, t)
   return nil
 end
 
+-- Whether an increase of this item is what a craft made that lands late, over CAST_WINDOW after the cast: the
+-- cast was a recipe and has given nothing yet, and nothing else explains the item.
+function Bags.LateCraft(char, itemID, t)
+  local E = ns.Events
+  local st = E.state
+  if not (st.craftSure and st.craftAt and t - st.craftAt <= Bags.CRAFT_LATE) then return false end
+  if st.craftGot and st.craftGot ~= t then return false end
+  if st.openedAt and st.openedAt >= st.craftAt then return false end
+  for _, e in ipairs(st.lateLoot) do
+    if e.id == itemID and e.n > 0 then return false end
+  end
+  for _, b in ipairs(st.backs) do
+    if b.id == itemID and b.n > 0 then return false end
+  end
+  if st.acceptAt and t - st.acceptAt <= Bags.TAKE_WINDOW then return false end
+  local kind = E.contextKind()
+  if kind == "merchant" then return not st.buys[itemID] end
+  if kind == "auction" then
+    local b = st.ahBuy
+    return not (char.lots and char.lots[itemID] or st.cancels and st.cancels[itemID] or b and b.id == itemID
+      or st.lastSpend and t - st.lastSpend.at <= Bags.SPEND_WINDOW)
+  end
+  return kind == "none" or kind == "loot" or kind == "tradeskill"
+end
+
 -- Whether an increase of this item is what the craft under way made: from the window of an item broken down, or
--- just after an own tradeskill cast.
-local function made(st, itemID, t)
+-- just after an own tradeskill cast (or a while after: LateCraft).
+local function made(st, itemID, t, char)
   local p = lootFor(st, itemID, t)
   if p then return p.broke ~= nil end
-  return not Bags.Breaking(t) and st.craftAt ~= nil and t - st.craftAt <= Bags.CAST_WINDOW
+  if Bags.Breaking(t) or st.craftAt == nil then return false end
+  return t - st.craftAt <= Bags.CAST_WINDOW or Bags.LateCraft(char, itemID, t)
 end
 
 -- Loot remembered for LATE_WINDOW (state.lateLoot): what each loot window held and has not reached
@@ -932,7 +959,11 @@ function Bags.Pickup(char, itemID, n, won)
   end
   -- 2. Own tradeskill cast or a container opened from the bags, just now. A craft's product carries
   -- the cost of the materials it used (Bags.CraftUse), or waits for them (mp).
-  if made(st, itemID, t) then
+  if made(st, itemID, t, char) then
+    if st.probe and st.craftAt and t - st.craftAt > Bags.CAST_WINDOW and not Bags.Breaking(t) then
+      E.probe(string.format("late craft: item %d x%d, %.1f s after its cast", itemID, n, t - st.craftAt))
+    end
+    st.craftGot = t
     -- This update brought several products: their shares were worked out together (Bags.Update).
     local share = st.craftShares and st.craftShares[itemID]
     if share then
@@ -1087,12 +1118,14 @@ function Bags.Update(char)
     local st = E.state
     local increases = Bags.Increases(char.bagCounts, bags)
     local t = E.now()
-    if Bags.Breaking(t) or (st.craftAt and t - st.craftAt <= Bags.CAST_WINDOW) then
+    local late = false
+    for id in pairs(increases) do late = late or made(st, id, t, char) end
+    if late or Bags.Breaking(t) or (st.craftAt and t - st.craftAt <= Bags.CAST_WINDOW) then
       -- Several kinds of item from one craft (mass milling, a bonus item) share its cost, with any
       -- product of it still waiting for its materials.
       local products = {}
       for id, n in pairs(increases) do
-        if made(st, id, t) then products[#products + 1] = { id = id, n = n } end
+        if made(st, id, t, char) then products[#products + 1] = { id = id, n = n } end
       end
       table.sort(products, function(a, b) return a.id < b.id end)
       st.craftShares = Bags.CraftUse(char, Bags.Decreases(char.bagCounts, bags), Bags.Busy(), products)

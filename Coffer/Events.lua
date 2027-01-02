@@ -89,6 +89,8 @@ local state = {
   recipient = nil, cod = nil, sendMoney = nil,
   tradePartner = nil, tradeSnap = nil, tradeDoneAt = nil,
   craftAt = nil,
+  craftSure = nil,    -- that cast is known to be a recipe, so its item may land late (Bags.LateCraft)
+  craftGot = nil,     -- when that cast's item landed
   openedAt = nil, openedID = nil, -- the last item opened from the bags
   openedNoted = nil,  -- its line in CofferDB.picks is written
   openedSeen = nil,   -- its loot window has come
@@ -1479,11 +1481,14 @@ function handlers.UNIT_SPELLCAST_SUCCEEDED(unit, _, spellID)
     state.lastSpell = { kind = kind, at = now() }
   else
     local tsu = E.api.C_TradeSkillUI
-    local recipe = tsu and type(ask(tsu.GetRecipeInfo, spellID)) == "table"
+    local known = tsu and tsu.GetRecipeInfo
+    local recipe = known and type((ask(known, spellID))) == "table" -- its own brackets: it may return nothing
     if kind or state.context.tradeskill or recipe then
       local char = charData()
       if char then ns.Bags.CraftSettle(char) end
-      state.craftAt = now()
+      state.craftAt, state.craftGot = now(), nil
+      -- A client that can't say what is a recipe: the open tradeskill window has to do.
+      state.craftSure = not kind and (recipe or not known) or false
       state.craft = ns.Craft.New(now())
       state.broke = kind and { at = now() } or nil
     end
