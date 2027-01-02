@@ -84,6 +84,7 @@ add("Fishing", "Angeln", "Pêche", "Pesca", "Pesca", "Pesca", "Рыбная ло
 add("Mob drops", "Beute von Gegnern", "Butin des monstres", "Botín de enemigos", "Saque de inimigos", "Bottino dai nemici", "Добыча с противников", "몬스터 전리품", "怪物掉落", "怪物掉落")
 add("Pickpocketing", "Taschendiebstahl", "Vol à la tire", "Carterismo", "Furto de carteiras", "Borseggio", "Обшаривание карманов", "훔치기", "偷窃", "偷竊")
 add("Lockboxes", "Schließkassetten", "Coffrets verrouillés", "Arcones", "Cofres", "Scrigni", "Сейфы", "금고", "上锁的箱子", "上鎖的箱子")
+add("Battlegrounds", "Schlachtfelder", "Champs de bataille", "Campos de batalla", "Campos de batalha", "Campi di battaglia", "Поля боя", "전장", "战场", "戰場")
 add("Chests & containers", "Truhen & Behälter", "Coffres et conteneurs", "Cofres y contenedores", "Baús e recipientes", "Forzieri e contenitori", "Сундуки и контейнеры", "상자 및 보관함", "宝箱和容器", "寶箱和容器")
 add("Quests", "Quests", "Quêtes", "Misiones", "Missões", "Missioni", "Задания", "퀘스트", "任务", "任務")
 add("Flipping", "Wiederverkauf", "Revente", "Reventa", "Revenda", "Rivendita", "Перепродажа", "되팔기", "倒卖", "倒賣")
