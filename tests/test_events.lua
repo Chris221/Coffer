@@ -333,6 +333,149 @@ test("events: AH buy collected from a buyer mail is bought", function()
   eq(w:char().tally.bags[2318][1].cost, 403 / 4)
 end)
 
+-- Purchases waiting in the mailbox: { item, count, copper paid }, one mail each.
+local function wonWorld(won, client)
+  local w = new_world({ money = 100000, client = client or "forever" })
+  w:login()
+  settle(w)
+  w:fire("AUCTION_HOUSE_SHOW")
+  for i, b in ipairs(won) do
+    w.hooks.StartCommoditiesPurchase(b[1], b[2])
+    w:fire("COMMODITY_PRICE_UPDATED", b[3] / b[2], b[3])
+    w.hooks.ConfirmCommoditiesPurchase(b[1], b[2])
+    w:pay(-b[3])
+    w.inbox[i] = { sender = "Auction House", subject = "Auction won", items = { { id = b[1], n = b[2] } },
+      invoice = { type = "buyer", name = "x", bid = b[3], deposit = 0, cut = 0, count = b[2] } }
+  end
+  w:fire("AUCTION_HOUSE_CLOSED")
+  w:fire("MAIL_SHOW")
+  return w
+end
+local function costs(w, id)
+  local out = {}
+  for _, e in ipairs(w:char().tally.bags[id] or {}) do out[#out + 1] = { e.o, e.n, e.cost } end
+  return out
+end
+
+-- Chris's save, 2027-01-01: 47 stones bought at 239.8c were stored at 1587.7c, the crates' price.
+test("events: purchases taken from the mail together each keep their own price", function()
+  local w = wonWorld({ { 2318, 10, 15877 }, { 765, 47, 11271 } })
+  w.hooks.TakeInboxItem(2, 1)
+  w.hooks.TakeInboxItem(1, 1)
+  w:add(765, 47, false)
+  w:add(2318, 10)
+  eq(costs(w, 765), { { "bought", 47, 11271 / 47 } })
+  eq(costs(w, 2318), { { "bought", 10, 1587.7 } })
+  eq(w:char().lots, {})
+end)
+
+test("events: two purchases of one item taken together are split at their own prices", function()
+  local w = wonWorld({ { 765, 172, 1597 }, { 765, 199, 1328 } })
+  w.hooks.TakeInboxItem(1, 1)
+  w.hooks.TakeInboxItem(2, 1)
+  w:add(765, 100)
+  w:add(765, 271)
+  eq(costs(w, 765), { { "bought", 172, 1597 / 172 }, { "bought", 199, 1328 / 199 } })
+end)
+
+test("events: a purchase that lands long after it was taken still carries its cost", function()
+  local w = wonWorld({ { 765, 37, 5180 } })
+  w.hooks.TakeInboxItem(1, 1)
+  w:wait(8)
+  w:add(765, 37)
+  w:fire("MAIL_CLOSED")
+  eq(costs(w, 765), { { "bought", 37, 140 } })
+  eq(w:char().lots, {})
+end)
+
+test("events: a purchase that lands after the mailbox closed still carries its cost", function()
+  local w = wonWorld({ { 765, 37, 5180 } })
+  w.hooks.TakeInboxItem(1, 1)
+  w:fire("MAIL_CLOSED")
+  w:wait(2)
+  w:add(765, 37)
+  eq(costs(w, 765), { { "bought", 37, 140 } })
+end)
+
+test("events: a purchase that lands at the mailbox with no take seen gets its recorded price", function()
+  local w = wonWorld({ { 765, 37, 5180 } })
+  w:add(765, 37)
+  w:fire("MAIL_CLOSED")
+  eq(costs(w, 765), { { "bought", 37, 140 } })
+end)
+
+test("events: detaching a mail item leaves a waiting purchase of it alone", function()
+  local w = new_world({ money = 100000, client = "forever" })
+  w:login()
+  w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", "cast", 2366)
+  loot(w, { { id = 765, n = 5, guid = "GameObject-0-1-2-3-4-5" } })
+  w:add(765, 5)
+  w:fire("LOOT_CLOSED")
+  settle(w)
+  w.ns.Bags.AddLot(w:char(), 765, 37, 5180, w.api.time())
+  w:fire("MAIL_SHOW")
+  w:remove(765, 5) -- attached
+  w:add(765, 5)    -- and taken back off
+  eq(w:char().tally.bags[765][1].o, "herbing")
+  eq(w:char().lots[765][1].n, 37)
+end)
+
+test("events: an alt's mail taken with a purchase keeps each item's own story", function()
+  local w = wonWorld({ { 765, 10, 500 } })
+  w.inbox[2] = { sender = "Guildie", subject = "For you", items = { { id = 2318, n = 4 } } }
+  w.hooks.TakeInboxItem(2, 1)
+  w.hooks.TakeInboxItem(1, 1)
+  w:add(2318, 4, false)
+  w:add(765, 10)
+  eq(costs(w, 2318), { { "mail", 4 } })
+  eq(costs(w, 765), { { "bought", 10, 50 } })
+end)
+
+test("events: opening a whole mail at once places every item in it", function()
+  local w = wonWorld({ { 765, 10, 500 } })
+  w.inbox[2] = { sender = "Guildie", subject = "For you", items = { { id = 2318, n = 4 }, { id = 2592, n = 2 } } }
+  w.hooks.AutoLootMailItem(2)
+  w.hooks.AutoLootMailItem(1)
+  w:add(2318, 4, false)
+  w:add(2592, 2, false)
+  w:add(765, 10)
+  eq(costs(w, 2318), { { "mail", 4 } })
+  eq(costs(w, 2592), { { "mail", 2 } })
+  eq(costs(w, 765), { { "bought", 10, 50 } })
+end)
+
+test("events: a second click on the same mail item is not a second take", function()
+  local w = wonWorld({ { 765, 10, 500 }, { 765, 10, 900 } })
+  w.hooks.TakeInboxItem(1, 1)
+  w.hooks.TakeInboxItem(1, 1)
+  w.hooks.TakeInboxItem(2, 1)
+  w:add(765, 10)
+  w:add(765, 10)
+  eq(costs(w, 765), { { "bought", 10, 50 }, { "bought", 10, 90 } })
+end)
+
+-- Open All takes each from the first place once the mail before it is gone, which can be before its item lands.
+test("events: two identical mails taken from the same place are two takes", function()
+  local w = new_world({ money = 1000, client = "forever" })
+  w:login()
+  settle(w)
+  w.inbox[1] = { sender = "Guildie", subject = "For you", items = { { id = 765, n = 20 } } }
+  w:fire("MAIL_SHOW")
+  w.hooks.TakeInboxItem(1, 1)
+  w.hooks.TakeInboxItem(1, 1)
+  w:add(765, 20)
+  w:add(765, 20)
+  eq(costs(w, 765), { { "mail", 40 } })
+end)
+
+test("events: with no item readable in the mail, the last take still explains what lands", function()
+  local w = wonWorld({ { 765, 10, 500 } })
+  w.api.GetInboxItem = nil
+  w.hooks.TakeInboxItem(1, 1)
+  w:add(765, 10)
+  eq(costs(w, 765), { { "bought", 10, 50 } })
+end)
+
 test("events: expired auction mail puts items back from listed", function()
   local w = new_world({ money = 1000 })
   w:login()
