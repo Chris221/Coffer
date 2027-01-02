@@ -90,6 +90,7 @@ local state = {
   tradePartner = nil, tradeSnap = nil, tradeDoneAt = nil,
   craftAt = nil,
   craftSure = nil,    -- that cast is known to be a recipe, so its item may land late (Bags.LateCraft)
+  craftMakes = nil,   -- the item that recipe makes, when the client says
   craftGot = nil,     -- when that cast's item landed
   openedAt = nil, openedID = nil, -- the last item opened from the bags
   openedNoted = nil,  -- its line in CofferDB.picks is written
@@ -1448,13 +1449,20 @@ function handlers.UNIT_SPELLCAST_SENT(unit, _, _, spellID)
   if unit == "player" and plain(spellID) == PICK_POCKET then state.pickSent = castOn() end
 end
 
+-- The item a spell makes as a recipe, else false; nil when the client can't be asked. GetRecipeInfo is no help:
+-- on Forever it answers for every spell, Claw too. Only what GetRecipeSchematic says it makes tells them apart.
+local function recipeMakes(spellID)
+  local tsu = E.api.C_TradeSkillUI
+  if not (tsu and tsu.GetRecipeSchematic) then return nil end
+  local recipe = ask(tsu.GetRecipeSchematic, spellID, false)
+  local item = type(recipe) == "table" and tonumber(plain(recipe.outputItemID)) or 0
+  return item > 0 and item or false
+end
+
 -- Whether the probe keeps a cast: one that gathers, opens, breaks down or crafts. A fight's spells would push
 -- everything else out of the log; the loot line names the last cast, whatever it was.
-local function worthProbing(spellID, kind)
-  if kind or spellID == PICK_POCKET or state.context.tradeskill then return true end
-  local tsu = E.api.C_TradeSkillUI
-  local recipe = tsu and ask(tsu.GetRecipeInfo, spellID)
-  return type(recipe) == "table"
+local function worthProbing(spellID, kind, makes)
+  return kind or makes or spellID == PICK_POCKET or state.context.tradeskill
 end
 
 function handlers.UNIT_SPELLCAST_SUCCEEDED(unit, _, spellID)
@@ -1473,22 +1481,20 @@ function handlers.UNIT_SPELLCAST_SUCCEEDED(unit, _, spellID)
     state.lastPick = { id = spellID, at = now(), on = sent or castOn() }
     if sent then state.pickSent = nil end
   end
+  local makes = recipeMakes(spellID)
   -- Saved, not printed: herb after herb would bury the chat.
-  if state.probe and worthProbing(spellID, kind) then
+  if state.probe and worthProbing(spellID, kind, makes) then
     probe(string.format("cast %d %s -> %s", spellID, name or "?", kind or "-"), true)
   end
   if kind and kind ~= "break" then
     state.lastSpell = { kind = kind, at = now() }
   else
-    local tsu = E.api.C_TradeSkillUI
-    local known = tsu and tsu.GetRecipeInfo
-    local recipe = known and type((ask(known, spellID))) == "table" -- its own brackets: it may return nothing
-    if kind or state.context.tradeskill or recipe then
+    if kind or state.context.tradeskill or makes then
       local char = charData()
       if char then ns.Bags.CraftSettle(char) end
       state.craftAt, state.craftGot = now(), nil
-      -- A client that can't say what is a recipe: the open tradeskill window has to do.
-      state.craftSure = not kind and (recipe or not known) or false
+      -- A client that can't say what is a recipe (nil): the open tradeskill window has to do.
+      state.craftSure, state.craftMakes = not kind and makes ~= false, makes or nil
       state.craft = ns.Craft.New(now())
       state.broke = kind and { at = now() } or nil
     end
