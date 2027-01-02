@@ -677,12 +677,14 @@ local function lootFor(st, itemID, t)
 end
 
 -- Whether an increase of this item is what a craft made that lands late, over CAST_WINDOW after the cast: the
--- cast was a recipe and has given nothing yet, and nothing else explains the item.
+-- cast was a recipe and has given nothing yet, this is what it makes (when the client says), and nothing else
+-- explains the item.
 function Bags.LateCraft(char, itemID, t)
   local E = ns.Events
   local st = E.state
   if not (st.craftSure and st.craftAt and t - st.craftAt <= Bags.CRAFT_LATE) then return false end
   if st.craftGot and st.craftGot ~= t then return false end
+  if st.craftMakes and st.craftMakes ~= itemID then return false end
   if st.openedAt and st.openedAt >= st.craftAt then return false end
   for _, e in ipairs(st.lateLoot) do
     if e.id == itemID and e.n > 0 then return false end

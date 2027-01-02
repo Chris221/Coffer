@@ -6,6 +6,14 @@ local function intD(list)
   end
 end
 
+-- As Forever answers (2027-01-02, saved in game): a table for any spell, Claw too, and an output only for a recipe.
+local function recipes(makes)
+  return {
+    GetRecipeInfo = function(id) return { recipeID = id, craftable = true, learned = false } end,
+    GetRecipeSchematic = function(id) return { recipeID = id, recipeType = 1, outputItemID = makes[id], reagentSlotSchematics = {} } end,
+  }
+end
+
 -- Loot window with the given slots, then close it.
 local function loot(w, slots)
   w.loot = slots
@@ -600,7 +608,7 @@ end)
 local KIT, MAT, RECIPE = 13057, 4470, 1229737
 local function craftWorld()
   local w = new_world({ money = 1000, client = "forever" })
-  w.api.C_TradeSkillUI = { GetRecipeInfo = function(id) if id == RECIPE then return { recipeID = id } end end }
+  w.api.C_TradeSkillUI = recipes({ [RECIPE] = KIT })
   w:login()
   settle(w)
   w.merchant[1] = { id = MAT, price = 70, stack = 2 }
@@ -661,6 +669,54 @@ test("events: a spell that is no recipe makes no late product", function()
   w:wait(1.6)
   w:add(KIT, 1)
   eq(w:char().tally.bags[KIT][1].o, "unknown")
+end)
+
+-- An Arathi Basin mark that came with a Feral Charge was saved as crafted.
+test("events: an item that comes with an ordinary spell is not crafted", function()
+  local w = craftWorld()
+  w.api.C_TradeSkillUI = recipes({ [RECIPE] = KIT, [414924] = 0 }) -- no item, however the client says it
+  cast(w, 5201)
+  cast(w, 414924)
+  w:wait(0.3)
+  w:add(KIT, 1)
+  local e = w:char().tally.bags[KIT][1]
+  eq({ e.o, e.est, e.mp, e.mc }, { "unknown", true })
+end)
+
+test("events: a fight right after a craft doesn't lose its late item", function()
+  local w = craftWorld()
+  cast(w, RECIPE)
+  w:wait(0.8)
+  cast(w, 5201)
+  w:wait(0.8)
+  w:remove(MAT, 1, false)
+  w:add(KIT, 1)
+  eq(w:char().tally.bags[KIT][1].o, "crafted")
+  eq(w:char().tally.bags[KIT][1].mc, 35)
+end)
+
+test("events: another item that lands late after a craft is not its product", function()
+  local w = craftWorld()
+  cast(w, RECIPE)
+  w:wait(1.6)
+  w:add(4313, 1)
+  eq(w:char().tally.bags[4313][1].o, "unknown")
+  w:add(KIT, 1)
+  eq(w:char().tally.bags[KIT][1].o, "crafted", "and the product still counts")
+end)
+
+test("events: without a way to ask what a recipe makes, the open tradeskill window says it is a craft", function()
+  local w = craftWorld()
+  w.api.C_TradeSkillUI = { GetRecipeInfo = function(id) return { recipeID = id } end }
+  cast(w, RECIPE)
+  w:wait(0.3)
+  w:add(4313, 1)
+  eq(w:char().tally.bags[4313][1].o, "unknown", "window closed")
+  w:fire("TRADE_SKILL_SHOW")
+  cast(w, RECIPE)
+  w:wait(1.6)
+  w:add(KIT, 1)
+  eq(w:char().tally.bags[KIT][1].o, "crafted", "window open, landed late")
 end)
 
 test("events: something bought just after a craft is bought, not its late product", function()
@@ -2105,7 +2161,7 @@ end)
 
 test("events: probe leaves out casts that earn nothing, but the loot line still names one", function()
   local w = new_world({ money = 0, client = "forever" })
-  w.api.C_TradeSkillUI = { GetRecipeInfo = function(id) return id == 1229737 and { recipeID = id } or nil end }
+  w.api.C_TradeSkillUI = recipes({ [1229737] = 13057 })
   w:login(); w.ns.state.probe = true
   local function cast(id) w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", nil, id) end
   local function casts()
