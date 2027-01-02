@@ -15,7 +15,7 @@ local L = ns.L
 local PREFIX = "|cffffd100Coffer probe:|r"
 -- Lines the probe keeps in CofferDB.probe, oldest dropped first. Raise it for a long in-game test,
 -- and put it back before a release.
-local PROBE_CAP = 300
+local PROBE_CAP = 3000 -- lines kept: some hours of play, so a whole session can be read after it
 local QUEST_WINDOW = 3     -- s: the Complete Quest click or QUEST_TURNED_IN -> money / items
 local TAXI_WINDOW = 3      -- s: TakeTaxiNode -> the flight's money (the map closes before it lands)
 local TOKEN_ARMED = 60     -- s: a WoW Token buy dialog at a known price -> the player's Accept and the gold taken
@@ -1446,6 +1446,15 @@ function handlers.UNIT_SPELLCAST_SENT(unit, _, _, spellID)
   if unit == "player" and plain(spellID) == PICK_POCKET then state.pickSent = castOn() end
 end
 
+-- Whether the probe keeps a cast: one that gathers, opens, breaks down or crafts. A fight's spells would push
+-- everything else out of the log; the loot line names the last cast, whatever it was.
+local function worthProbing(spellID, kind)
+  if kind or spellID == PICK_POCKET or state.context.tradeskill then return true end
+  local tsu = E.api.C_TradeSkillUI
+  local recipe = tsu and ask(tsu.GetRecipeInfo, spellID)
+  return type(recipe) == "table"
+end
+
 function handlers.UNIT_SPELLCAST_SUCCEEDED(unit, _, spellID)
   if unit ~= "player" then return end
   spellID = plain(spellID)
@@ -1462,8 +1471,10 @@ function handlers.UNIT_SPELLCAST_SUCCEEDED(unit, _, spellID)
     state.lastPick = { id = spellID, at = now(), on = sent or castOn() }
     if sent then state.pickSent = nil end
   end
-  -- Saved, not printed: a fight casts spell after spell, and a mob run would bury the chat.
-  probe(string.format("cast %d %s -> %s", spellID, name or "?", kind or "-"), true)
+  -- Saved, not printed: herb after herb would bury the chat.
+  if state.probe and worthProbing(spellID, kind) then
+    probe(string.format("cast %d %s -> %s", spellID, name or "?", kind or "-"), true)
+  end
   if kind and kind ~= "break" then
     state.lastSpell = { kind = kind, at = now() }
   else

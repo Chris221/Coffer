@@ -1996,19 +1996,41 @@ test("events: listings posted without a price add nothing to the sale line", fun
   eq(w.ns.Events.SaleNote(SOLD:format("Silverleaf")), nil)
 end)
 
-test("events: probe names every cast and the loot line shows the last one", function()
+test("events: probe names a gathering cast and the loot line shows the last one", function()
   local w = new_world({ money = 0 })
-  w.api.C_Spell = { GetSpellName = function(id) return id == 366252 and "Herbalism" or nil end }
+  w.api.C_Spell = { GetSpellName = function(id) return id == 2366 and "Herbalism" or nil end }
   local printed = {}
   w.api.DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) printed[#printed + 1] = m end }
   w:login(); w.ns.state.probe = true
-  w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", nil, 366252)
-  for _, m in ipairs(printed) do truthy(not m:find("cast 366252", 1, true), "a cast is saved, not printed: " .. m) end
+  w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", nil, 2366)
+  for _, m in ipairs(printed) do truthy(not m:find("cast 2366", 1, true), "a cast is saved, not printed: " .. m) end
   w.loot = { { id = 765, n = 1, guid = "GameObject-0-1" } }
   w:fire("LOOT_READY", false)
   local p = w:db().probe
-  truthy(p[#p - 1]:find("cast 366252 Herbalism", 1, true), "cast line")
-  truthy(p[#p]:find("cast=366252 Herbalism", 1, true), "loot line names the last cast")
+  truthy(p[#p - 1]:find("cast 2366 Herbalism", 1, true), "cast line")
+  truthy(p[#p]:find("cast=2366 Herbalism", 1, true), "loot line names the last cast")
+end)
+
+test("events: probe leaves out casts that earn nothing, but the loot line still names one", function()
+  local w = new_world({ money = 0, client = "forever" })
+  w.api.C_TradeSkillUI = { GetRecipeInfo = function(id) return id == 1229737 and { recipeID = id } or nil end }
+  w:login(); w.ns.state.probe = true
+  local function cast(id) w:fire("UNIT_SPELLCAST_SUCCEEDED", "player", nil, id) end
+  local function casts()
+    local out = {}
+    for _, l in ipairs(w:db().probe or {}) do out[#out + 1] = l:match("cast (%d+) ") end
+    return out
+  end
+  cast(5201); cast(768)       -- Claw, Cat Form
+  eq(casts(), {})
+  w.loot = { { id = 765, n = 1, guid = "GameObject-0-1" } }
+  w:fire("LOOT_READY", false)
+  local p = w:db().probe
+  truthy(p[#p]:find("cast=768", 1, true), "an opening spell Coffer doesn't know still shows: " .. p[#p])
+  cast(1229737); cast(921)    -- a recipe, Pick Pocket
+  eq(casts(), { "1229737", "921" })
+  w:fire("TRADE_SKILL_SHOW"); cast(2963)
+  eq(casts(), { "1229737", "921", "2963" })
 end)
 
 test("events: a gathering spell Coffer has no ID for is known by its translated name", function()
@@ -3609,7 +3631,7 @@ test("events: a missing balance is not saved", function()
   eq(w:db().warbandGold, nil)
 end)
 
-test("probe: a quiet line is saved without printing, and the save keeps the newest 300", function()
+test("probe: a quiet line is saved without printing, and the save keeps the newest 3000", function()
   local w = new_world()
   local printed = {}
   w.api.DEFAULT_CHAT_FRAME = { AddMessage = function(_, m) printed[#printed + 1] = m end }
@@ -3622,11 +3644,11 @@ test("probe: a quiet line is saved without printing, and the save keeps the newe
   truthy(printed[1]:find("said aloud", 1, true), printed[1])
   truthy(probeHas(w, "said aloud"), "the printed line is saved too")
   truthy(probeHas(w, "kept quiet"), "the quiet line is saved")
-  for i = 1, 1000 do E.probe("line " .. i, true) end
+  for i = 1, 4000 do E.probe("line " .. i, true) end
   local p = w:db().probe
-  eq(#p, 300)
-  truthy(p[1]:find("line 701$"), p[1])
-  truthy(p[300]:find("line 1000$"), p[300])
+  eq(#p, 3000)
+  truthy(p[1]:find("line 1001$"), p[1])
+  truthy(p[3000]:find("line 4000$"), p[3000])
   eq(#printed, 1, "none of them printed")
 end)
 
