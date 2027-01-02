@@ -351,21 +351,36 @@ function hooks.TakeInboxMoney(index)
   end
 end
 
--- Items taken from a mail: what the next bag increase is.
-function hooks.TakeInboxItem(index)
-  local m = readMail(index)
-  state.mailTake = {
+-- What one attachment of a mail is, waiting to land (Bags.FromMail). Several can wait at once.
+local function takeItem(index, attachment, m)
+  local _, id, _, n = ask(E.api.GetInboxItem, index, attachment)
+  ns.Bags.AddTake({
+    id = tonumber(plain(id)), n = tonumber(plain(n)), key = index .. ":" .. attachment,
     at = now(), ahReturn = isAHReturn(m.subject, m.itype, m.sender),
     buyCost = m.itype == "buyer" and m.count > 0 and m.bid / m.count or nil,
     alt = isAlt(m.sender),
-  }
+  })
+end
+
+-- Items taken from a mail: what the next increases of those items are.
+function hooks.TakeInboxItem(index, attachment)
+  local m = readMail(index)
+  takeItem(index, tonumber(attachment) or 1, m)
   state.cod = m.cod > 0 or nil
   state.codFrom = m.cod > 0 and m.sender or nil
 end
 
 function hooks.AutoLootMailItem(index)
   if readMail(index).money > 0 then hooks.TakeInboxMoney(index) end
-  hooks.TakeInboxItem(index)
+  hooks.TakeInboxItem(index, 1)
+  -- The rest of the mail's items (the first is above, readable or not).
+  local m
+  for a = 2, tonumber(E.api.ATTACHMENTS_MAX_RECEIVE) or 16 do
+    if ask(E.api.GetInboxItem, index, a) then
+      m = m or readMail(index)
+      takeItem(index, a, m)
+    end
+  end
 end
 
 -- AH posts wait for the auction house's answer: AUCTION_HOUSE_AUCTION_CREATED lists the oldest

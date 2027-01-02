@@ -12,7 +12,8 @@ Bags.BACK_WINDOW = 5   -- s: a vendor buyback clicked -> its item in the bags
 Bags.WIN_WINDOW = 10   -- s: an item in the bags -> its roll reported as won
 Bags.CAST_WINDOW = 1   -- s: own tradeskill cast or container use -> bag increase
 Bags.SPEND_WINDOW = 2  -- s: AH spend -> bag increase
-Bags.TAKE_WINDOW = 3   -- s: inbox take / finished trade -> bag increase
+Bags.TAKE_WINDOW = 3   -- s: inbox take (of an item that can't be read) / finished trade -> bag increase
+Bags.MAIL_WINDOW = 30  -- s: inbox take -> that item in the bags (many mails taken at once land one by one)
 Bags.TRANSIT_AGE = 30 * 86400 -- s: items mailed to an alt and never picked up are dropped after this
 Bags.SETTLE = 10       -- s: after a loading screen, a read missing items may be bags not loaded yet
 Bags.MOVE_WINDOW = 3   -- s: one side of a bank move -> the other side showing it
@@ -799,6 +800,69 @@ local function takeBack(itemID, n)
   return known, unseen
 end
 
+-- An item taken from a mail, waiting to land. One just like a take still waiting, from the same place,
+-- is a second click or the next of several identical mails: a spare, used only once no other take is left.
+function Bags.AddTake(take)
+  local E = ns.Events
+  local takes = E.state.mailTakes
+  for i = #takes, 1, -1 do
+    local m = takes[i]
+    if take.at - m.at > Bags.MAIL_WINDOW then
+      table.remove(takes, i)
+    elseif m.key == take.key and m.id == take.id and m.n == take.n and m.buyCost == take.buyCost then
+      take.spare = true
+    end
+  end
+  takes[#takes + 1] = take
+  if E.state.probe then
+    E.probe(string.format("mail take: item %s x%s at %s%s", tostring(take.id), tostring(take.n),
+      tostring(take.buyCost), take.spare and " (again)" or ""))
+  end
+end
+
+-- n of itemID landed: the mail takes of that item they come from, oldest first, as { take, n }, or
+-- none. More than the takes said belongs to the last of them.
+function Bags.FromMail(itemID, n)
+  local E = ns.Events
+  local takes, t, parts = E.state.mailTakes, E.now(), {}
+  for _, spare in ipairs({ false, true }) do
+    local i = 1
+    while n > 0 and takes[i] do
+      local m = takes[i]
+      if t - m.at > Bags.MAIL_WINDOW then
+        table.remove(takes, i)
+      elseif m.id == itemID and (m.spare or false) == spare then
+        local k = math.min(n, m.n or n)
+        parts[#parts + 1] = { take = m, n = k }
+        n = n - k
+        if m.n and m.n > k then m.n = m.n - k else table.remove(takes, i) end
+        if E.state.probe then
+          E.probe(string.format("mail item in: %d x%d, %.1f s after its take", itemID, k, t - m.at))
+        end
+      else
+        i = i + 1
+      end
+    end
+  end
+  if n > 0 and #parts > 0 then parts[#parts].n = parts[#parts].n + n end
+  return parts
+end
+
+-- The last take, when its item could not be read: it explains whatever lands within TAKE_WINDOW.
+local function blindTake(t)
+  local takes = ns.Events.state.mailTakes
+  local m = takes[#takes]
+  return m and not m.id and t - m.at <= Bags.TAKE_WINDOW and m or nil
+end
+
+-- How many of n more of itemID are new to the character: an item taken back off a mail being written
+-- is still in the tally, so it is not.
+local function unheld(char, itemID, n)
+  local have = held(char.tally and char.tally.bags and char.tally.bags[itemID] or {})
+  local real = (char.bagCounts and char.bagCounts[itemID] or 0) + (char.bankCounts and char.bankCounts[itemID] or 0) + n
+  return math.max(0, math.min(n, real - have))
+end
+
 -- One bag increase: n more of itemID than before. Returns nothing; adds to char's tally.
 -- won: the roll that explains it (Bags.Won), when that is known.
 function Bags.Pickup(char, itemID, n, won)
@@ -897,6 +961,24 @@ function Bags.Pickup(char, itemID, n, won)
   end
   -- 3. The open context.
   local kind = E.contextKind()
+  -- count of them came out of a mail (m: its take).
+  local function mailed(m, count)
+    if m.buyCost then
+      Bags.TakeLot(char, itemID, count) -- the invoice has the price; its purchase's lot is used up
+      return add("bought", count, { cost = m.buyCost })
+    end
+    -- An "Auction won" mail with no invoice reads as a return by its sender: what was not listed
+    -- may be a purchase.
+    if m.ahReturn then return guess(fromLot(unlist(char, itemID, count))) end
+    local rest
+    if m.alt then rest = Bags.FromTransit(db, char, st.charKey, itemID, count) else rest = fromLot(count) end
+    return add("mail", rest)
+  end
+  if kind == "mail" or kind == "none" then
+    local parts = Bags.FromMail(itemID, n)
+    for _, part in ipairs(parts) do mailed(part.take, part.n) end
+    if #parts > 0 then return end
+  end
   -- Bought at the open merchant right after a turn-in: not the quest's.
   if kind == "quest" and st.context.merchant and st.buys[itemID] then kind = "merchant" end
   if kind == "merchant" then
@@ -946,18 +1028,12 @@ function Bags.Pickup(char, itemID, n, won)
     if not done then return end -- items moving in and out of the trade window
     return add("trade", n)
   elseif kind == "mail" then
-    local m = st.mailTake
-    if not (m and t - m.at <= Bags.TAKE_WINDOW) then return end -- attach/detach, not a pickup
-    if m.buyCost then
-      Bags.TakeLot(char, itemID, n) -- the invoice has the price; its purchase's lot is used up
-      return add("bought", n, { cost = m.buyCost })
-    end
-    -- An "Auction won" mail with no invoice reads as a return by its sender: what was not listed
-    -- may be a purchase.
-    if m.ahReturn then return guess(fromLot(unlist(char, itemID, n))) end
-    local rest
-    if m.alt then rest = Bags.FromTransit(db, char, st.charKey, itemID, n) else rest = fromLot(n) end
-    return add("mail", rest)
+    local m = blindTake(t)
+    if m then return mailed(m, n) end
+    -- No take explains it: an item attached or taken back off, not a pickup, unless a purchase of it
+    -- is waiting and it is new here.
+    fromLot(unheld(char, itemID, n))
+    return
   end
   -- 4. Nothing open explains it: an earlier loot window that held it (a roll won, say).
   if kind == "none" or kind == "loot" then

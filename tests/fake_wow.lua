@@ -253,6 +253,11 @@ function new_world(opts)
     local m = w.inbox[i]
     if m then return nil, nil, m.sender, m.subject, m.money or 0, m.cod or 0, 30, m.items ~= nil end
   end
+  -- name, item ID, texture, count: like the client, nil once the attachment is gone.
+  api.GetInboxItem = function(i, a)
+    local it = w.inbox[i] and w.inbox[i].items and w.inbox[i].items[a]
+    if it then return ITEMS[it.id] and ITEMS[it.id].name, it.id, nil, it.n end
+  end
   api.GetInboxInvoiceInfo = function(i)
     local v = w.inbox[i] and w.inbox[i].invoice
     if v then return v.type, v.name, "Buyer", v.bid, v.bid, v.deposit, v.cut, 0, 0, 0, v.count end

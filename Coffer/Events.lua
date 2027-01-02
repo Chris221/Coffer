@@ -85,7 +85,7 @@ local state = {
   sellItem = nil,     -- legacy AH: the item last put in the sell slot { id, name }
   mailStage = nil,    -- mail to an alt waiting for MAIL_SEND_SUCCESS: { key, items = { {id, n} } }
   mailQueue = {},     -- inbox money takes waiting for their money: { money, invoice = ... } or { money, sender = ... }
-  mailTake = nil,     -- last inbox item take: { at, ahReturn, buyCost, alt }
+  mailTakes = {},     -- inbox items taken and not landed yet, oldest first (Bags.AddTake): { id, n, key, at, ahReturn, buyCost, alt }
   recipient = nil, cod = nil, sendMoney = nil,
   tradePartner = nil, tradeSnap = nil, tradeDoneAt = nil,
   craftAt = nil,
@@ -1579,8 +1579,9 @@ function handlers.MERCHANT_SHOW()
 end
 handlers.MERCHANT_CLOSED = clearMerchant
 local function clearMail()
-  state.mailQueue, state.mailTake, state.recipient, state.cod, state.mailStage = {}, nil, nil, nil, nil
+  state.mailQueue, state.recipient, state.cod, state.mailStage = {}, nil, nil, nil
   state.sendMoney, state.draftMoney = nil, nil
+  -- state.mailTakes stays: an item can land after the mailbox closed. Each take ages out (Bags.FromMail).
 end
 function handlers.MAIL_SHOW()
   clearMail()
