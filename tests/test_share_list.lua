@@ -17,16 +17,15 @@ local LEFT_OUT = {
   "CofferDB.chars.<character>.tally.listed.<number>.name",
   -- Where the player is, by a name the game gives; the zone numbers are sent.
   "CofferDB.instances",
-  -- How much gold and which items the player has in all.
-  "CofferDB.chars.<character>.lastMoney", "CofferDB.chars.<character>.bagCounts",
-  "CofferDB.chars.<character>.bankCounts", "CofferDB.warband", "CofferDB.warbandCounts", "CofferDB.warbandGold",
+  -- How much gold the player has in all, and what the account keeps together.
+  "CofferDB.chars.<character>.lastMoney", "CofferDB.warband", "CofferDB.warbandCounts", "CofferDB.warbandGold",
   -- Settings and window places.
   "CofferDB.settings", "CofferDB.ui", "CofferDB.minimap",
   -- Sums of what is sent, bookkeeping, and pickup days: saved as text, which the list has no kind for (the
   -- pickup's session is sent).
   "CofferDB.days", "CofferDB.sessionDay", "CofferDB.records", "CofferDB.open", "CofferDB.nextSession",
-  "CofferDB.salesSeeded", "CofferDB.salesMoved", "CofferDB.transit", "CofferDB.transitAt",
-  "CofferDB.chars.<character>.lots",
+  "CofferDB.salesSeeded", "CofferDB.salesMoved",
+  "CofferDB.transit.<character>.<number>.<number>.day",
   "CofferDB.sessions.<number>.startDay", "CofferDB.events.<number>.day",
   "CofferDB.chars.<character>.tally.bags.<number>.<number>.day",
   "CofferDB.chars.<character>.tally.listed.<number>.entries.<number>.day",
@@ -157,6 +156,33 @@ test("share list: people you trade with, mail and learn from are not sent", func
   local cash = out.sessions[tostring(w:session().id)].cash.out.postage
   eq(cash.Zzbobzz, nil)
   truthy(cash["?"], "the postage is still counted")
+end)
+
+-- What finding the mail price mix-up of 2027-01-01 needed and the list didn't have.
+test("share list: purchases not collected yet, items in the mail to an alt and item counts are sent", function()
+  local w = new_world({ money = 10000, client = "forever" })
+  w:login()
+  local key, entry = w:key(), { o = "bought", n = 3, cost = 12.5, s = 7, c = w:key() }
+  local saved = {
+    chars = { [key] = {
+      lots = { [765] = { { n = 37, total = 5180, t = 1798845374 } } },
+      bagCounts = { [765] = 4 }, bankCounts = { [2318] = 2 }, lastMoney = 424242,
+    } },
+    transit = { [key] = { [765] = { entry } }, ["Zzbobzz-Realm"] = { [765] = { entry } } },
+    transitAt = { [key] = { [765] = 1798845374 } },
+    warband = { [765] = { entry } },
+  }
+  local out = F.apply(F.load(), saved)
+  local sent = { o = "bought", n = 3, cost = 12.5, s = 7, c = "Own" }
+  eq(out, {
+    chars = { Own = {
+      lots = { ["765"] = { ["1"] = { n = 37, total = 5180, t = 1798845374 } } },
+      bagCounts = { ["765"] = 4 }, bankCounts = { ["2318"] = 2 },
+    } },
+    -- A character that isn't the player's own goes without its name.
+    transit = { Own = { ["765"] = { ["1"] = sent } }, someone = { ["765"] = { ["1"] = sent } } },
+    transitAt = { Own = { ["765"] = 1798845374 } },
+  }, "and neither how much gold there is nor the warband bank")
 end)
 
 -- Last of all: what every world of every test file saved.

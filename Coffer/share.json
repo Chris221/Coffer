@@ -5,6 +5,7 @@
     "Your play sessions: when, how long, and what each activity and item earned and cost",
     "Your auction house sales, and what you have listed now with your asking prices",
     "Items you picked up lately, and those you carry, wear or keep in your bank: where from and what they cost",
+    "What you bought and haven't collected, what is in the mail to your alts, and how many of each item you have",
     "What your last craft of each item used and cost",
     "The mobs you looted, what they dropped and where",
     "Your gathering and mob killing by zone and day: time spent and gold earned",
@@ -37,6 +38,9 @@
         "<character>": {
           "class": "class",
           "level": "number",
+          "lots": { "<number>": [{ "n": "number", "total": "number", "t": "number" }] },
+          "bagCounts": { "<number>": "number" },
+          "bankCounts": { "<number>": "number" },
           "tally": {
             "bags": {
               "<number>": [{
@@ -57,6 +61,16 @@
           }
         }
       },
+      "transit": {
+        "<character>": {
+          "<number>": [{
+            "o": "origin", "est": "flag", "n": "number", "s": "number", "c": "character", "z": "number", "m": "number",
+            "cost": "number", "mc": "number", "mest": "flag", "mun": "flag", "mp": "flag", "p": "number",
+            "worn": "flag", "loot": "flag", "fx": { "o": "origin", "est": "flag" }
+          }]
+        }
+      },
+      "transitAt": { "<character>": { "<number>": "number" } },
       "events": [{
         "t": "number", "tLast": "number", "sid": "number", "d": "number", "cat": "category", "ch": "channel", "o": "origin",
         "est": "flag", "item": "number", "n": "number", "coins": "number", "c": "character", "s": "number", "h": "flag",
